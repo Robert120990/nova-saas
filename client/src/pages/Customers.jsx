@@ -654,9 +654,29 @@ const Customers = () => {
                                     {countries.find(t => t.code === c.pais)?.description || 'El Salvador'}
                                 </div>
                             </td>
-                            <td className="px-3 py-1 min-w-[160px]">
-                                <div className="text-[10px] font-mono text-slate-600 bg-slate-100 px-2 py-0.5 rounded inline-block">{c.nit || c.numero_documento}</div>
-                                <div className="text-[9px] text-slate-400 uppercase font-bold">{c.tipo_documento}</div>
+                            <td className="px-3 py-1 min-w-[170px]">
+                                <div className="flex flex-col items-start gap-0.5">
+                                    {(c.nit || c.numero_documento) ? (
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                            <span className="text-[10px] font-mono text-slate-600 bg-slate-100 px-2 py-0.5 rounded inline-block">
+                                                {c.nit || c.numero_documento}
+                                            </span>
+                                            {c.tipo_documento && (
+                                                <span className="text-[9px] text-slate-400 uppercase font-bold">
+                                                    {c.tipo_documento}
+                                                </span>
+                                            )}
+                                        </div>
+                                    ) : (
+                                        !c.nrc && <span className="text-[10px] text-slate-400">---</span>
+                                    )}
+                                    {c.nrc && (
+                                        <div className="inline-flex items-center gap-1 text-[10px] font-mono text-indigo-700 bg-indigo-50 border border-indigo-100 px-2 py-0.5 rounded font-semibold">
+                                            <span className="text-[9px] font-sans font-bold text-indigo-500 uppercase">NRC:</span>
+                                            <span>{c.nrc}</span>
+                                        </div>
+                                    )}
+                                </div>
                             </td>
                             <td className="px-3 py-1">
                                 <span className={`px-1.5 py-0.5 text-[9px] font-bold rounded-full uppercase ${
@@ -727,7 +747,15 @@ const Customers = () => {
                             <div className="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-slate-100">
                                 <div>
                                     <span className="text-[10px] font-bold text-slate-400 uppercase block">Documento</span>
-                                    <span className="font-mono text-slate-700 font-semibold">{c.nit || c.numero_documento}</span>
+                                    <span className="font-mono text-slate-700 font-semibold block">
+                                        {c.nit || c.numero_documento || '---'}
+                                    </span>
+                                    {c.nrc && (
+                                        <span className="inline-flex items-center gap-1 mt-0.5 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-100 text-[10px] font-mono font-semibold">
+                                            <span className="text-[9px] font-sans font-bold text-indigo-500 uppercase">NRC:</span>
+                                            {c.nrc}
+                                        </span>
+                                    )}
                                 </div>
                                 <div>
                                     <span className="text-[10px] font-bold text-slate-400 uppercase block">Ubicación</span>
