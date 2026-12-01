@@ -2,57 +2,26 @@ const pool = require('../config/db');
 const { validateDocumentNumber } = require('../utils/svfeValidators');
 const reportPdfHelper = require('../utils/reportPdfHelper');
 const excelService = require('../services/excel.service');
+const { buildCustomerSearchQuery } = require('../services/customerSearch.service');
 
 const getCustomers = async (req, res) => {
     try {
         const { search, nombre, nit, nrc, page = 1, limit = 15, es_credito, es_anticipado, es_trupput, ids_only, skip_count, all } = req.query;
 
-        let whereClause = 'WHERE c.company_id = ?';
-        let params = [req.company_id];
-
-        const getSearchWords = (term) => {
-            const words = term.trim().split(/\s+/).filter(Boolean);
-            return [...new Set(words)];
-        };
-
-        const searchWords = search ? getSearchWords(search) : [];
-        searchWords.forEach(word => {
-            whereClause += ` AND (c.nombre LIKE ? OR c.nombre_comercial LIKE ? OR c.nit LIKE ? OR c.numero_documento LIKE ? OR c.nrc LIKE ?) `;
-            const searchTerm = `%${word}%`;
-            params.push(searchTerm, searchTerm, searchTerm, searchTerm, searchTerm);
+        const { whereClause, whereParams, orderByClause, orderParams } = buildCustomerSearchQuery(req.company_id, {
+            search,
+            nombre,
+            nit,
+            nrc,
+            es_credito,
+            es_anticipado,
+            es_trupput
         });
-
-        const nombreWords = nombre ? getSearchWords(nombre) : [];
-        nombreWords.forEach(word => {
-            whereClause += ` AND (c.nombre LIKE ? OR c.nombre_comercial LIKE ?) `;
-            const searchTerm = `%${word}%`;
-            params.push(searchTerm, searchTerm);
-        });
-
-        if (nit) {
-            whereClause += ` AND c.nit LIKE ? `;
-            params.push(`%${nit}%`);
-        }
-
-        if (nrc) {
-            whereClause += ` AND c.nrc LIKE ? `;
-            params.push(`%${nrc}%`);
-        }
-
-        if (es_credito === '1') {
-            whereClause += ` AND c.es_credito = 1 `;
-        }
-        if (es_anticipado === '1') {
-            whereClause += ` AND c.es_anticipado = 1 `;
-        }
-        if (es_trupput === '1') {
-            whereClause += ` AND c.es_trupput = 1 `;
-        }
 
         if (ids_only === '1') {
             const [rows] = await pool.query(
-                `SELECT c.id FROM customers c ${whereClause} ORDER BY c.nombre ASC`,
-                params
+                `SELECT c.id FROM customers c ${whereClause} ${orderByClause}`,
+                [...whereParams, ...orderParams]
             );
             return res.json(rows.map(r => r.id));
         }
@@ -72,8 +41,8 @@ const getCustomers = async (req, res) => {
                 LEFT JOIN cat_019_actividad_economica a ON c.codigo_actividad = a.code
                 LEFT JOIN cat_029_tipo_persona tp ON c.tipo_persona = tp.code
                 ${whereClause}
-                ORDER BY c.nombre ASC
-            `, params);
+                ${orderByClause}
+            `, [...whereParams, ...orderParams]);
             return res.json({ data: rows, total: rows.length, page: 1, totalPages: 1 });
         }
 
@@ -85,7 +54,7 @@ const getCustomers = async (req, res) => {
         const shouldSkipCount = skip_count === '1' || skip_count === 'true';
         if (!shouldSkipCount) {
             const countQuery = `SELECT COUNT(*) as total FROM customers c ${whereClause}`;
-            const [countResult] = await pool.query(countQuery, params);
+            const [countResult] = await pool.query(countQuery, whereParams);
             total = countResult[0]?.total || 0;
         }
 
@@ -104,8 +73,8 @@ const getCustomers = async (req, res) => {
             LEFT JOIN cat_019_actividad_economica a ON c.codigo_actividad = a.code
             LEFT JOIN cat_029_tipo_persona tp ON c.tipo_persona = tp.code
             ${whereClause}
-            ORDER BY c.nombre ASC LIMIT ? OFFSET ?
-        `, [...params, parsedLimit, offset]);
+            ${orderByClause} LIMIT ? OFFSET ?
+        `, [...whereParams, ...orderParams, parsedLimit, offset]);
 
         if (shouldSkipCount) {
             total = rows.length;

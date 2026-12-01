@@ -2,6 +2,8 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { Search, ChevronDown, Check, X, Loader2 } from 'lucide-react';
 import { matchScore } from '../../utils/fuzzySearch';
+import { analyzeFieldMatch, isNitFocusedSearch } from '../../utils/textHighlight';
+import HighlightedText from './HighlightedText';
 
 /**
  * Super Defensive SearchableSelect
@@ -25,6 +27,10 @@ const SearchableSelect = ({
     displayKey = null, 
     codeKey = null,
     codeLabel = "CÓDIGO",
+    secondaryCodeKey = null,
+    secondaryCodeLabel = "",
+    highlightMatches = true,
+    showNitFocusHint = false,
     disabled = false,
     searchKeys = null,
     loadOptions = null,
@@ -56,6 +62,8 @@ const SearchableSelect = ({
     const [panelPos, setPanelPos] = useState(null);
     const requestSeqRef = useRef(0);
     const skipDebounceRef = useRef(false);
+    const lastLoadedSearchRef = useRef(null);
+    const debounceTimerRef = useRef(null);
 
     // Mantener siempre la última referencia de loadOptions para evitar
     // que cambios de identidad (re-renders del padre) disparen re-fetch en bucle
@@ -74,9 +82,14 @@ const SearchableSelect = ({
             const res = await loadOptionsRef.current(searchTerm, page);
             if (seq !== requestSeqRef.current) return;
             const data = Array.isArray(res?.data) ? res.data : [];
+            lastLoadedSearchRef.current = searchTerm;
             setRemotePage(page);
             setRemoteHasMore((res?.totalPages || 0) > page);
             setRemoteOptions(prev => (append ? [...prev, ...data] : data));
+            if (!append) {
+                setFocusIdx(String(searchTerm || '').trim() && data.length > 0 ? 0 : -1);
+                if (listRef.current) listRef.current.scrollTop = 0;
+            }
         } catch (err) {
             if (seq !== requestSeqRef.current) return;
             if (!append) setRemoteOptions([]);
@@ -87,12 +100,36 @@ const SearchableSelect = ({
 
     const effectiveOptions = loadOptions ? remoteOptions : safeOptions;
 
+    const resolveKeyValue = (opt, keySpec) => {
+        if (!opt || !keySpec) return '';
+        if (typeof keySpec === 'function') {
+            const val = keySpec(opt);
+            return val !== undefined && val !== null ? String(val).trim() : '';
+        }
+        if (Array.isArray(keySpec)) {
+            for (const k of keySpec) {
+                const val = opt[k];
+                if (val !== undefined && val !== null && String(val).trim() !== '') {
+                    return String(val).trim();
+                }
+            }
+            return '';
+        }
+        const val = opt[keySpec];
+        return val !== undefined && val !== null ? String(val).trim() : '';
+    };
+
     const getOptionCode = (opt) => {
         if (!opt) return '';
+        if (typeof codeKey === 'function' || Array.isArray(codeKey)) {
+            return resolveKeyValue(opt, codeKey);
+        }
         if (codeKey && opt[codeKey] !== undefined && opt[codeKey] !== null) return String(opt[codeKey]);
         if (valueKey && opt[valueKey] !== undefined && opt[valueKey] !== null && valueKey !== 'code') return String(opt[valueKey]);
         return opt.codigo || opt.codigo_barra || opt.code || opt.sku || (opt.id !== undefined && opt.id !== null ? String(opt.id) : '');
     };
+
+    const getSecondaryOptionCode = (opt) => resolveKeyValue(opt, secondaryCodeKey);
 
     const getOptionLabel = (opt) => {
         if (!opt) return '';
@@ -148,8 +185,11 @@ const SearchableSelect = ({
             } else {
                 const v = String(opt[valueKey] || opt.id || '');
                 const l = String(opt[labelKey] || opt.nombre || opt.descripcion || '');
-                const c = String((codeKey ? opt[codeKey] : '') || opt.codigo || opt.codigo_barra || '');
-                text = `${v} ${l} ${c}`;
+                const c = (typeof codeKey === 'function' || Array.isArray(codeKey))
+                    ? resolveKeyValue(opt, codeKey)
+                    : String((codeKey ? opt[codeKey] : '') || opt.codigo || opt.codigo_barra || '');
+                const sc = getSecondaryOptionCode(opt);
+                text = `${v} ${l} ${c} ${sc}`;
             }
             const score = matchScore(text, s);
             return score === null ? null : { opt, score };
@@ -245,11 +285,16 @@ const SearchableSelect = ({
     useEffect(() => {
         if (!isOpen || !loadOptionsRef.current) return;
         if (skipDebounceRef.current) { skipDebounceRef.current = false; return; }
-        const timer = setTimeout(() => {
-            setFocusIdx(-1);
+        debounceTimerRef.current = setTimeout(() => {
+            debounceTimerRef.current = null;
             loadRemotePage(search, 1, false);
         }, debounceMs);
-        return () => clearTimeout(timer);
+        return () => {
+            if (debounceTimerRef.current) {
+                clearTimeout(debounceTimerRef.current);
+                debounceTimerRef.current = null;
+            }
+        };
     }, [search, isOpen, loadRemotePage, debounceMs]);
 
     // Reposicionar panel dinámicamente al hacer scroll o resize
@@ -381,6 +426,16 @@ const SearchableSelect = ({
                 break;
             case 'Enter':
                 e.preventDefault();
+                if (loadOptions && (remoteLoading || search !== lastLoadedSearchRef.current)) {
+                    if (debounceTimerRef.current) {
+                        clearTimeout(debounceTimerRef.current);
+                        debounceTimerRef.current = null;
+                    }
+                    if (search !== lastLoadedSearchRef.current) {
+                        loadRemotePage(search, 1, false);
+                    }
+                    break;
+                }
                 if (focusIdx >= 0 && focusIdx < filteredOptions.length) {
                     handleSelect(filteredOptions[focusIdx]);
                 } else if (filteredOptions.length > 0) {
@@ -429,6 +484,9 @@ const SearchableSelect = ({
     const pos = panelPos || computePanelPos();
     const isTop = pos?.placement === 'top';
     const showMobileSheet = Boolean(isOpen && (pos?.mobile || isMobileViewport));
+    const trimmedSearch = search.trim();
+    const nitFocused = Boolean(showNitFocusHint && isNitFocusedSearch(trimmedSearch));
+    const shouldHighlight = Boolean(highlightMatches && trimmedSearch);
 
     const searchPanelContent = (
         <>
@@ -460,6 +518,14 @@ const SearchableSelect = ({
                     className="w-full bg-transparent border-none outline-none py-1.5 sm:py-1 text-sm text-slate-700 placeholder:text-slate-400 focus:ring-0 uppercase"
                     onClick={(e) => e.stopPropagation()}
                 />
+                {nitFocused && (
+                    <span
+                        className="inline-flex items-center px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide rounded-md bg-emerald-100 text-emerald-700 border border-emerald-200 shrink-0 whitespace-nowrap"
+                        title="Más de 9 dígitos: búsqueda enfocada en NIT"
+                    >
+                        Enfoque NIT
+                    </span>
+                )}
                 {search && (
                     <button type="button" onClick={() => setSearch('')} className="p-1.5 sm:p-1 hover:text-slate-600 rounded text-slate-400 transition-colors">
                         <X size={14} />
@@ -473,7 +539,28 @@ const SearchableSelect = ({
                 {filteredOptions.length > 0 ? (
                     filteredOptions.map((opt, i) => {
                         const optCode = getOptionCode(opt);
+                        const optSecondaryCode = getSecondaryOptionCode(opt);
                         const optLabel = getOptionLabel(opt);
+                        const codeMatch = shouldHighlight && optCode
+                            ? analyzeFieldMatch(optCode, trimmedSearch, { docField: true })
+                            : { matchType: 'none' };
+                        const secondaryMatch = shouldHighlight && optSecondaryCode && !nitFocused
+                            ? analyzeFieldMatch(optSecondaryCode, trimmedSearch, { docField: true })
+                            : { matchType: 'none' };
+                        const codeIsStrong = codeMatch.matchType === 'exact' || codeMatch.matchType === 'prefix';
+                        const secondaryIsStrong = secondaryMatch.matchType === 'exact' || secondaryMatch.matchType === 'prefix';
+                        const codeToneClass = codeIsStrong
+                            ? 'text-emerald-700 font-bold'
+                            : codeMatch.matchType === 'contains'
+                                ? 'text-amber-700 font-semibold'
+                                : 'text-slate-400';
+                        const secondaryToneClass = secondaryIsStrong
+                            ? 'text-emerald-700 font-black'
+                            : secondaryMatch.matchType === 'contains'
+                                ? 'text-amber-700 font-bold'
+                                : nitFocused
+                                    ? 'text-slate-400 font-medium'
+                                    : 'text-indigo-500 font-bold';
                         return (
                             <div 
                                 key={opt[valueKey] || opt.id || i}
@@ -487,10 +574,34 @@ const SearchableSelect = ({
                             >
                                 <div className="flex items-center justify-between w-full min-w-0">
                                     <div className="flex flex-col flex-1 min-w-0 pr-2">
-                                        {optCode ? (
-                                            <span className="text-[9px] font-mono text-slate-400 uppercase">{codeLabel}: {optCode}</span>
+                                        {(optCode || optSecondaryCode) ? (
+                                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[9px] font-mono uppercase">
+                                                {optCode ? (
+                                                    <span className={codeToneClass}>
+                                                        {codeLabel ? `${codeLabel}: ` : ''}
+                                                        {shouldHighlight ? (
+                                                            <HighlightedText text={optCode} query={trimmedSearch} docField />
+                                                        ) : optCode}
+                                                    </span>
+                                                ) : null}
+                                                {optCode && optSecondaryCode ? (
+                                                    <span className="text-slate-300" aria-hidden="true">|</span>
+                                                ) : null}
+                                                {optSecondaryCode ? (
+                                                    <span className={secondaryToneClass}>
+                                                        {secondaryCodeLabel ? `${secondaryCodeLabel}: ` : ''}
+                                                        {shouldHighlight && !nitFocused ? (
+                                                            <HighlightedText text={optSecondaryCode} query={trimmedSearch} docField />
+                                                        ) : optSecondaryCode}
+                                                    </span>
+                                                ) : null}
+                                            </div>
                                         ) : null}
-                                        <span className="truncate text-xs sm:text-[10px] font-bold text-slate-700">{optLabel}</span>
+                                        <span className="truncate text-xs sm:text-[10px] font-bold text-slate-700">
+                                            {shouldHighlight ? (
+                                                <HighlightedText text={optLabel} query={trimmedSearch} />
+                                            ) : optLabel}
+                                        </span>
                                     </div>
                                     {opt.precio_unitario !== undefined && opt.precio_unitario !== null && (
                                         <span className="text-[11px] font-bold text-emerald-600 font-mono shrink-0 ml-2">

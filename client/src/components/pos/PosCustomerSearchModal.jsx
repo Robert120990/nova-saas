@@ -1,5 +1,6 @@
 import { X, Search, User } from 'lucide-react';
 import Pagination from '../ui/Pagination';
+import HighlightedText from '../ui/HighlightedText';
 
 /**
  * PosCustomerSearchModal Component
@@ -101,12 +102,34 @@ const PosCustomerSearchModal = ({
                                         <User size={20} />
                                     </div>
                                     <div className="flex-1 min-w-0">
-                                        <div className="font-bold text-slate-900 text-sm truncate leading-tight">{c.nombre}</div>
-                                        <div className="text-[10px] font-mono text-indigo-400 font-bold uppercase">
-                                            {c.nit ? `NIT: ${c.nit}` : ''}
-                                            {c.nit && c.nrc ? ' | ' : ''}
-                                            {c.nrc ? `NRC: ${c.nrc}` : ''}
-                                            {!c.nit && !c.nrc ? (c.numero_documento || 'S/D') : ''}
+                                        <div className="font-bold text-slate-900 text-sm truncate leading-tight">
+                                            <HighlightedText text={c.nombre} query={customerName} />
+                                        </div>
+                                        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] font-mono text-indigo-400 font-bold uppercase">
+                                            {(c.nit || c.numero_documento) ? (
+                                                <span>
+                                                    NIT/DOC:{' '}
+                                                    <HighlightedText
+                                                        text={c.nit || c.numero_documento}
+                                                        query={customerNit}
+                                                        docField
+                                                    />
+                                                </span>
+                                            ) : null}
+                                            {(c.nit || c.numero_documento) && c.nrc ? (
+                                                <span className="text-slate-300" aria-hidden="true">|</span>
+                                            ) : null}
+                                            {c.nrc ? (
+                                                <span className="text-indigo-600">
+                                                    NRC:{' '}
+                                                    <HighlightedText
+                                                        text={c.nrc}
+                                                        query={customerNrc}
+                                                        docField
+                                                    />
+                                                </span>
+                                            ) : null}
+                                            {!c.nit && !c.numero_documento && !c.nrc ? <span>S/D</span> : null}
                                         </div>
                                     </div>
                                     <div className="text-[10px] font-bold text-slate-400 uppercase whitespace-nowrap">

@@ -3045,10 +3045,14 @@ const SalesTerminal = () => {
                                     valueKey="id"
                                     labelKey="nombre"
                                     displayKey="nombre"
-                                    codeKey="nit"
+                                    codeKey={['nit', 'numero_documento']}
                                     codeLabel="NIT/DOC"
+                                    secondaryCodeKey="nrc"
+                                    secondaryCodeLabel="NRC"
+                                    highlightMatches={true}
+                                    showNitFocusHint={true}
                                     selectedLabel={selectedCustomerData?.nombre}
-                                    dropdownWidth={440}
+                                    dropdownWidth={460}
                                 />
                             </div>
                             {!customerId && (
@@ -3075,11 +3079,11 @@ const SalesTerminal = () => {
                                     <div className="grid grid-cols-2 gap-x-4 gap-y-1 pr-8">
                                         <div className="flex flex-col">
                                             <span className="text-[8px] font-black text-indigo-400 uppercase tracking-tighter">Documentos</span>
-                                            <span className="text-[10px] font-bold text-indigo-600 font-mono">
-                                                {selectedCustomerData.nit ? `NIT: ${selectedCustomerData.nit}` : ''}
-                                                {selectedCustomerData.nit && selectedCustomerData.nrc ? ' | ' : ''}
+                                            <span className="text-[10px] font-bold text-indigo-600 font-mono break-words">
+                                                {(selectedCustomerData.nit || selectedCustomerData.numero_documento) ? `NIT/DOC: ${selectedCustomerData.nit || selectedCustomerData.numero_documento}` : ''}
+                                                {(selectedCustomerData.nit || selectedCustomerData.numero_documento) && selectedCustomerData.nrc ? ' | ' : ''}
                                                 {selectedCustomerData.nrc ? `NRC: ${selectedCustomerData.nrc}` : ''}
-                                                {!selectedCustomerData.nit && !selectedCustomerData.nrc ? (selectedCustomerData.numero_documento || 'S/D') : ''}
+                                                {!selectedCustomerData.nit && !selectedCustomerData.numero_documento && !selectedCustomerData.nrc ? 'S/D' : ''}
                                             </span>
                                         </div>
                                         <div className="flex flex-col text-right">
