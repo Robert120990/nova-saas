@@ -14,6 +14,54 @@
  *   Inmune a inyección de código, XSS y manipulación de rutas/pantallas.
  */
 
+const normalizeNumericSeparators = (str) => {
+    let normalized = str;
+    // Si contiene tanto ',' como '.', las comas son separadores de miles (ej: 1,250.50)
+    if (normalized.includes(',') && normalized.includes('.')) {
+        normalized = normalized.replace(/(\d),(?=\d{3}(?:\D|$))/g, '$1');
+        if (normalized.includes(',')) return null;
+        return normalized;
+    }
+    if (normalized.includes(',')) {
+        // Separadores de miles en formato USD / El Salvador (ej: 1,000 o 1,000,000)
+        normalized = normalized.replace(/(^|[^\d.,])([1-9]\d{0,2}(?:,\d{3})+)(?=$|[^\d.,])/g, (_, prefix, num) => {
+            return prefix + num.replace(/,/g, '');
+        });
+        // Coma usada como separador decimal (ej: 15,5 + 4,5 o 0,125)
+        normalized = normalized.replace(/(\d+),(\d+)/g, '$1.$2');
+        if (normalized.includes(',')) return null;
+    }
+    return normalized;
+};
+
+/**
+ * Detecta un número independiente sin operaciones matemáticas (ej: "100", "6,553.04", "$1,250.50").
+ * Se utiliza para aplicar automáticamente × 1.13 (IVA 13%) en CommandPalette (Ctrl+K).
+ */
+export function parsePlainNumber(rawInput) {
+    if (!rawInput || typeof rawInput !== 'string') return null;
+    let str = rawInput.trim();
+    if (!str || str.startsWith('=') || str.endsWith('=')) return null;
+
+    str = str.replace(/\$/g, '').trim();
+    if (!str || !/\d/.test(str)) return null;
+
+    // Solo permitir un número simple (opcional signo negativo inicial, dígitos, comas y punto)
+    if (!/^-?[0-9.,]+$/.test(str)) return null;
+    if (str.endsWith('.') || str.endsWith(',') || str.startsWith(',') || str === '-' || str === '-.') return null;
+
+    const rawDisplay = str;
+    const normalized = normalizeNumericSeparators(str);
+    if (!normalized) return null;
+
+    if (!/^-?(?:\d+\.?\d*|\.\d+)$/.test(normalized) || normalized.endsWith('.')) return null;
+
+    const value = Number(normalized);
+    if (!Number.isFinite(value)) return null;
+
+    return { value, rawDisplay };
+}
+
 export function evaluateSafeMath(rawInput) {
     if (!rawInput || typeof rawInput !== 'string') return null;
     let str = rawInput.trim();
@@ -35,18 +83,9 @@ export function evaluateSafeMath(rawInput) {
     // Normalizar operadores de multiplicación y división
     str = str.replace(/[xX×]/g, '*').replace(/÷/g, '/');
 
-    // Manejo inteligente de comas y puntos:
-    // Si contiene tanto ',' como '.', las comas son separadores de miles (ej: 1,250.50)
-    if (str.includes(',') && str.includes('.')) {
-        str = str.replace(/(\d),(?=\d{3}(?:\D|$))/g, '$1');
-        if (str.includes(',')) return null;
-    } else if (/(\d),(?=\d{3},)/.test(str)) {
-        // Múltiples comas de miles (ej: 1,000,000)
-        str = str.replace(/(\d),(?=\d{3}(?:\D|$))/g, '$1');
-    } else {
-        // Coma usada como separador decimal (ej: 15,5 + 4,5 -> 15.5 + 4.5)
-        str = str.replace(/(\d+),(\d+)/g, '$1.$2');
-    }
+    // Manejo inteligente de comas y puntos
+    str = normalizeNumericSeparators(str);
+    if (!str) return null;
 
     // Tokenizar la expresión
     const rawTokens = [];
@@ -215,6 +254,13 @@ export function evaluateSafeMath(rawInput) {
     return Math.round(result * 1000000) / 1000000;
 }
 
+const roundDecimals = (val, decimals) => {
+    const factor = Math.pow(10, decimals);
+    const sign = val < 0 ? -1 : 1;
+    const rounded = sign * (Math.round((Math.abs(val) + Number.EPSILON) * factor) / factor);
+    return rounded === 0 ? 0 : rounded;
+};
+
 /**
  * Devuelve el resultado matemático junto con el desglose comercial (IVA 13% El Salvador)
  * para renderizar los 4 recuadros de Calculadora Instantánea en CommandPalette (Ctrl+K):
@@ -222,16 +268,30 @@ export function evaluateSafeMath(rawInput) {
  * - IVA (13%)
  * - NETO (SIN IVA)
  * - IVA DESGLOSADO
+ *
+ * Si se ingresa un número simple sin ninguna operación (ej. "100" o "6,553.04"),
+ * lo multiplica automáticamente por 1.13 y muestra el desglose comercial sobre el valor base.
  */
 export function evaluateSafeMathDetails(rawInput) {
-    const numericResult = evaluateSafeMath(rawInput);
-    if (numericResult === null) return null;
-
+    let numericResult = evaluateSafeMath(rawInput);
     let expr = String(rawInput || '').trim();
-    if (expr.startsWith('=')) expr = expr.slice(1).trim();
-    if (expr.endsWith('=')) expr = expr.slice(0, -1).trim();
+    let autoIvaApplied = false;
+    let commercialBase = null;
 
-    const rounded = Math.round((numericResult + Number.EPSILON) * 10000) / 10000;
+    if (numericResult !== null) {
+        if (expr.startsWith('=')) expr = expr.slice(1).trim();
+        if (expr.endsWith('=')) expr = expr.slice(0, -1).trim();
+        commercialBase = numericResult;
+    } else {
+        const plain = parsePlainNumber(rawInput);
+        if (!plain) return null;
+        autoIvaApplied = true;
+        commercialBase = plain.value;
+        numericResult = roundDecimals(plain.value * 1.13, 6);
+        expr = `${plain.rawDisplay} × 1.13`;
+    }
+
+    const rounded = roundDecimals(numericResult, 4);
     const formatted = rounded.toLocaleString('en-US', {
         minimumFractionDigits: Number.isInteger(rounded) ? 0 : 2,
         maximumFractionDigits: 4
@@ -242,13 +302,15 @@ export function evaluateSafeMathDetails(rawInput) {
         maximumFractionDigits: 2
     });
 
-    const iva13 = Math.round((rounded * 0.13 + Number.EPSILON) * 100) / 100;
-    const plusIva = Math.round((rounded * 1.13 + Number.EPSILON) * 100) / 100;
-    const netFromIncluded = Math.round(((rounded / 1.13) + Number.EPSILON) * 100) / 100;
-    const ivaFromIncluded = Math.round(((rounded - netFromIncluded) + Number.EPSILON) * 100) / 100;
+    const baseRounded = roundDecimals(commercialBase, 4);
+    const iva13 = roundDecimals(baseRounded * 0.13, 2);
+    const plusIva = roundDecimals(baseRounded * 1.13, 2);
+    const netFromIncluded = roundDecimals(baseRounded / 1.13, 2);
+    const ivaFromIncluded = roundDecimals(baseRounded - netFromIncluded, 2);
 
     return {
         expression: expr,
+        autoIvaApplied,
         raw: rounded,
         formatted,
         currency,

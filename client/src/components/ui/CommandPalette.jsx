@@ -223,7 +223,7 @@ const CommandPalette = ({ isOpen, onClose }) => {
                         type="text"
                         value={search}
                         onChange={e => setSearch(e.target.value)}
-                        placeholder="Buscar pantalla, calcular (ej. 1250*1.13) o escribe 'ticket'..."
+                        placeholder="Buscar pantalla, número (×1.13 auto), cálculo o 'ticket'..."
                         className="flex-1 bg-slate-900/60 border border-slate-700/70 focus:border-indigo-500/60 rounded-xl px-3.5 py-2 text-white text-sm font-medium placeholder:text-slate-500 focus:outline-none transition-colors"
                     />
                     {search && (
@@ -258,9 +258,14 @@ const CommandPalette = ({ isOpen, onClose }) => {
                         >
                             <div className="flex items-center justify-between gap-3">
                                 <div>
-                                    <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-indigo-300">
+                                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-indigo-300">
                                         <Calculator size={13} />
                                         <span>Calculadora Instantánea</span>
+                                        {calcResult.autoIvaApplied && (
+                                            <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 tracking-normal">
+                                                AUTO × 1.13
+                                            </span>
+                                        )}
                                     </div>
                                     <div className="text-xs text-slate-400 font-mono mt-1">
                                         {calcResult.expression} =
@@ -325,7 +330,7 @@ const CommandPalette = ({ isOpen, onClose }) => {
                         <div className="px-4 py-6 text-center space-y-3">
                             <div>
                                 <p className="text-[11px] text-slate-400 font-medium">
-                                    Escribe para buscar cualquier opción del menú, calcular (ej. <strong className="text-emerald-400">2x2</strong>) o escribe <strong className="text-indigo-400">ticket</strong>
+                                    Escribe para buscar cualquier opción del menú, un monto (ej. <strong className="text-emerald-400">100</strong> aplica <strong className="text-emerald-300">×1.13</strong>), una operación (ej. <strong className="text-emerald-400">2x2</strong>) o <strong className="text-indigo-400">ticket</strong>
                                 </p>
                                 <p className="text-[10px] text-slate-500 mt-1">
                                     Atajo rápido de soporte con captura: <kbd className="font-mono bg-slate-800 px-1.5 py-0.5 rounded text-slate-300 border border-slate-700">Ctrl+Shift+K</kbd>
