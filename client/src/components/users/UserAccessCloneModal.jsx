@@ -1,11 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { Copy, Users as UsersIcon, X, Search, Check } from 'lucide-react';
 import { toast } from 'sonner';
+import SearchableSelect from '../ui/SearchableSelect';
 
 const labelCls = "block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2 flex items-center gap-2";
-const selectCls = "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 transition-all text-sm font-medium";
 
 export default function UserAccessCloneModal({
     open,
@@ -19,6 +19,17 @@ export default function UserAccessCloneModal({
     const [cloneTargetUserIds, setCloneTargetUserIds] = useState([]);
     const [cloneMode, setCloneMode] = useState('merge'); // 'merge' | 'replace'
     const [cloneTargetSearch, setCloneTargetSearch] = useState('');
+
+    const userOptions = useMemo(() => {
+        const list = Array.isArray(users) ? users : [];
+        return list.map(u => ({
+            ...u,
+            id: String(u.id),
+            nombre: u.nombre || 'Sin nombre',
+            username: u.username || '',
+            usernameLabel: u.username ? `@${u.username}` : ''
+        }));
+    }, [users]);
 
     useEffect(() => {
         if (open) {
@@ -84,19 +95,23 @@ export default function UserAccessCloneModal({
                         <label className={labelCls}>
                             <UsersIcon size={14} className="text-indigo-600" /> 1. Usuario Plantilla (Origen)
                         </label>
-                        <select
-                            value={cloneSourceUserId}
+                        <SearchableSelect
+                            options={userOptions}
+                            value={cloneSourceUserId ? String(cloneSourceUserId) : ''}
                             onChange={(e) => {
                                 setCloneSourceUserId(e.target.value);
                                 setCloneTargetUserIds(prev => prev.filter(id => String(id) !== String(e.target.value)));
                             }}
-                            className={selectCls}
-                        >
-                            <option value="">Seleccione el usuario cuyos accesos desea copiar...</option>
-                            {users.map(u => (
-                                <option key={u.id} value={u.id}>{u.nombre} (@{u.username})</option>
-                            ))}
-                        </select>
+                            placeholder="Buscar o seleccionar usuario origen..."
+                            valueKey="id"
+                            labelKey="nombre"
+                            codeKey={['usernameLabel']}
+                            codeLabel="USUARIO"
+                            searchKeys={['nombre', 'username', 'usernameLabel', 'email', 'correo']}
+                            isClearable={true}
+                            dropdownWidth={420}
+                            className="!px-4 !py-2.5 !bg-slate-50 !border-slate-200 !text-sm !font-medium !normal-case !text-slate-900"
+                        />
                     </div>
 
                     {/* Usuarios Destino */}

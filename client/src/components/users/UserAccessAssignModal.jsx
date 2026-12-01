@@ -7,6 +7,7 @@ import {
     Sparkles, Check, Info
 } from 'lucide-react';
 import { toast } from 'sonner';
+import SearchableSelect from '../ui/SearchableSelect';
 
 const labelCls = "block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2 flex items-center gap-2";
 const selectCls = "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 transition-all text-sm font-medium";
@@ -50,6 +51,26 @@ export default function UserAccessAssignModal({
         queryFn: async () => (await axios.get(`/api/branches?company_id=${selectedCompanyId}`)).data,
         enabled: !!selectedCompanyId && open && modalTab === 'individual'
     });
+
+    // Opciones formateadas para selector buscable de usuarios (Asignación Individual)
+    const userOptions = useMemo(() => {
+        const list = Array.isArray(users) ? users : [];
+        return list.map(u => ({
+            ...u,
+            id: String(u.id),
+            nombre: u.nombre || 'Sin nombre',
+            username: u.username || '',
+            usernameLabel: u.username ? `@${u.username}` : ''
+        }));
+    }, [users]);
+
+    const editingUserFallbackLabel = useMemo(() => {
+        if (!editingAccess) return null;
+        const uname = editingAccess.username ? `@${editingAccess.username}` : '';
+        const name = editingAccess.user_name || '';
+        if (uname && name) return `${uname} - ${name}`;
+        return name || uname || null;
+    }, [editingAccess]);
 
     // Index existing accesses per user
     const accessByUserMap = useMemo(() => {
@@ -421,17 +442,24 @@ export default function UserAccessAssignModal({
                                     <label className={labelCls}>
                                         <UsersIcon size={14} className="text-indigo-600" /> 1. Usuario
                                     </label>
-                                    <select 
-                                        value={selectedUserId} 
+                                    <SearchableSelect
+                                        options={userOptions}
+                                        value={selectedUserId ? String(selectedUserId) : ''}
                                         disabled={isEditing}
                                         onChange={(e) => applyIndividualUserSelection(e.target.value)}
-                                        className={selectCls}
-                                    >
-                                        <option value="">Seleccionar usuario...</option>
-                                        {users.map(u => (
-                                            <option key={u.id} value={u.id}>{u.nombre} (@{u.username})</option>
-                                        ))}
-                                    </select>
+                                        placeholder="Buscar o seleccionar usuario..."
+                                        valueKey="id"
+                                        labelKey="nombre"
+                                        codeKey={['usernameLabel']}
+                                        codeLabel="USUARIO"
+                                        searchKeys={['nombre', 'username', 'usernameLabel', 'email', 'correo']}
+                                        selectedLabel={editingUserFallbackLabel}
+                                        isClearable={!isEditing}
+                                        dropdownWidth={360}
+                                        className={`!px-4 !py-2.5 !border-slate-200 !text-sm !font-medium !normal-case ${
+                                            isEditing ? '!bg-slate-100 !text-slate-600' : '!bg-slate-50 !text-slate-900'
+                                        }`}
+                                    />
                                 </div>
 
                                 <div>
