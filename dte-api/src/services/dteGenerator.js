@@ -579,14 +579,19 @@ async function generateDTE(payload) {
 
         // Ítem gravado: asegurar que el IVA (20) esté declarado en los tributos del ítem
         // Usar el valor calculado (calcItem) — el payload puede omitir venta_gravada (ver dte.service.js)
+        const hasLineAmount = parseFloat(calcItem.ventaGravada || 0) > 0 || parseFloat(calcItem.ventaExenta || 0) > 0 || parseFloat(calcItem.ventaNoSuj || 0) > 0;
         if (!item.exento && itemTributos.length > 0 && !itemTributos.includes('20') &&
             parseFloat(calcItem.ventaGravada || 0) > 0) {
             itemTributos = ['20', ...itemTributos];
         }
 
-        // Ítem gravado sin tributos: el esquema exige mínimo 1 (minItems) — forzar IVA
-        if (!item.exento && itemTributos.length === 0) {
+        // Ítem gravado con monto > 0 sin tributos: el esquema exige mínimo 1 (minItems) — forzar IVA
+        if (!item.exento && itemTributos.length === 0 && parseFloat(calcItem.ventaGravada || 0) > 0) {
             itemTributos = ['20'];
+        }
+        // Ítem informativo en $0.00 (ej. transporte): sin tributos gravados
+        if (!hasLineAmount) {
+            itemTributos = [];
         }
 
         const relatedDocs = (payload.documentoRelacionado && payload.documentoRelacionado.length > 0)
@@ -1189,13 +1194,27 @@ async function generateDTE(payload) {
     }
 
     // 7. Final DTE Object
+    let apendiceItems = null;
+    if (['01', '03', '04', '05', '06'].includes(tipoDte)) {
+        const placaRaw = String(payload.vehicle_plate || payload.transporte?.numPlaca || '').trim();
+        const choferRaw = String(payload.transporter_name || payload.transporte?.nombreChofer || '').trim();
+        const entries = [];
+        if (placaRaw) {
+            entries.push({ campo: 'Placa', etiqueta: 'Placa de Vehículo', valor: sanitizeText(placaRaw).substring(0, 150) });
+        }
+        if (choferRaw) {
+            entries.push({ campo: 'Motorista', etiqueta: 'Motorista / Transporte', valor: sanitizeText(choferRaw).substring(0, 150) });
+        }
+        if (entries.length > 0) apendiceItems = entries;
+    }
+
     const dte = {
         identificacion,
         emisor,
         receptor: finalReceptor,
         cuerpoDocumento: corpoItems,
         resumen,
-        apendice: null
+        apendice: apendiceItems
     };
 
     if (tipoDte !== '07' && tipoDte !== '14') {

@@ -142,6 +142,7 @@ class DteService {
                                 codigo: item.codigo,
                                 cantidad: item.cantidad,
                                 precioUnitario: item.precio_unitario || item.precio,
+                                venta_gravada: (item.venta_gravada !== undefined && item.venta_gravada !== null) ? parseFloat(item.venta_gravada) : null,
                                 montoDescu: item.monto_descuento || item.descuento || 0,
                                 referencedDoc: (payload.header?.dte_type === '05' && fallbackRef)
                                     ? (item.referencedDoc || fallbackRef)
@@ -187,6 +188,8 @@ class DteService {
                         observaciones: payload.header.observaciones || 'Exportación'
                     };
                 })() : null,
+                transporter_name: payload.header.transporter_name || null,
+                vehicle_plate: payload.header.vehicle_plate || null,
                 transporte: payload.header.dte_type === '04' ? {
                     bienTitulo: payload.header.remission_type || '02',
                     nombreChofer: payload.header.transporter_name,

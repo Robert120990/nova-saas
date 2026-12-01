@@ -43,6 +43,20 @@ const formatDUI = (value) => {
     return `${v.slice(0, 8)}-${v.slice(8)}`;
 };
 
+const parseRejectionMeta = (sale) => {
+    let raw = sale?.respuesta_hacienda || sale?.dte_error;
+    if (!raw) return { code: null, reason: '', requiresRegenerate: false };
+    if (typeof raw === 'string') {
+        try { raw = JSON.parse(raw); } catch { return { code: null, reason: String(raw), requiresRegenerate: /numerocontrol|ya existe/i.test(String(raw)) }; }
+    }
+    const resp = raw?.respuestaHacienda || raw;
+    const code = resp?.codigoMsg ? String(resp.codigoMsg) : null;
+    const obsList = Array.isArray(resp?.observaciones) ? resp.observaciones.filter(Boolean) : [];
+    const reason = [resp?.descripcionMsg, obsList[0]].filter(Boolean).join(' — ') || resp?.message || '';
+    const requiresRegenerate = code === '004' || /numerocontrol|ya existe un registro con ese valor/i.test(reason);
+    return { code, reason, requiresRegenerate };
+};
+
 const PdfFileIcon = ({ size = 14, className = "text-rose-600" }) => (
     <svg 
         width={size} 
@@ -674,26 +688,59 @@ const SalesHistory = () => {
                 return <span className="flex items-center gap-1 px-2 py-0.5 bg-emerald-50 text-emerald-700 rounded-lg text-[9px] font-black uppercase tracking-wider"><CheckCircle2 size={11} /> Aceptado</span>;
             case 'REJECTED':
             case 'RECHAZADO':
-            case 'ERROR':
+            case 'ERROR': {
+                const { code, reason, requiresRegenerate } = parseRejectionMeta(sale);
+                const shortReason = code === '004'
+                    ? 'Cód. 004: N° control duplicado en MH (requiere Regenerar DTE)'
+                    : reason
+                        ? `${code ? `Cód. ${code}: ` : ''}${reason.length > 52 ? `${reason.slice(0, 52)}...` : reason}`
+                        : 'Clic para ver diagnóstico en MH';
                 return (
-                    <button
-                        type="button"
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedSaleForDiag(sale);
-                            setIsDiagModalOpen(true);
-                        }}
-                        className="group inline-flex items-center gap-1.5 px-2 py-0.5 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg text-[9px] font-black uppercase tracking-wider border border-rose-200 shadow-2xs hover:shadow transition-all cursor-pointer active:scale-95"
-                        title="Haga clic para ver el Diagnóstico Inteligente con IA de Hacienda"
-                    >
-                        <XCircle size={11} className="text-rose-600" />
-                        <span>Rechazado</span>
-                        <span className="inline-flex items-center gap-0.5 px-1 py-0.2 bg-gradient-to-r from-violet-600 to-indigo-600 text-white rounded text-[8px] font-black shadow-2xs tracking-tight ml-0.5 group-hover:scale-105 transition-transform">
-                            <Sparkles size={8} className="text-amber-300 animate-pulse" />
-                            <span>IA</span>
-                        </span>
-                    </button>
+                    <div className="flex flex-col items-start gap-1">
+                        <button
+                            type="button"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedSaleForDiag(sale);
+                                setIsDiagModalOpen(true);
+                            }}
+                            className="group inline-flex items-center gap-1.5 px-2 py-0.5 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg text-[9px] font-black uppercase tracking-wider border border-rose-200 shadow-2xs hover:shadow transition-all cursor-pointer active:scale-95"
+                            title={reason ? `${code ? `Código ${code}: ` : ''}${reason}\n\n${requiresRegenerate ? 'Acción: Usar Regenerar DTE (nuevo correlativo).' : 'Acción: Clic para ver Diagnóstico IA o usar Solventar.'}` : 'Haga clic para ver el Diagnóstico Inteligente con IA de Hacienda'}
+                        >
+                            <XCircle size={11} className="text-rose-600" />
+                            <span>Rechazado</span>
+                            <span className="inline-flex items-center gap-0.5 px-1 py-0.2 bg-gradient-to-r from-violet-600 to-indigo-600 text-white rounded text-[8px] font-black shadow-2xs tracking-tight ml-0.5 group-hover:scale-105 transition-transform">
+                                <Sparkles size={8} className="text-amber-300 animate-pulse" />
+                                <span>IA</span>
+                            </span>
+                        </button>
+                        <div className="flex items-center gap-1 flex-wrap max-w-[230px]">
+                            <span className="text-[9px] font-semibold text-rose-600/90 leading-tight" title={reason}>
+                                {shortReason}
+                            </span>
+                            {requiresRegenerate && canRegenerateDTE ? (
+                                <button
+                                    type="button"
+                                    onClick={(e) => { e.stopPropagation(); handleRegenerateDTE(sale); }}
+                                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded text-[8.5px] font-extrabold transition-colors"
+                                    title="Generar nuevo número de control y código de generación para enviar a MH"
+                                >
+                                    <RefreshCcw size={8} /> Regenerar
+                                </button>
+                            ) : (
+                                <button
+                                    type="button"
+                                    onClick={(e) => { e.stopPropagation(); setCorregirDteState({ isOpen: true, saleId: sale.id, initialTab: null }); }}
+                                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded text-[8.5px] font-extrabold transition-colors"
+                                    title="Abrir asistente para corregir y reintentar el envío a Hacienda"
+                                >
+                                    <Wrench size={8} /> Solventar
+                                </button>
+                            )}
+                        </div>
+                    </div>
                 );
+            }
             case 'SENT':
                 return <span className="flex items-center gap-1 px-2 py-0.5 bg-blue-50 text-blue-700 rounded-lg text-[9px] font-black uppercase tracking-wider"><Clock size={11} /> Enviado</span>;
             case 'anulado':

@@ -1001,14 +1001,48 @@ const SalesTerminal = () => {
 
     const handleFleetChange = (newFleetId) => {
         setCustomerFleetId(newFleetId);
-        if (tipoDte === '04' && newFleetId) {
-            const fleetObj = (Array.isArray(customerFleets) ? customerFleets : []).find(f => String(f.id) === String(newFleetId));
+        const fleetObj = newFleetId
+            ? (Array.isArray(customerFleets) ? customerFleets : []).find(f => String(f.id) === String(newFleetId))
+            : null;
+        if (tipoDte === '04' && fleetObj) {
+            setNrData(prev => ({
+                ...prev,
+                transporterName: fleetObj.motorista || prev.transporterName,
+                vehiclePlate: fleetObj.placa || prev.vehiclePlate
+            }));
+        }
+        if (tipoDte !== '05' && tipoDte !== '07') {
             if (fleetObj) {
-                setNrData(prev => ({
-                    ...prev,
-                    transporterName: fleetObj.motorista || prev.transporterName,
-                    vehiclePlate: fleetObj.placa || prev.vehiclePlate
-                }));
+                const vehicleInfo = [fleetObj.tipo_vehiculo, fleetObj.marca, fleetObj.modelo, fleetObj.anio].filter(Boolean).join(' ').trim();
+                const descParts = [
+                    fleetObj.placa ? `Placa: ${fleetObj.placa}` : '',
+                    fleetObj.motorista ? `Motorista: ${fleetObj.motorista}` : '',
+                    vehicleInfo ? `Unidad: ${vehicleInfo}` : ''
+                ].filter(Boolean);
+                const transportName = `TRANSPORTE — ${descParts.join(' | ')}`;
+                setCart(prev => {
+                    const hasExisting = prev.some(it => it.isTransportItem || it.id === 'transport-fleet-item');
+                    if (hasExisting) {
+                        return prev.map(it => (it.isTransportItem || it.id === 'transport-fleet-item')
+                            ? { ...it, nombre: transportName }
+                            : it);
+                    }
+                    return [...prev, {
+                        id: 'transport-fleet-item',
+                        product_id: null,
+                        codigo: 'TRANSP',
+                        nombre: transportName,
+                        precio: 0,
+                        cantidad: 1,
+                        descuento: 0,
+                        exento: false,
+                        tipo_combustible: 0,
+                        isManual: true,
+                        isTransportItem: true
+                    }];
+                });
+            } else {
+                setCart(prev => prev.filter(it => !it.isTransportItem && it.id !== 'transport-fleet-item'));
             }
         }
     };
@@ -1924,8 +1958,12 @@ const SalesTerminal = () => {
         }
 
         if (tipoDte === '05' && referencingSale) {
-            if (totals.total > (parseFloat(referencingSale.total_pagar) + 0.01)) {
-                return toast.error(`El monto de la Nota de Crédito ($${totals.total.toFixed(2)}) no puede ser mayor al documento original ($${parseFloat(referencingSale.total_pagar).toFixed(2)})`);
+            const maxAllowedTotal = Math.max(
+                parseFloat(referencingSale.total_pagar) || 0,
+                parseFloat(referencingSale.dte_total_pagar) || 0
+            );
+            if (totals.total > (maxAllowedTotal + 0.01)) {
+                return toast.error(`El monto de la Nota de Crédito ($${totals.total.toFixed(2)}) no puede ser mayor al documento original ($${maxAllowedTotal.toFixed(2)})`);
             }
         }
 
@@ -2085,7 +2123,7 @@ const SalesTerminal = () => {
                 
                 return {
                     num_item: idx + 1,
-                    product_id: item.isManual ? null : item.id,
+                    product_id: (item.isManual || item.isTransportItem || typeof item.id === 'string') ? null : item.id,
                     codigo: item.codigo || null,
                     descripcion: item.nombre,
                     cantidad: item.cantidad,
@@ -2860,6 +2898,9 @@ const SalesTerminal = () => {
     const updateItem = (id, field, value) => {
         setCart(cart.map(item => {
             if (item.id === id) {
+                if (field === 'nombre') {
+                    return { ...item, nombre: value };
+                }
                 // Validación para Nota de Crédito (05)
                 if (tipoDte === '05') {
                     if (field === 'cantidad') {
@@ -3505,9 +3546,27 @@ const SalesTerminal = () => {
                                         {cart.map((item) => (
                                             <tr key={item.id} className="group hover:bg-slate-50/50 transition-colors">
                                                 <td className="pl-6 py-4" data-label="Ítem">
-                                                    <div className="font-bold text-slate-800 text-xs">{item.nombre}</div>
-                                                    <div className="flex items-center gap-2">
+                                                    {(item.isTransportItem || (item.isManual && parseFloat(item.precio) === 0)) ? (
+                                                        <div className="space-y-1">
+                                                            <input
+                                                                type="text"
+                                                                value={item.nombre}
+                                                                onChange={(e) => updateItem(item.id, 'nombre', e.target.value)}
+                                                                className="w-full min-w-[200px] px-2 py-1 bg-sky-50/70 border border-sky-200 rounded-lg font-bold text-slate-800 text-xs outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-400"
+                                                                placeholder="Detalle de transporte / nota..."
+                                                            />
+                                                        </div>
+                                                    ) : (
+                                                        <div className="font-bold text-slate-800 text-xs">{item.nombre}</div>
+                                                    )}
+                                                    <div className="flex items-center gap-2 mt-0.5">
                                                         <span className="text-[9px] font-mono text-indigo-400">{item.codigo}</span>
+                                                        {item.isTransportItem && (
+                                                            <span className="inline-flex items-center gap-1 text-[8px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-1.5 py-0.5 rounded-full">
+                                                                <Truck size={9} className="text-sky-600" />
+                                                                Transporte editable
+                                                            </span>
+                                                        )}
                                                         {item.isAgreedPrice && (
                                                             <span className="inline-flex items-center gap-1 text-[8px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded-full" title={`Precio pactado en acuerdo con cliente: $${parseFloat(item.precio || 0).toFixed(2)}`}>
                                                                 <Handshake size={9} className="text-indigo-600" />
@@ -3632,7 +3691,8 @@ const SalesTerminal = () => {
                                                     {tipoDte === '05' ? (
                                                         <div className="flex items-center justify-end gap-1">
                                                             <MoneyInput 
-                                                                className="w-20 text-right bg-indigo-50 border border-indigo-100 rounded-lg font-black text-xs py-1 px-2 focus:ring-2 focus:ring-indigo-500/20"
+                                                                step="any"
+                                                                className="w-24 text-right bg-indigo-50 border border-indigo-100 rounded-lg font-black text-xs py-1 px-2 focus:ring-2 focus:ring-indigo-500/20"
                                                                 value={item.precio}
                                                                 onChange={(e) => updateItem(item.id, 'precio', parseFloat(e.target.value) || 0)}
                                                                 onFocus={(e) => e.target.select()}

@@ -466,9 +466,46 @@ const generateRTEEModern = (data) => {
                .text(conditionLabel, col2X, r2y + 3.5, { align: 'center', width: 62 });
 
             // ==========================================
+            // 3.B TARJETA COMPACTA DE TRANSPORTE / FLOTA (Opcional)
+            // ==========================================
+            const trInfo = data.transporte || null;
+            const trParts = [];
+            if (trInfo?.placa) trParts.push(`Placa: ${trInfo.placa}`);
+            if (trInfo?.motorista) trParts.push(`Motorista: ${trInfo.motorista}`);
+            if (trInfo?.unidad) trParts.push(`Unidad: ${trInfo.unidad}`);
+            if (trInfo?.codigo_interno) trParts.push(`Cód. Flota: ${trInfo.codigo_interno}`);
+            if (Array.isArray(data.apendice)) {
+                data.apendice.forEach(ap => {
+                    const campo = String(ap?.etiqueta || ap?.campo || '').trim();
+                    const val = String(ap?.valor || '').trim();
+                    if (val && !trParts.some(p => p.includes(val))) {
+                        trParts.push(campo ? `${campo}: ${val}` : val);
+                    }
+                });
+            }
+            let transportBandH = 0;
+            if (trParts.length > 0) {
+                const transportY = receptorY + calculatedReceptorH + 6;
+                const transportText = trParts.join('   |   ');
+                doc.fontSize(7.2).font('Helvetica-Bold');
+                const tTextH = doc.heightOfString(transportText, { width: pageWidth - 20 });
+                const boxH = Math.max(26, Math.ceil(tTextH) + 18);
+                transportBandH = boxH + 6;
+                doc.roundedRect(startX, transportY, pageWidth, boxH, 4)
+                   .lineWidth(0.75)
+                   .strokeColor('#bae6fd')
+                   .fillColor('#f0f9ff')
+                   .fillAndStroke();
+                doc.fillColor('#0369a1').fontSize(6.2).font('Helvetica-Bold')
+                   .text('TRANSPORTE / FLOTA:', startX + 10, transportY + 4.5);
+                doc.fillColor(THEME.navyDark).fontSize(7.2).font('Helvetica-Bold')
+                   .text(transportText, startX + 10, transportY + 12.5, { width: pageWidth - 20 });
+            }
+
+            // ==========================================
             // 4. TABLA DE ÍTEMS / DETALLE
             // ==========================================
-            const tableStartY = receptorY + calculatedReceptorH + 10;
+            const tableStartY = receptorY + calculatedReceptorH + transportBandH + 10;
 
             if (dte.tipoDte === '07') {
                 // --- 4.A TABLA DTE 07: COMPROBANTE DE RETENCIÓN ---

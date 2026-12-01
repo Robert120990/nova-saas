@@ -2251,10 +2251,13 @@ const getSaleRTEEPdfBuffer = async (id, companyId) => {
         `SELECT h.*, h.estado as sale_estado,
         s.nombre as seller_name, p.nombre as pos_name, c.nombre as customer_name, c.correo as customer_email,
         c.nrc as customer_nrc,
+        cf.placa as fleet_placa, cf.motorista as fleet_motorista, cf.codigo_interno as fleet_codigo,
+        cf.tipo_vehiculo as fleet_tipo_vehiculo, cf.marca as fleet_marca, cf.modelo as fleet_modelo, cf.anio as fleet_anio,
         COALESCE(d_c.status, d_v.status) as dte_status, COALESCE(d_c.numero_control, d_v.numero_control) as dte_control, COALESCE(d_c.respuesta_hacienda, d_v.respuesta_hacienda) as respuesta_hacienda, COALESCE(d_c.respuesta_hacienda, d_v.respuesta_hacienda) as dte_error,
         COALESCE(d_c.json_original, d_v.json_original) as json_original, COALESCE(d_c.sello_recepcion, d_v.sello_recepcion) as sello_recepcion, COALESCE(d_c.fh_procesamiento, d_v.fh_procesamiento) as fh_procesamiento
         FROM sales_headers h
         LEFT JOIN customers c ON h.customer_id = c.id
+        LEFT JOIN customer_fleets cf ON h.customer_fleet_id = cf.id
         LEFT JOIN sellers s ON h.seller_id = s.id
         LEFT JOIN points_of_sale p ON h.pos_id = p.id
         LEFT JOIN dtes d_c ON d_c.codigo_generacion = h.codigo_generacion AND d_c.company_id = h.company_id
@@ -2391,7 +2394,16 @@ const getSaleRTEEPdfBuffer = async (id, companyId) => {
             ivaRetenido: item.ivaRetenido || 0,
             codigoRetencionMH: item.codigoRetencionMH || null,
             tributos: item.tributos || null,
-        }))
+        })),
+        transporte: (() => {
+            const placa = String(venta.vehicle_plate || venta.fleet_placa || '').trim();
+            const motorista = String(venta.transporter_name || venta.fleet_motorista || '').trim();
+            const codigoInterno = String(venta.fleet_codigo || '').trim();
+            const unidad = [venta.fleet_tipo_vehiculo, venta.fleet_marca, venta.fleet_modelo, venta.fleet_anio].filter(Boolean).join(' ').trim();
+            if (!placa && !motorista && !codigoInterno && !unidad) return null;
+            return { placa, motorista, codigo_interno: codigoInterno, unidad };
+        })(),
+        apendice: Array.isArray(dteJson.apendice) ? dteJson.apendice : null
     };
 
     reportData.isVoided = ['anulado', 'invalidado'].includes((venta.estado || '').toLowerCase()) ||
