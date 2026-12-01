@@ -30,7 +30,7 @@ import { useConfirm } from '../context/ConfirmContext';
 import Money, { MoneyInput } from '../components/ui/Money';
 import Pagination from '../components/ui/Pagination';
 import { useDirtyTracker } from '../hooks/useDirtyTracker';
-import { formatDate, formatTime } from '../utils/dateUtils';
+import { formatDate, formatDateTime, formatTime } from '../utils/dateUtils';
 
 const CashClosing = () => {
     const queryClient = useQueryClient();
@@ -1439,71 +1439,98 @@ const CashClosing = () => {
                                 onClick={async () => {
                                     const s = shiftSummary;
                                     if (!s) return;
+                                    // Abrir ventana síncronamente dentro del evento de clic para evitar bloqueo de popups
+                                    const pw = window.open('', '_blank', 'width=380,height=620');
                                     const totalSales = parseFloat(s.total_sales || 0);
                                     const catsHtml = (s.salesByCategory || []).map(c => {
-                                        const pct = totalSales > 0 ? ((c.total / totalSales) * 100).toFixed(1) : 0;
-                                        return `<div class="row"><span>${c.categoria}</span><span>$${c.total.toFixed(2)} (${pct}%)</span></div>`;
+                                        const catTotal = parseFloat(c.total || 0);
+                                        const pct = totalSales > 0 ? ((catTotal / totalSales) * 100).toFixed(1) : 0;
+                                        return `<div class="row"><span>${c.categoria}</span><span>$${catTotal.toFixed(2)} (${pct}%)</span></div>`;
                                     }).join('');
                                     const methodsHtml = (s.methods || []).map(m => 
-                                        `<div class="row"><span>${m.name}</span><span>$${m.total.toFixed(2)}</span></div>`
+                                        `<div class="row"><span>${m.name}</span><span>$${parseFloat(m.total || 0).toFixed(2)}</span></div>`
                                     ).join('');
                                     const expensesHtml = (s.expenses || []).map(e =>
-                                        `<div class="row"><span>${e.description}</span><span>-$${e.amount.toFixed(2)}</span></div>`
+                                        `<div class="row"><span>${e.description}</span><span>-$${parseFloat(e.amount || 0).toFixed(2)}</span></div>`
                                     ).join('');
                                     const incomesHtml = (s.incomes || []).map(i =>
-                                        `<div class="row"><span>Ingreso: ${i.description}</span><span>+$${i.amount.toFixed(2)}</span></div>`
+                                        `<div class="row"><span>Ingreso: ${i.description}</span><span>+$${parseFloat(i.amount || 0).toFixed(2)}</span></div>`
                                     ).join('');
                                     const remesasHtml = (s.remesas || []).map(r =>
-                                        `<div class="row"><span>#${r.numero} ${r.description}</span><span>-$${r.amount.toFixed(2)}</span></div>`
+                                        `<div class="row"><span>#${r.numero} ${r.description}</span><span>-$${parseFloat(r.amount || 0).toFixed(2)}</span></div>`
                                     ).join('');
                                     const puntosHtml = (s.puntos || []).map(p =>
-                                        `<div class="row"><span>Puntos: ${p.description}</span><span>-$${p.amount.toFixed(2)}</span></div>`
+                                        `<div class="row"><span>Puntos: ${p.description}</span><span>-$${parseFloat(p.amount || 0).toFixed(2)}</span></div>`
                                     ).join('');
                                     const tarjetasHtml = (s.tarjetas || []).map(t =>
                                         `<div class="row"><span>${t.num_autorizacion ? `Aut #${t.num_autorizacion} ` : ''}${t.description || 'Tarjeta'}${t.num_tarjeta ? ` (*${t.num_tarjeta})` : ''}</span><span>$${parseFloat(t.amount || 0).toFixed(2)}</span></div>`
                                     ).join('');
 
-                                    const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Arqueo</title>
+                                    const now = new Date();
+                                    const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Arqueo de Turno</title>
                                     <style>
-                                        @page { margin: 0; }
-                                        body { 
-                                            font-family: 'Courier New', Courier, monospace; 
-                                            width: 80mm; 
-                                            margin: 0; 
-                                            padding: 5mm;
-                                            font-size: 11px;
+                                        * { box-sizing: border-box; }
+                                        @page { size: 80mm auto; margin: 0; }
+                                        html, body {
+                                            margin: 0;
+                                            padding: 0;
+                                            width: 100%;
+                                            background: #fff;
+                                            color: #000;
+                                            font-family: 'Courier New', Courier, monospace;
+                                            font-size: 10.5px;
+                                            font-weight: 600;
                                             line-height: 1.3;
+                                        }
+                                        .ticket {
+                                            width: 100%;
+                                            max-width: 70mm;
+                                            margin: 0;
+                                            padding: 2mm 2.5mm 4mm 2mm;
+                                        }
+                                        @media screen {
+                                            body { background: #f1f5f9; padding: 8px 0; }
+                                            .ticket { margin: 0 auto; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,0.12); }
+                                        }
+                                        @media print {
+                                            html, body { width: 100%; max-width: 70mm; background: #fff; }
+                                            .ticket { width: 100%; max-width: 70mm; margin: 0; padding: 2mm 2.5mm 4mm 2mm; box-shadow: none; }
                                         }
                                         .center { text-align: center; }
                                         .bold { font-weight: bold; }
-                                        .dashed { border-top: 1px dashed #000; margin: 6px 0; }
-                                        .row { display: flex; justify-content: space-between; }
+                                        .dashed { border-top: 1px dashed #000; margin: 5px 0; }
+                                        .row { display: flex; justify-content: space-between; align-items: flex-start; gap: 4px; }
+                                        .row > span:first-child { flex: 1; min-width: 0; word-break: break-word; padding-right: 4px; }
+                                        .row > span:last-child { white-space: nowrap; flex-shrink: 0; text-align: right; }
                                     </style></head><body>
-                                    <div class="center bold" style="font-size:13px;">ARQUEO DE TURNO</div>
-                                    <div class="center" style="font-size:9px;">${s.status === 'closed' ? 'CERRADO' : 'ACTIVO'}</div>
-                                    <div class="center" style="font-size:9px; margin-top:3px;">${s.pos_name || 'Sin terminal'} — ${s.branch_name || ''}</div>
-                                    <div class="center" style="font-size:8px; margin-top:2px;">Vendedor: ${s.seller_name || 'Sin asignar'}</div>
-                                    <div class="center" style="font-size:8px;">Apertura: ${new Date(s.start_time).toLocaleString('es-SV')}</div>
-                                    ${s.end_time ? `<div class="center" style="font-size:8px;">Cierre: ${new Date(s.end_time).toLocaleString('es-SV')}</div>` : ''}
-                                    <div class="center" style="font-size:9px; margin-top:3px;">${new Date().toLocaleDateString('es-SV')} — ${new Date().toLocaleTimeString('es-SV')}</div>
-                                    <div class="dashed"></div>
-                                    <div class="row bold"><span>Fondo Inicial</span><span>$${parseFloat(s.opening_balance || 0).toFixed(2)}</span></div>
-                                    ${parseFloat(s.closing_balance || 0) > 0 ? `<div class="row bold"><span>Fondo Final (En Caja)</span><span>-$${parseFloat(s.closing_balance || 0).toFixed(2)}</span></div>` : ''}
-                                    <div class="dashed"></div>
-                                    <div class="bold" style="margin-bottom:2px;">VENTAS POR MÉTODO</div>${methodsHtml}
-                                    <div class="row bold" style="margin-top:4px;"><span>TOTAL VENTAS</span><span>$${totalSales.toFixed(2)}</span></div>
-                                    <div class="dashed"></div>
-                                    ${catsHtml ? `<div class="bold" style="margin-bottom:2px;">VENTAS POR CATEGORÍA</div>${catsHtml}<div class="dashed"></div>` : ''}
-                                    ${incomesHtml ? `<div class="bold" style="margin-bottom:2px;">INGRESOS</div>${incomesHtml}<div class="dashed"></div>` : ''}
-                                    ${tarjetasHtml ? `<div class="bold" style="margin-bottom:2px;">TARJETAS / VOUCHERS</div>${tarjetasHtml}<div class="row bold"><span>Total Tarjetas</span><span>$${parseFloat(s.total_tarjetas || 0).toFixed(2)}</span></div><div class="dashed"></div>` : ''}
-                                    ${remesasHtml ? `<div class="bold" style="margin-bottom:2px;">REMESAS</div>${remesasHtml}<div class="dashed"></div>` : ''}
-                                    ${puntosHtml ? `<div class="bold" style="margin-bottom:2px;">PUNTOS</div>${puntosHtml}<div class="dashed"></div>` : ''}
-                                    ${expensesHtml ? `<div class="bold" style="margin-bottom:2px;">GASTOS</div>${expensesHtml}<div class="dashed"></div>` : ''}
-                                    <div class="row bold"><span>Esperado en Caja</span><span>$${(s.expected || 0).toFixed(2)}</span></div>
-                                    <div class="row bold"><span>Contado Físico</span><span>$${(s.actual || 0).toFixed(2)}</span></div>
-                                    <div class="row bold"><span>Diferencia</span><span>$${(s.difference || 0).toFixed(2)}</span></div>
-                                    <div class="dashed"></div>
-                                    <div class="center" style="font-size:8px; margin-top:6px;">Impreso ${new Date().toLocaleString('es-SV')}</div>
+                                    <div class="ticket">
+                                        <div class="center bold" style="font-size:13px;">ARQUEO DE TURNO</div>
+                                        <div class="center" style="font-size:9px;">${s.status === 'closed' ? 'CERRADO' : 'ACTIVO'}</div>
+                                        <div class="center" style="font-size:9px; margin-top:3px;">${s.pos_name || 'Sin terminal'} — ${s.branch_name || ''}</div>
+                                        <div class="center" style="font-size:8px; margin-top:2px;">Vendedor: ${s.seller_name || 'Sin asignar'}</div>
+                                        <div class="center" style="font-size:8px;">Apertura: ${formatDateTime(s.start_time)}</div>
+                                        ${s.end_time ? `<div class="center" style="font-size:8px;">Cierre: ${formatDateTime(s.end_time)}</div>` : ''}
+                                        <div class="center" style="font-size:9px; margin-top:3px;">${formatDate(now)} — ${formatTime(now)}</div>
+                                        <div class="dashed"></div>
+                                        <div class="row bold"><span>Fondo Inicial</span><span>$${parseFloat(s.opening_balance || 0).toFixed(2)}</span></div>
+                                        ${parseFloat(s.closing_balance || 0) > 0 ? `<div class="row bold"><span>Fondo Final (En Caja)</span><span>-$${parseFloat(s.closing_balance || 0).toFixed(2)}</span></div>` : ''}
+                                        <div class="dashed"></div>
+                                        <div class="bold" style="margin-bottom:2px;">VENTAS POR MÉTODO</div>${methodsHtml}
+                                        <div class="row bold" style="margin-top:4px;"><span>TOTAL VENTAS</span><span>$${totalSales.toFixed(2)}</span></div>
+                                        <div class="dashed"></div>
+                                        ${catsHtml ? `<div class="bold" style="margin-bottom:2px;">VENTAS POR CATEGORÍA</div>${catsHtml}<div class="dashed"></div>` : ''}
+                                        ${incomesHtml ? `<div class="bold" style="margin-bottom:2px;">INGRESOS</div>${incomesHtml}<div class="dashed"></div>` : ''}
+                                        ${tarjetasHtml ? `<div class="bold" style="margin-bottom:2px;">TARJETAS / VOUCHERS</div>${tarjetasHtml}<div class="row bold"><span>Total Tarjetas</span><span>$${parseFloat(s.total_tarjetas || 0).toFixed(2)}</span></div><div class="dashed"></div>` : ''}
+                                        ${remesasHtml ? `<div class="bold" style="margin-bottom:2px;">REMESAS</div>${remesasHtml}<div class="dashed"></div>` : ''}
+                                        ${puntosHtml ? `<div class="bold" style="margin-bottom:2px;">PUNTOS</div>${puntosHtml}<div class="dashed"></div>` : ''}
+                                        ${expensesHtml ? `<div class="bold" style="margin-bottom:2px;">GASTOS</div>${expensesHtml}<div class="dashed"></div>` : ''}
+                                        <div class="row bold"><span>Esperado en Caja</span><span>$${parseFloat(s.expected || 0).toFixed(2)}</span></div>
+                                        <div class="row bold"><span>Contado Físico</span><span>$${parseFloat(s.actual || 0).toFixed(2)}</span></div>
+                                        <div class="row bold"><span>Diferencia</span><span>$${parseFloat(s.difference || 0).toFixed(2)}</span></div>
+                                        <div class="dashed"></div>
+                                        <div class="center" style="font-size:8px; margin-top:6px;">Impreso ${formatDateTime(now)}</div>
+                                        <div style="height: 10mm;"></div>
+                                    </div>
                                     </body></html>`;
 
                                     // Verificar si el POS tiene QZ Tray con impresora configurada
@@ -1516,16 +1543,34 @@ const CashClosing = () => {
                                                 const qzResult = await printTicket(html, pos.printer_name);
                                                 qzSuccess = qzResult?.success;
                                             }
-                                        } catch(e) {}
+                                        } catch { /* fallback a ventana emergente */ }
                                     }
 
-                                    if (!qzSuccess) {
-                                        // Fallback: vista previa normal
-                                        const pw = window.open('', '_blank', 'width=400,height=600');
-                                        pw.document.write(html);
-                                        pw.document.close();
-                                        pw.focus();
+                                    if (qzSuccess) {
+                                        if (pw && !pw.closed) pw.close();
+                                        return;
                                     }
+
+                                    if (!pw) {
+                                        toast.error('Permita ventanas emergentes para imprimir la tirilla térmica');
+                                        return;
+                                    }
+
+                                    pw.document.open();
+                                    pw.document.write(html);
+                                    pw.document.close();
+                                    pw.focus();
+                                    pw.onafterprint = () => {
+                                        try { pw.close(); } catch { /* noop */ }
+                                    };
+                                    setTimeout(() => {
+                                        try {
+                                            if (!pw.closed) {
+                                                pw.focus();
+                                                pw.print();
+                                            }
+                                        } catch { /* noop */ }
+                                    }, 250);
                                 }}
                                 className="w-full bg-slate-900 hover:bg-black text-white py-4 rounded-2xl font-black uppercase text-xs tracking-wider flex items-center justify-center gap-2 shadow-lg transition-all"
                             >
