@@ -4,6 +4,8 @@ import axios from 'axios';
 import Table from '../components/ui/Table';
 import Modal from '../components/ui/Modal';
 import Pagination from '../components/ui/Pagination';
+import { SellerFormModal } from '../components/sellers';
+import { unwrapList } from '../utils/apiUtils';
 import { Search, Edit, Trash2, Power, UserPlus } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -15,16 +17,17 @@ const Sellers = () => {
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [selectedSeller, setSelectedSeller] = useState(null);
     const [sellerToDelete, setSellerToDelete] = useState(null);
-    const [selectedBranchId, setSelectedBranchId] = useState('');
-    const [, setSelectedPosId] = useState('');
 
     const { data, isLoading } = useQuery({
         queryKey: ['sellers', search, page, limit],
         queryFn: async () => (await axios.get('/api/sellers', { params: { search, page, limit } })).data
     });
 
-    const { data: branches = [] } = useQuery({ queryKey: ['branches'], queryFn: async () => (await axios.get('/api/branches')).data });
-    
+    const { data: branches = [] } = useQuery({
+        queryKey: ['branches'],
+        queryFn: async () => unwrapList(await axios.get('/api/branches'))
+    });
+
     const mutation = useMutation({
         mutationFn: (sellerData) => {
             if (selectedSeller) return axios.put(`/api/sellers/${selectedSeller.id}`, sellerData);
@@ -34,8 +37,6 @@ const Sellers = () => {
             queryClient.invalidateQueries(['sellers']);
             setIsModalOpen(false);
             setSelectedSeller(null);
-            setSelectedBranchId('');
-            setSelectedPosId('');
             toast.success(selectedSeller ? 'Vendedor actualizado' : 'Vendedor creado');
         },
         onError: (error) => toast.error(error.response?.data?.message || 'Error al procesar la solicitud')
@@ -58,24 +59,9 @@ const Sellers = () => {
         }
     });
 
-    const handleSubmit = (e) => {
-        e.preventDefault();
-        const formData = new FormData(e.target);
-        const data = Object.fromEntries(formData);
-        data.allow_price_edit = formData.get('allow_price_edit') === 'on';
-        mutation.mutate(data);
-    };
-
     const handleEdit = (seller) => {
         setSelectedSeller(seller);
-        setSelectedBranchId(seller.branch_id);
-        setSelectedPosId(seller.pos_id || '');
         setIsModalOpen(true);
-    };
-
-    const handleBranchChange = (e) => {
-        setSelectedBranchId(e.target.value);
-        setSelectedPosId(''); // Reset POS when branch changes
     };
 
     const confirmDelete = () => {
@@ -92,7 +78,7 @@ const Sellers = () => {
                     <p className="text-slate-500 text-[11px] font-medium">Gestiona el personal de ventas y sus accesos al POS</p>
                 </div>
                 <button
-                    onClick={() => { setSelectedSeller(null); setSelectedBranchId(''); setSelectedPosId(''); setIsModalOpen(true); }}
+                    onClick={() => { setSelectedSeller(null); setIsModalOpen(true); }}
                     className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-1.5 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all shadow-lg shadow-indigo-600/20 active:scale-95"
                 >
                     <UserPlus size={20}/>
@@ -167,70 +153,14 @@ const Sellers = () => {
             )}
 
             {/* Modal de Creación/Edición */}
-            <Modal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} title={selectedSeller ? "Editar Vendedor" : "Nuevo Vendedor"}>
-                <form onSubmit={handleSubmit} className="space-y-4">
-                    <div className="space-y-1.5">
-                        <label className="text-xs font-bold text-slate-500 uppercase tracking-widest ml-1">Nombre Completo</label>
-                        <input name="nombre" defaultValue={selectedSeller?.nombre} placeholder="Ej: Juan Pérez" className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:border-indigo-400 transition-all font-medium" required />
-                    </div>
-                    
-                    <div className="space-y-1.5">
-                        <label className="text-xs font-bold text-slate-500 uppercase tracking-widest ml-1">Contraseña (PIN)</label>
-                        <input name="password" type="password" defaultValue={selectedSeller?.password} placeholder="Ej: 1234" className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:border-indigo-400 transition-all font-mono" required />
-                        <p className="text-[10px] text-slate-400 ml-1 italic font-spanish">Debe ser única por sucursal</p>
-                    </div>
-
-                    <div className="flex items-center gap-3 p-3 bg-slate-50 rounded-xl border border-slate-100">
-                        <label className="relative inline-flex items-center cursor-pointer">
-                            <input 
-                                type="checkbox" 
-                                name="allow_price_edit" 
-                                defaultChecked={selectedSeller?.allow_price_edit} 
-                                className="sr-only peer"
-                            />
-                            <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-indigo-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600"></div>
-                        </label>
-                        <div className="flex flex-col">
-                            <span className="text-sm font-bold text-slate-700 font-spanish">Permitir editar precio</span>
-                            <span className="text-[10px] text-slate-500 font-spanish">El vendedor podrá modificar el precio unitario en el POS</span>
-                        </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div className="space-y-1.5">
-                            <label className="text-xs font-bold text-slate-500 uppercase tracking-widest ml-1">Sucursal</label>
-                            <select 
-                                name="branch_id" 
-                                value={selectedBranchId}
-                                onChange={handleBranchChange}
-                                className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:border-indigo-400 transition-all cursor-pointer" 
-                                required
-                            >
-                                <option value="">Seleccionar...</option>
-                                {branches.map(b => <option key={b.id} value={b.id}>{b.nombre}</option>)}
-                            </select>
-                        </div>
-                        <div className="space-y-1.5">
-                            <label className="text-xs font-bold text-slate-500 uppercase tracking-widest ml-1">Estado</label>
-                            <select 
-                                name="status"
-                                defaultValue={selectedSeller?.status || 'activo'}
-                                className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:border-indigo-400 transition-all cursor-pointer"
-                            >
-                                <option value="activo">Activo</option>
-                                <option value="inactivo">Inactivo</option>
-                            </select>
-                        </div>
-                    </div>
-
-                    <div className="pt-4 flex gap-3">
-                        <button type="button" onClick={() => setIsModalOpen(false)} className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-600 py-3 rounded-xl font-bold transition-all">Cancelar</button>
-                        <button type="submit" disabled={mutation.isPending} className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white py-3 rounded-xl font-bold transition-all shadow-lg shadow-indigo-600/20 disabled:opacity-50">
-                            {selectedSeller ? 'Guardar Cambios' : 'Crear Vendedor'}
-                        </button>
-                    </div>
-                </form>
-            </Modal>
+            <SellerFormModal
+                isOpen={isModalOpen}
+                onClose={() => { setIsModalOpen(false); setSelectedSeller(null); }}
+                selectedSeller={selectedSeller}
+                branches={branches}
+                onSubmit={(payload) => mutation.mutate(payload)}
+                isPending={mutation.isPending}
+            />
 
             {/* Modal de Confirmación de Eliminación */}
             <Modal isOpen={!!sellerToDelete} onClose={() => setSellerToDelete(null)} title="Confirmar Eliminación">

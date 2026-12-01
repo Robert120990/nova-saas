@@ -1,13 +1,62 @@
 const pool = require('../config/db');
 const bcrypt = require('bcryptjs');
 
+const BCRYPT_HASH_REGEX = /^\$2[aby]\$\d{2}\$/;
+const ALLOWED_SELLER_FIELDS = [
+    'nombre',
+    'branch_id',
+    'pos_id',
+    'status',
+    'allow_price_edit',
+    'employee_id',
+    'is_egg_seller'
+];
+
+const isDuplicatePin = async (companyId, branchId, rawPin, excludeSellerId = null) => {
+    let sql = 'SELECT id, password FROM sellers WHERE company_id = ?';
+    const params = [companyId];
+    if (branchId !== null && branchId !== undefined && branchId !== '') {
+        sql += ' AND branch_id = ?';
+        params.push(branchId);
+    }
+    if (excludeSellerId !== null && excludeSellerId !== undefined) {
+        sql += ' AND id != ?';
+        params.push(excludeSellerId);
+    }
+    const [rows] = await pool.query(sql, params);
+    for (const row of rows) {
+        if (!row.password) continue;
+        if (await bcrypt.compare(rawPin, row.password)) {
+            return true;
+        }
+    }
+    return false;
+};
+
+const buildSellerPayload = (body = {}) => {
+    const payload = {};
+    for (const field of ALLOWED_SELLER_FIELDS) {
+        if (!Object.prototype.hasOwnProperty.call(body, field) || body[field] === undefined) continue;
+        if (field === 'allow_price_edit' || field === 'is_egg_seller') {
+            payload[field] = body[field] === true || body[field] === 1 || body[field] === '1' ? 1 : 0;
+        } else if (field === 'branch_id' || field === 'pos_id' || field === 'employee_id') {
+            payload[field] = body[field] === '' || body[field] === null ? null : Number(body[field]);
+        } else {
+            payload[field] = body[field];
+        }
+    }
+    return payload;
+};
+
 const getSellers = async (req, res) => {
     const { search = '', page = 1, limit = 15 } = req.query;
     const offset = (page - 1) * limit;
     
     try {
         let query = `
-            SELECT s.*, b.nombre as branch_name, p.nombre as pos_name,
+            SELECT s.id, s.company_id, s.branch_id, s.pos_id, s.employee_id, s.is_egg_seller,
+                   s.nombre, s.status, s.allow_price_edit, s.created_at, s.updated_at,
+                   b.nombre as branch_name, p.nombre as pos_name,
                 (SELECT ps.id
                  FROM pos_shifts ps
                  WHERE ps.status = 'open'
@@ -56,14 +105,23 @@ const getSellers = async (req, res) => {
 };
 
 const createSeller = async (req, res) => {
-    const data = req.body;
-    data.company_id = req.company_id;
+    const payload = buildSellerPayload(req.body);
+    payload.company_id = req.company_id;
+    const rawPin = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
+
+    if (!rawPin) {
+        return res.status(400).json({ message: 'La contraseña (PIN) es obligatoria' });
+    }
+
     try {
-        if (data.password) {
-            data.password = await bcrypt.hash(data.password, 10);
+        if (await isDuplicatePin(req.company_id, payload.branch_id, rawPin, null)) {
+            return res.status(400).json({ message: 'Ya existe otro vendedor con ese PIN en esta sucursal' });
         }
-        const [result] = await pool.query('INSERT INTO sellers SET ?', [data]);
-        res.status(201).json({ id: result.insertId, ...data, password: undefined });
+
+        payload.password = await bcrypt.hash(rawPin, 10);
+        const [result] = await pool.query('INSERT INTO sellers SET ?', [payload]);
+        const { password: _omitted, ...safePayload } = payload;
+        res.status(201).json({ id: result.insertId, ...safePayload });
     } catch (error) {
         console.error('Error in createSeller:', error);
         res.status(500).json({ message: 'Error al crear vendedor' });
@@ -72,12 +130,35 @@ const createSeller = async (req, res) => {
 
 const updateSeller = async (req, res) => {
     const { id } = req.params;
-    const data = req.body;
+    const payload = buildSellerPayload(req.body);
+    const rawPin = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
+
     try {
-        if (data.password) {
-            data.password = await bcrypt.hash(data.password, 10);
+        if (rawPin.length > 0 && !BCRYPT_HASH_REGEX.test(rawPin)) {
+            let targetBranchId = payload.branch_id;
+            if (targetBranchId === undefined) {
+                const [existing] = await pool.query(
+                    'SELECT branch_id FROM sellers WHERE id = ? AND company_id = ? LIMIT 1',
+                    [id, req.company_id]
+                );
+                if (existing.length === 0) {
+                    return res.status(404).json({ message: 'Vendedor no encontrado' });
+                }
+                targetBranchId = existing[0].branch_id;
+            }
+
+            if (await isDuplicatePin(req.company_id, targetBranchId, rawPin, Number(id))) {
+                return res.status(400).json({ message: 'Ya existe otro vendedor con ese PIN en esta sucursal' });
+            }
+
+            payload.password = await bcrypt.hash(rawPin, 10);
         }
-        await pool.query('UPDATE sellers SET ? WHERE id = ? AND company_id = ?', [data, id, req.company_id]);
+
+        if (Object.keys(payload).length === 0) {
+            return res.json({ message: 'Sin cambios que actualizar' });
+        }
+
+        await pool.query('UPDATE sellers SET ? WHERE id = ? AND company_id = ?', [payload, id, req.company_id]);
         res.json({ message: 'Vendedor actualizado' });
     } catch (error) {
         console.error('Error in updateSeller:', error);
