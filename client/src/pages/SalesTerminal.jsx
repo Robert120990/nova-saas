@@ -1269,7 +1269,7 @@ const SalesTerminal = () => {
             }
             if (!isAuthModalOpen && activeView === 'pos' && (
                 (e.key === 'F4' && !e.altKey && !e.ctrlKey && !e.metaKey) ||
-                (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'm' || e.key === 'M'))
+                (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'm' || e.key === 'M' || e.code === 'KeyM'))
             )) {
                 e.preventDefault();
                 setIsComidaVistaModalOpen(prev => !prev);

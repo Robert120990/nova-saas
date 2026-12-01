@@ -9,10 +9,10 @@ import {
     ComidaVistaItemsPanel,
     ComidaVistaSectionModal,
     ComidaVistaAddItemsModal,
-    ComidaVistaEditItemModal
+    ComidaVistaEditItemModal,
+    ComidaVistaDeleteSectionModal
 } from '../components/comidaVista';
 import { PosComidaVistaModal } from '../components/pos';
-import Modal from '../components/ui/Modal';
 
 export default function ComidaVista() {
     const queryClient = useQueryClient();
@@ -246,6 +246,19 @@ export default function ComidaVista() {
                                 id: sec.id,
                                 payload: { is_active: !sec.is_active }
                             })}
+                            onToggleSectionPin={(sec) => updateSectionQuickMutation.mutate(
+                                {
+                                    id: sec.id,
+                                    payload: { is_pinned: !sec.is_pinned }
+                                },
+                                {
+                                    onSuccess: () => toast.success(
+                                        !sec.is_pinned
+                                            ? `Menú "${sec.name}" fijado para POS (Alt+M / F4)`
+                                            : `Menú "${sec.name}" desfijado`
+                                    )
+                                }
+                            )}
                             onMoveSection={handleMoveSection}
                         />
                     </div>
@@ -297,35 +310,12 @@ export default function ComidaVista() {
                 isPending={updateItemMutation.isPending}
             />
 
-            <Modal
-                isOpen={!!deleteSectionTarget}
+            <ComidaVistaDeleteSectionModal
+                section={deleteSectionTarget}
                 onClose={() => setDeleteSectionTarget(null)}
-                title="Eliminar Sección"
-                maxWidth="max-w-md"
-            >
-                <div className="space-y-4">
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                        ¿Seguro que deseas eliminar la sección <strong>{deleteSectionTarget?.name}</strong> y quitar todos los ítems asociados a ella? Los productos del catálogo no se verán afectados.
-                    </p>
-                    <div className="flex gap-3">
-                        <button
-                            type="button"
-                            onClick={() => setDeleteSectionTarget(null)}
-                            className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold"
-                        >
-                            Cancelar
-                        </button>
-                        <button
-                            type="button"
-                            disabled={deleteSectionMutation.isPending}
-                            onClick={() => deleteSectionMutation.mutate(deleteSectionTarget.id)}
-                            className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold disabled:opacity-50"
-                        >
-                            {deleteSectionMutation.isPending ? 'Eliminando...' : 'Eliminar'}
-                        </button>
-                    </div>
-                </div>
-            </Modal>
+                onConfirm={(id) => deleteSectionMutation.mutate(id)}
+                isPending={deleteSectionMutation.isPending}
+            />
 
             <PosComidaVistaModal
                 isOpen={isPreviewOpen}

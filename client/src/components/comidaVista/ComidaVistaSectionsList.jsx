@@ -1,4 +1,4 @@
-import { Plus, ArrowUp, ArrowDown, Edit3, Trash2, UtensilsCrossed } from 'lucide-react';
+import { Plus, ArrowUp, ArrowDown, Edit3, Trash2, UtensilsCrossed, Pin } from 'lucide-react';
 import { getComidaColor } from './comidaVistaColors';
 
 const ComidaVistaSectionsList = ({
@@ -9,6 +9,7 @@ const ComidaVistaSectionsList = ({
     onEditSection,
     onDeleteSection,
     onToggleSectionActive,
+    onToggleSectionPin,
     onMoveSection
 }) => {
     const safeSections = Array.isArray(sections) ? sections : [];
@@ -50,14 +51,24 @@ const ComidaVistaSectionsList = ({
                                 className={`group rounded-xl border p-3 cursor-pointer transition-all ${
                                     isSelected
                                         ? 'border-indigo-500 bg-indigo-50/50 ring-1 ring-indigo-500/30 shadow-xs'
-                                        : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/60'
+                                        : sec.is_pinned
+                                            ? 'border-amber-300 bg-amber-50/35 hover:border-amber-400'
+                                            : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/60'
                                 } ${!sec.is_active ? 'opacity-65' : ''}`}
                             >
                                 <div className="flex items-start justify-between gap-2">
                                     <div className="flex items-center gap-2 min-w-0">
                                         <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${colorCfg.dot}`} />
                                         <div className="min-w-0">
-                                            <p className="text-xs font-black text-slate-900 truncate">{sec.name}</p>
+                                            <div className="flex items-center gap-1.5 min-w-0">
+                                                <p className="text-xs font-black text-slate-900 truncate">{sec.name}</p>
+                                                {sec.is_pinned && (
+                                                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[9px] font-black shrink-0">
+                                                        <Pin size={9} className="fill-amber-500 text-amber-700" />
+                                                        Fijado POS
+                                                    </span>
+                                                )}
+                                            </div>
                                             <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
                                                 <span className="text-[10px] font-bold text-slate-500">
                                                     {itemsCount} {itemsCount === 1 ? 'ítem' : 'ítems'}
@@ -91,6 +102,18 @@ const ComidaVistaSectionsList = ({
                                     className="flex items-center justify-end gap-1 mt-2 pt-2 border-t border-slate-100"
                                     onClick={(e) => e.stopPropagation()}
                                 >
+                                    <button
+                                        type="button"
+                                        onClick={() => onToggleSectionPin?.(sec)}
+                                        className={`p-1 rounded-lg transition-colors border ${
+                                            sec.is_pinned
+                                                ? 'bg-amber-100 text-amber-700 border-amber-300 hover:bg-amber-200/70'
+                                                : 'border-transparent text-slate-400 hover:text-amber-600 hover:bg-amber-50'
+                                        }`}
+                                        title={sec.is_pinned ? 'Menú fijado en POS (clic para desfijar)' : 'Fijar menú en POS (Alt+M / F4)'}
+                                    >
+                                        <Pin size={13} className={sec.is_pinned ? 'fill-amber-500 text-amber-700' : ''} />
+                                    </button>
                                     <button
                                         type="button"
                                         disabled={idx === 0}

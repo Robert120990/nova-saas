@@ -14,6 +14,20 @@ const toNullableInt = (val) => {
     return Number.isFinite(n) && n > 0 ? Math.trunc(n) : null;
 };
 
+const clearOtherPinnedSections = async (companyId, branchId, excludeId = null) => {
+    let sql = 'UPDATE pos_comida_vista_sections SET is_pinned = 0 WHERE company_id = ?';
+    const params = [companyId];
+    if (excludeId !== null && excludeId !== undefined) {
+        sql += ' AND id != ?';
+        params.push(excludeId);
+    }
+    if (branchId !== null && branchId !== undefined) {
+        sql += ' AND (branch_id = ? OR branch_id IS NULL)';
+        params.push(branchId);
+    }
+    await pool.query(sql, params);
+};
+
 const getPosMenu = async (req, res) => {
     try {
         const companyId = req.company_id;
@@ -21,20 +35,21 @@ const getPosMenu = async (req, res) => {
         const posId = toNullableInt(req.query.pos_id);
 
         let secSql = `
-            SELECT id, company_id, branch_id, name, color, icon, sort_order, is_active
+            SELECT id, company_id, branch_id, name, color, icon, sort_order, is_active, is_pinned
             FROM pos_comida_vista_sections
             WHERE company_id = ? AND is_active = 1
         `;
         const secParams = [companyId];
         if (branchId) {
-            secSql += ' AND (branch_id IS NULL OR branch_id = ?)';
-            secParams.push(branchId);
+            secSql += ' AND (branch_id IS NULL OR branch_id = ?) ORDER BY is_pinned DESC, CASE WHEN branch_id = ? THEN 0 ELSE 1 END, sort_order ASC, name ASC';
+            secParams.push(branchId, branchId);
+        } else {
+            secSql += ' ORDER BY is_pinned DESC, sort_order ASC, name ASC';
         }
-        secSql += ' ORDER BY sort_order ASC, name ASC';
 
         const [sections] = await pool.query(secSql, secParams);
         if (sections.length === 0) {
-            return res.json({ sections: [] });
+            return res.json({ sections: [], pinned_section_id: null });
         }
 
         const params = [];
@@ -127,11 +142,14 @@ const getPosMenu = async (req, res) => {
         const resultSections = sections
             .map((sec) => ({
                 ...sec,
+                is_active: !!sec.is_active,
+                is_pinned: !!sec.is_pinned,
                 items: itemsBySection.get(sec.id) || []
             }))
             .filter((sec) => sec.items.length > 0);
 
-        res.json({ sections: resultSections });
+        const pinnedSectionId = resultSections.find((s) => s.is_pinned)?.id || null;
+        res.json({ sections: resultSections, pinned_section_id: pinnedSectionId });
     } catch (error) {
         console.error('Error in getPosMenu:', error);
         res.status(500).json({ message: 'Error al obtener menú de Comida a la Vista' });
@@ -217,6 +235,7 @@ const getAdminData = async (req, res) => {
         const enriched = sections.map((s) => ({
             ...s,
             is_active: !!s.is_active,
+            is_pinned: !!s.is_pinned,
             items: bySection.get(s.id) || []
         }));
 
@@ -235,7 +254,8 @@ const createSection = async (req, res) => {
 
         const branchId = toNullableInt(req.body?.branch_id);
         const color = normalizeColor(req.body?.color, 'amber');
-        const isActive = req.body?.is_active === false || req.body?.is_active === 0 ? 0 : 1;
+        const isPinned = req.body?.is_pinned === true || req.body?.is_pinned === 1 ? 1 : 0;
+        const isActive = isPinned === 1 ? 1 : (req.body?.is_active === false || req.body?.is_active === 0 ? 0 : 1);
 
         let sortOrder = Number(req.body?.sort_order);
         if (!Number.isFinite(sortOrder)) {
@@ -245,13 +265,14 @@ const createSection = async (req, res) => {
             );
             sortOrder = (maxRow?.max_sort || 0) + 1;
         }
+        if (isPinned === 1) await clearOtherPinnedSections(companyId, branchId);
 
         const [result] = await pool.query(
-            `INSERT INTO pos_comida_vista_sections (company_id, branch_id, name, color, icon, sort_order, is_active)
-             VALUES (?, ?, ?, ?, 'UtensilsCrossed', ?, ?)`,
-            [companyId, branchId, name, color, sortOrder, isActive]
+            `INSERT INTO pos_comida_vista_sections (company_id, branch_id, name, color, icon, sort_order, is_active, is_pinned)
+             VALUES (?, ?, ?, ?, 'UtensilsCrossed', ?, ?, ?)`,
+            [companyId, branchId, name, color, sortOrder, isActive, isPinned]
         );
-        res.status(201).json({ id: result.insertId, name, color, branch_id: branchId, sort_order: sortOrder, is_active: !!isActive });
+        res.status(201).json({ id: result.insertId, name, color, branch_id: branchId, sort_order: sortOrder, is_active: !!isActive, is_pinned: !!isPinned });
     } catch (error) {
         console.error('Error in createSection:', error);
         res.status(500).json({ message: 'Error al crear sección' });
@@ -263,7 +284,7 @@ const updateSection = async (req, res) => {
         const companyId = req.company_id;
         const { id } = req.params;
         const [existing] = await pool.query(
-            'SELECT id FROM pos_comida_vista_sections WHERE id = ? AND company_id = ? LIMIT 1',
+            'SELECT id, branch_id, is_active, is_pinned FROM pos_comida_vista_sections WHERE id = ? AND company_id = ? LIMIT 1',
             [id, companyId]
         );
         if (existing.length === 0) return res.status(404).json({ message: 'Sección no encontrada' });
@@ -281,16 +302,22 @@ const updateSection = async (req, res) => {
         }
         if (req.body?.is_active !== undefined) {
             updates.is_active = req.body.is_active === false || req.body.is_active === 0 ? 0 : 1;
+            if (updates.is_active === 0 && req.body?.is_pinned === undefined) updates.is_pinned = 0;
+        }
+        if (req.body?.is_pinned !== undefined) {
+            const wantPin = req.body.is_pinned === true || req.body.is_pinned === 1 ? 1 : 0;
+            updates.is_pinned = wantPin;
+            if (wantPin === 1) {
+                updates.is_active = 1;
+                const effectiveBranchId = updates.branch_id !== undefined ? updates.branch_id : existing[0].branch_id;
+                await clearOtherPinnedSections(companyId, effectiveBranchId, Number(id));
+            }
         }
 
         if (Object.keys(updates).length > 0) {
-            await pool.query('UPDATE pos_comida_vista_sections SET ? WHERE id = ? AND company_id = ?', [
-                updates,
-                id,
-                companyId
-            ]);
+            await pool.query('UPDATE pos_comida_vista_sections SET ? WHERE id = ? AND company_id = ?', [updates, id, companyId]);
         }
-        res.json({ message: 'Sección actualizada' });
+        res.json({ message: 'Sección actualizada', is_pinned: Boolean(updates.is_pinned ?? existing[0].is_pinned) });
     } catch (error) {
         console.error('Error in updateSection:', error);
         res.status(500).json({ message: 'Error al actualizar sección' });

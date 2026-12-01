@@ -14,6 +14,7 @@ const ComidaVistaSectionModal = ({
     const [branchId, setBranchId] = useState('');
     const [color, setColor] = useState('amber');
     const [isActive, setIsActive] = useState(true);
+    const [isPinned, setIsPinned] = useState(false);
 
     useEffect(() => {
         if (!isOpen) return;
@@ -21,6 +22,7 @@ const ComidaVistaSectionModal = ({
         setBranchId(section?.branch_id ? String(section.branch_id) : '');
         setColor(section?.color || 'amber');
         setIsActive(section ? !!section.is_active : true);
+        setIsPinned(!!section?.is_pinned);
     }, [isOpen, section]);
 
     const safeBranches = Array.isArray(branches) ? branches : [];
@@ -32,7 +34,8 @@ const ComidaVistaSectionModal = ({
             name: name.trim(),
             branch_id: branchId ? Number(branchId) : null,
             color,
-            is_active: isActive
+            is_active: isPinned ? true : isActive,
+            is_pinned: isPinned
         });
     };
 
@@ -100,15 +103,30 @@ const ComidaVistaSectionModal = ({
                     </div>
                 </div>
 
-                <label className="flex items-center gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
-                    <input
-                        type="checkbox"
-                        checked={isActive}
-                        onChange={(e) => setIsActive(e.target.checked)}
-                        className="w-4 h-4 accent-indigo-600"
-                    />
-                    <span className="text-xs font-bold text-slate-700">Sección visible en el menú POS</span>
-                </label>
+                <div className="space-y-2">
+                    <label className="flex items-center gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+                        <input
+                            type="checkbox"
+                            checked={isPinned ? true : isActive}
+                            disabled={isPinned}
+                            onChange={(e) => setIsActive(e.target.checked)}
+                            className="w-4 h-4 accent-indigo-600"
+                        />
+                        <span className="text-xs font-bold text-slate-700">Sección visible en el menú POS</span>
+                    </label>
+
+                    <label className="flex items-center gap-2.5 p-3 rounded-xl bg-amber-50/70 border border-amber-200 cursor-pointer">
+                        <input
+                            type="checkbox"
+                            checked={isPinned}
+                            onChange={(e) => setIsPinned(e.target.checked)}
+                            className="w-4 h-4 accent-amber-600"
+                        />
+                        <span className="text-xs font-bold text-amber-900">
+                            Fijar como menú predeterminado al abrir POS (Alt + M / F4)
+                        </span>
+                    </label>
+                </div>
 
                 <div className="flex gap-3 pt-2">
                     <button

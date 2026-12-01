@@ -10,7 +10,8 @@ import {
     Zap,
     ShoppingBag,
     Loader2,
-    Trash2
+    Trash2,
+    Pin
 } from 'lucide-react';
 import { toast } from 'sonner';
 import Money from '../ui/Money';
@@ -34,6 +35,7 @@ const PosComidaVistaModal = ({
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedQuantities, setSelectedQuantities] = useState({});
     const searchInputRef = useRef(null);
+    const hasAppliedInitialPinRef = useRef(false);
 
     const { data, isLoading } = useQuery({
         queryKey: ['comida-vista-pos-menu', branchId || 'all', posId || 'all'],
@@ -186,13 +188,28 @@ const PosComidaVistaModal = ({
     };
 
     useEffect(() => {
-        if (!isOpen) return;
+        if (!isOpen) {
+            hasAppliedInitialPinRef.current = false;
+            return;
+        }
+        hasAppliedInitialPinRef.current = false;
         setActiveSectionId('all');
         setSearchQuery('');
         setSelectedQuantities({});
         const timer = setTimeout(() => searchInputRef.current?.focus(), 60);
         return () => clearTimeout(timer);
     }, [isOpen]);
+
+    useEffect(() => {
+        if (!isOpen || isLoading || hasAppliedInitialPinRef.current) return;
+        const pinnedId = data?.pinned_section_id || sections.find((s) => s.is_pinned)?.id || null;
+        if (pinnedId && sections.some((s) => String(s.id) === String(pinnedId))) {
+            setActiveSectionId(pinnedId);
+        } else {
+            setActiveSectionId('all');
+        }
+        hasAppliedInitialPinRef.current = true;
+    }, [isOpen, isLoading, data, sections]);
 
     useEffect(() => {
         if (!isOpen) return;
@@ -252,6 +269,12 @@ const PosComidaVistaModal = ({
                                     <kbd className="px-1.5 py-0.5 bg-white/10 text-slate-300 rounded text-[10px] font-mono font-bold border border-white/15">
                                         Alt+M
                                     </kbd>
+                                    {sections.some((s) => s.is_pinned && String(s.id) === String(activeSectionId)) && (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/30 text-[10px] font-black">
+                                            <Pin size={10} className="fill-amber-300 text-amber-300" />
+                                            Menú fijado
+                                        </span>
+                                    )}
                                     {previewMode && (
                                         <span className="px-2 py-0.5 rounded-full bg-indigo-500/30 text-indigo-200 text-[10px] font-black uppercase">
                                             Vista Previa
@@ -337,6 +360,12 @@ const PosComidaVistaModal = ({
                                     }`}
                                 >
                                     <span className={`w-2 h-2 rounded-full ${isSelected ? 'bg-white' : colorCfg.dot}`} />
+                                    {sec.is_pinned && (
+                                        <Pin
+                                            size={11}
+                                            className={isSelected ? 'fill-white text-white shrink-0' : 'fill-amber-500 text-amber-600 shrink-0'}
+                                        />
+                                    )}
                                     <span>{sec.name}</span>
                                     <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}>
                                         {secCount}
