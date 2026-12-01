@@ -693,15 +693,15 @@ router.get('/retorno/status/:codigoGeneracion', salesController.getRetornoStatus
 router.get('/dte/:codigoGeneracion', salesController.getDTEByCodigoGeneracion);
 
 // POS Shifts (Corte de Caja)
-router.get('/shifts', shiftController.getShiftsHistory);
-router.get('/shifts/reports/arqueos/pdf', shiftController.exportArqueosPDF);
+router.get('/shifts', checkPermission(['view_shifts_history', 'process_shifts_arqueo']), shiftController.getShiftsHistory);
+router.get('/shifts/reports/arqueos/pdf', checkPermission(['view_shifts_history', 'process_shifts_arqueo']), shiftController.exportArqueosPDF);
 router.get('/shifts/current', shiftController.getCurrentShift);
-router.post('/shifts/open', validate(shiftOpenSchema), shiftController.openShift);
-router.get('/shifts/:id/summary', shiftController.getShiftSummary);
-router.post('/shifts/:id/arqueo', validate(shiftArqueoSchema), shiftController.saveArqueo);
-router.post('/shifts/:id/close', validate(shiftArqueoSchema), shiftController.closeShift);
+router.post('/shifts/open', checkPermission('manage_cash_open_close'), validate(shiftOpenSchema), shiftController.openShift);
+router.get('/shifts/:id/summary', checkPermission(['manage_cash_open_close', 'view_shifts_history', 'process_shifts_arqueo']), shiftController.getShiftSummary);
+router.post('/shifts/:id/arqueo', checkPermission('process_shifts_arqueo'), validate(shiftArqueoSchema), shiftController.saveArqueo);
+router.post('/shifts/:id/close', checkPermission('manage_cash_open_close'), validate(shiftArqueoSchema), shiftController.closeShift);
 router.get('/shifts/:id/sellers', shiftController.getShiftSellers);
-router.put('/shifts/:id/sellers', validate(shiftSellersUpdateSchema), shiftController.updateShiftSellers);
+router.put('/shifts/:id/sellers', checkPermission(['manage_cash_open_close', 'manage_shifts_edit']), validate(shiftSellersUpdateSchema), shiftController.updateShiftSellers);
 router.put('/shifts/:id', checkPermission('manage_shifts_edit'), validate(shiftUpdateSchema), shiftController.updateShift);
 router.delete('/shifts/:id', checkPermission('manage_shifts_edit'), shiftController.deleteShift);
 

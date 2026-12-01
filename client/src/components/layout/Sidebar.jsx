@@ -76,6 +76,14 @@ const Sidebar = ({ onOpenSearch, isMobileOpen = false, onCloseMobile }) => {
         if (item.permission === 'manage_company_modules') {
             return permissions.includes('manage_company_modules') || permissions.includes('manage_system_settings');
         }
+        if (item.permission === 'manage_cash_closure') {
+            return (
+                permissions.includes('manage_cash_closure') ||
+                permissions.includes('manage_cash_open_close') ||
+                permissions.includes('view_shifts_history') ||
+                permissions.includes('process_shifts_arqueo')
+            );
+        }
         if (item.permission === 'view_dashboard') {
             return (
                 permissions.includes('view_dashboard') ||

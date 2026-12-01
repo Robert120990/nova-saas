@@ -36,8 +36,13 @@ const CashClosing = () => {
     const queryClient = useQueryClient();
     const { user } = useAuth();
     const confirm = useConfirm();
-    const canEditShift = user?.role === 'SuperAdmin' || (Array.isArray(user?.permissions) ? user.permissions : []).includes('manage_shifts_edit');
-    const canSendSalesRrs = user?.role === 'SuperAdmin' || (Array.isArray(user?.permissions) ? user.permissions : []).includes('send_sales_rrs');
+    const perms = Array.isArray(user?.permissions) ? user.permissions : [];
+    const isSuperAdmin = user?.role === 'SuperAdmin';
+    const canEditShift = isSuperAdmin || perms.includes('manage_shifts_edit');
+    const canSendSalesRrs = isSuperAdmin || perms.includes('send_sales_rrs');
+    const canOpenCloseShift = isSuperAdmin || perms.includes('manage_cash_open_close');
+    const canViewShiftsHistory = isSuperAdmin || perms.includes('view_shifts_history') || perms.includes('process_shifts_arqueo');
+    const canProcessShiftsArqueo = isSuperAdmin || perms.includes('process_shifts_arqueo');
     
     // UI State
     const [openingBalance, setOpeningBalance] = useState('');
@@ -176,6 +181,7 @@ const CashClosing = () => {
                 limit: historyLimit
             }
         })).data,
+        enabled: canViewShiftsHistory,
     });
     const shiftsHistory = shiftsHistoryData.data || [];
 
@@ -375,13 +381,15 @@ const CashClosing = () => {
                     <p className="text-slate-500 font-medium mt-1">Gestión de turnos, arqueos y trazabilidad financiera.</p>
                 </div>
                 <div className="flex flex-col sm:flex-row gap-3">
-                    <button 
-                        onClick={() => setIsOpeningModalOpen(true)}
-                        className="bg-indigo-600 hover:bg-indigo-700 text-white px-8 py-4 rounded-2xl font-black uppercase text-xs tracking-[0.2em] shadow-xl shadow-indigo-200 transition-all active:scale-95 flex items-center gap-3 justify-center"
-                    >
-                        <Calculator size={18} />
-                        Nueva Apertura
-                    </button>
+                    {canOpenCloseShift && (
+                        <button 
+                            onClick={() => setIsOpeningModalOpen(true)}
+                            className="bg-indigo-600 hover:bg-indigo-700 text-white px-8 py-4 rounded-2xl font-black uppercase text-xs tracking-[0.2em] shadow-xl shadow-indigo-200 transition-all active:scale-95 flex items-center gap-3 justify-center"
+                        >
+                            <Calculator size={18} />
+                            Nueva Apertura
+                        </button>
+                    )}
                     {canSendSalesRrs && (
                         <button 
                             onClick={() => setIsTiendaVentasModalOpen(true)}
@@ -394,8 +402,15 @@ const CashClosing = () => {
                 </div>
             </div>
 
+            {!canOpenCloseShift && !canViewShiftsHistory && !canSendSalesRrs && (
+                <div className="bg-amber-50 border border-amber-200 rounded-2xl p-6 text-center text-amber-900">
+                    <p className="font-bold text-sm">No tiene permisos asignados para abrir turnos ni consultar el historial.</p>
+                    <p className="text-xs text-amber-700 mt-1">Solicite a un administrador habilitar los permisos de Corte de Caja en Configuración de Roles.</p>
+                </div>
+            )}
+
             {/* Active Shifts */}
-            {activeShifts.length > 0 && (
+            {canOpenCloseShift && activeShifts.length > 0 && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {activeShifts.map(shift => (
                 <div key={shift.id} className="bg-white rounded-2xl border border-slate-100 shadow-sm hover:shadow-md transition-shadow p-5">
@@ -468,7 +483,7 @@ const CashClosing = () => {
                     ))}
                 </div>
             )}
-            {activeShifts.length === 0 && (
+            {canOpenCloseShift && activeShifts.length === 0 && (
                 <div className="bg-slate-50 rounded-[2.5rem] border-2 border-dashed border-slate-200 p-16 text-center">
                     <div className="w-20 h-20 bg-slate-100 rounded-[2rem] flex items-center justify-center text-slate-400 mx-auto mb-6">
                         <AlertCircle size={40} />
@@ -479,6 +494,7 @@ const CashClosing = () => {
             )}
 
             {/* History Table */}
+            {canViewShiftsHistory && (
             <div className="space-y-6">
                 <div className="flex items-center justify-between">
                     <h3 className="text-2xl font-black text-slate-900 tracking-tight flex items-center gap-3">
@@ -619,13 +635,15 @@ const CashClosing = () => {
                                         </td>
                                         <td className="px-2 py-3 text-center">
                                             <div className="flex items-center justify-center gap-1">
-                                                <button 
-                                                    title="Realizar Arqueo"
-                                                    onClick={() => { setSelectedShiftId(shift.id); loadSummary(shift.id); }}
-                                                    className="p-2.5 bg-slate-100 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-xl transition-all"
-                                                >
-                                                    <Calculator size={16} />
-                                                </button>
+                                                {canProcessShiftsArqueo && (
+                                                    <button 
+                                                        title="Realizar Arqueo"
+                                                        onClick={() => { setSelectedShiftId(shift.id); loadSummary(shift.id); }}
+                                                        className="p-2.5 bg-slate-100 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-xl transition-all"
+                                                    >
+                                                        <Calculator size={16} />
+                                                    </button>
+                                                )}
                                                 <button 
                                                     title="Ver Arqueo / Reporte"
                                                     onClick={() => handleViewHistoryReport(shift.id)}
@@ -675,6 +693,7 @@ const CashClosing = () => {
                     />
                 </div>
             </div>
+            )}
 
             {/* Modal: Apertura de Caja */}
             <Modal
