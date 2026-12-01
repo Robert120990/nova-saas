@@ -23,7 +23,8 @@ import {
     Sparkles,
     AlertTriangle,
     Truck,
-    RotateCcw
+    RotateCcw,
+    UtensilsCrossed
 } from 'lucide-react';
 import { toast } from 'sonner';
 import SearchableSelect from '../components/ui/SearchableSelect';
@@ -46,6 +47,7 @@ import PosSupervisorAuthModal from '../components/pos/PosSupervisorAuthModal';
 import PosCustomerModal from '../components/pos/PosCustomerModal';
 import PosFuelEntryModal from '../components/pos/PosFuelEntryModal';
 import PosRemisionesModal from '../components/pos/PosRemisionesModal';
+import PosComidaVistaModal from '../components/pos/PosComidaVistaModal';
 
 import { isPromoApplicableNow, computePromotionDiscount } from '../utils/posCalculations';
 
@@ -221,6 +223,9 @@ const SalesTerminal = () => {
 
     // Remisiones Pendientes Modal State
     const [isRemisionesModalOpen, setIsRemisionesModalOpen] = useState(false);
+
+    // Comida a la Vista Modal State (F4 / Alt + M)
+    const [isComidaVistaModalOpen, setIsComidaVistaModalOpen] = useState(false);
     
     // Quick Add State (Like Purchases)
     const [quickBarcode, setQuickBarcode] = useState('');
@@ -1262,6 +1267,13 @@ const SalesTerminal = () => {
                 e.preventDefault();
                 setIsProductModalOpen(true);
             }
+            if (!isAuthModalOpen && activeView === 'pos' && (
+                (e.key === 'F4' && !e.altKey && !e.ctrlKey && !e.metaKey) ||
+                (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'm' || e.key === 'M'))
+            )) {
+                e.preventDefault();
+                setIsComidaVistaModalOpen(prev => !prev);
+            }
             if (e.key === 'F8') {
                 e.preventDefault();
                 if (!posAllowsDiscounts) {
@@ -1298,6 +1310,10 @@ const SalesTerminal = () => {
                 e.preventDefault();
                 setIsProductModalOpen(false);
             }
+            if (e.key === 'Escape' && isComidaVistaModalOpen) {
+                e.preventDefault();
+                setIsComidaVistaModalOpen(false);
+            }
             if (e.key === 'Escape' && isFuelModalOpen) {
                 e.preventDefault();
                 setIsFuelModalOpen(false);
@@ -1331,12 +1347,13 @@ const SalesTerminal = () => {
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [cart.length, customerId, isProductModalOpen, isAuthModalOpen, isSuccessModalOpen, isFuelModalOpen, tipoDte, navigate, activeView, saleResult, linkedDocs.length, posAllowsDiscounts, canApplyGeneralDiscount, hasItemDiscounts]);
+    }, [cart.length, customerId, isProductModalOpen, isComidaVistaModalOpen, isAuthModalOpen, isSuccessModalOpen, isFuelModalOpen, tipoDte, navigate, activeView, saleResult, linkedDocs.length, posAllowsDiscounts, canApplyGeneralDiscount, hasItemDiscounts, hasEggLots]);
 
     // Detect if any modal or overlay dialog is active to prevent stealing focus
     const isAnyModalOpen = Boolean(
         isAuthModalOpen || 
         isProductModalOpen || 
+        isComidaVistaModalOpen ||
         isLinkedDocModalOpen || 
         isFuelModalOpen || 
         isCustomerModalOpen || 
@@ -2425,6 +2442,103 @@ const SalesTerminal = () => {
         setTimeout(() => barcodeInputRef.current?.focus(), 100);
     };
 
+    const handleAddComidaVistaItems = (entries = []) => {
+        if (!Array.isArray(entries) || entries.length === 0) return;
+
+        let skippedZeroPrice = 0;
+        let addedLines = 0;
+        let addedUnits = 0;
+
+        setCart(prevCart => {
+            const nextCart = [...prevCart];
+
+            for (const entry of entries) {
+                const { itemData, isCombo = false, cantidad = 1 } = entry || {};
+                const qtyToAdd = Number(cantidad) || 0;
+                if (!itemData || qtyToAdd <= 0) continue;
+
+                const itemName = itemData.nombre || itemData.name;
+                const agreedPriceInfo = !isCombo ? getCustomerAgreedPrice(itemData) : null;
+                let itemPrice = agreedPriceInfo
+                    ? agreedPriceInfo.agreedUnitPrice
+                    : Number(itemData.precio_unitario || itemData.price || 0);
+
+                if (tipoDte === '04' && !remisionConValores) {
+                    itemPrice = 0.00001;
+                }
+
+                if (!sellerSession?.allow_price_edit && itemPrice <= 0) {
+                    skippedZeroPrice += 1;
+                    continue;
+                }
+
+                const existingIdx = nextCart.findIndex(item =>
+                    isCombo
+                        ? item.combo_id === itemData.id
+                        : (item.id === itemData.id && !item.isManual && !item.combo_id)
+                );
+
+                if (existingIdx >= 0) {
+                    const existing = nextCart[existingIdx];
+                    const newQty = Math.round((Number(existing.cantidad) + qtyToAdd) * 1000) / 1000;
+                    const res = computeItemDiscount(existing, newQty, itemPrice);
+                    nextCart[existingIdx] = {
+                        ...existing,
+                        cantidad: newQty,
+                        precio: itemPrice,
+                        descuento: res.descuento,
+                        unitDiscount: res.unitDiscount,
+                        promoApplied: res.promoApplied,
+                        upsellPromo: res.upsellPromo,
+                        discountApplied: res.discountApplied,
+                        isAgreedPrice: !!agreedPriceInfo || existing.isAgreedPrice
+                    };
+                } else {
+                    const productRule = !isCombo && itemData.id ? getProductDiscountRule(itemData.id) : null;
+                    const tempItem = {
+                        id: isCombo ? null : itemData.id,
+                        combo_id: isCombo ? itemData.id : null,
+                        nombre: itemName,
+                        codigo: itemData.codigo || itemData.barcode,
+                        tipo_combustible: itemData.tipo_combustible || 0,
+                        precio: itemPrice,
+                        cantidad: qtyToAdd,
+                        descuento: 0,
+                        exento: !!itemData.es_exento,
+                        isManual: false,
+                        referencedDoc: itemData.referencedDoc || null,
+                        discountRule: productRule || null,
+                        isAgreedPrice: !!agreedPriceInfo,
+                        agreedPriceInfo: agreedPriceInfo || null
+                    };
+                    const res = computeItemDiscount(tempItem, qtyToAdd, itemPrice);
+                    nextCart.push({
+                        ...tempItem,
+                        descuento: res.descuento,
+                        unitDiscount: res.unitDiscount,
+                        promoApplied: res.promoApplied,
+                        upsellPromo: res.upsellPromo,
+                        discountApplied: res.discountApplied
+                    });
+                }
+
+                addedLines += 1;
+                addedUnits = Math.round((addedUnits + qtyToAdd) * 1000) / 1000;
+            }
+
+            return nextCart;
+        });
+
+        setIsComidaVistaModalOpen(false);
+        if (skippedZeroPrice > 0) {
+            toast.warning(`${skippedZeroPrice} ítem(s) con precio $0.00 omitidos por falta de permiso de edición de precio.`);
+        }
+        if (addedLines > 0) {
+            toast.success(`Se agregaron ${addedLines} ítem(s) (${addedUnits} uds.) desde Comida a la Vista`);
+        }
+        setTimeout(() => barcodeInputRef.current?.focus(), 100);
+    };
+
     const handleSelectLot = (lot) => {
         if (lot.release_status === 'bloqueado_haccp' || lot.quality_status === 'bloqueado_haccp' || lot.status === 'bloqueado_haccp') {
             return toast.error(`BLOQUEO HACCP: El lote ${lot.lot_code} está bloqueado por calidad y no puede ser facturado.`);
@@ -3315,7 +3429,18 @@ const SalesTerminal = () => {
                         </div>
 
                         {/* History / Refs & Lotes Section (Col 12) */}
-                        <div className="md:col-span-1 flex items-end justify-end h-full py-1 gap-1.5">
+                        <div className="md:col-span-1 flex flex-wrap items-end justify-end h-full py-1 gap-1.5">
+                            <button
+                                type="button"
+                                onClick={() => setIsComidaVistaModalOpen(true)}
+                                className="bg-amber-50 hover:bg-amber-100 text-amber-700 p-3 rounded-2xl transition-all shadow-sm border border-amber-200/80 relative group"
+                                title="Comida a la Vista (F4 o Alt+M)"
+                            >
+                                <UtensilsCrossed size={20} className="text-amber-600" />
+                                <span className="hidden group-hover:block absolute -top-8 right-0 bg-slate-900 text-white text-[9px] font-black px-2 py-0.5 rounded whitespace-nowrap z-30 shadow">
+                                    Comida a la Vista (F4 / Alt+M)
+                                </span>
+                            </button>
                             {hasEggLots && (
                                 <button 
                                     type="button"
@@ -4200,6 +4325,16 @@ const SalesTerminal = () => {
                 addToCart={addToCart}
                 getCustomerAgreedPrice={getCustomerAgreedPrice}
                 modalPage={modalPage}
+            />
+
+            {/* Modal Visual Comida a la Vista (F4 / Alt+M) */}
+            <PosComidaVistaModal
+                isOpen={isComidaVistaModalOpen}
+                onClose={() => setIsComidaVistaModalOpen(false)}
+                branchId={sellerSession?.branch_id || user?.branch_id}
+                posId={sellerSession?.pos_id}
+                onAddItems={handleAddComidaVistaItems}
+                getCustomerAgreedPrice={getCustomerAgreedPrice}
             />
 
             {/* Modal de Búsqueda Avanzada de Clientes */}

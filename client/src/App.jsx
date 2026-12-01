@@ -129,6 +129,7 @@ const GasReadingHistory = lazyWithRetry(() => import('./pages/GasReadingHistory'
 const GasExpenseCategories = lazyWithRetry(() => import('./pages/GasExpenseCategories'));
 const GasStationConfig = lazyWithRetry(() => import('./pages/GasStationConfig'));
 const SalesConfig = lazyWithRetry(() => import('./pages/SalesConfig'));
+const ComidaVista = lazyWithRetry(() => import('./pages/ComidaVista'));
 const ShiftDTEs = lazyWithRetry(() => import('./pages/ShiftDTEs'));
 const GasDespachadores = lazyWithRetry(() => import('./pages/GasDespachadores'));
 const GasDespachadorNozzles = lazyWithRetry(() => import('./pages/GasDespachadorNozzles'));
@@ -341,6 +342,7 @@ function App() {
                         <Route path="/ventas/contingencia" element={<Contingency />} />
                         <Route path="/ventas/retorno" element={<Eret />} />
                         <Route path="/ventas/configuracion" element={<SalesConfig />} />
+                        <Route path="/ventas/comida-vista" element={<ComidaVista />} />
                         <Route path="/ventas/dtes-turno" element={<ShiftDTEs />} />
                         <Route path="/ventas" element={<SalesHistory />} />
                         <Route path="/seguridad/bitacora" element={<AuditLog />} />

@@ -11,3 +11,4 @@ export { default as PosSuccessModal } from './PosSuccessModal';
 export { default as PosSupervisorAuthModal } from './PosSupervisorAuthModal';
 export { default as PosRemisionesModal } from './PosRemisionesModal';
 export { default as PosFormModal } from './PosFormModal';
+export { default as PosComidaVistaModal } from './PosComidaVistaModal';

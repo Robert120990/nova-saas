@@ -217,6 +217,7 @@ const inventoryScanController = require('../controllers/inventoryScan.controller
 const purchaseController = require('../controllers/purchase.controller');
 const salesController = require('../controllers/sales.controller');
 const salesConfigController = require('../controllers/salesConfig.controller');
+const comidaVistaController = require('../controllers/comidaVista.controller');
 const tiendaVentasController = require('../controllers/tiendaVentas.controller');
 const storeProfitabilityController = require('../controllers/storeProfitability.controller');
 const topProductsReportController = require('../controllers/topProductsReport.controller');
@@ -633,6 +634,18 @@ router.get('/sales/dte-json/:id', salesController.getDTEJson);
 // Sales Settings (Configuración Tienda) — antes de /sales/:id
 router.get('/sales/settings', salesConfigController.getSettings);
 router.put('/sales/settings', validate(salesSettingsSchema), salesConfigController.updateSettings);
+
+// Comida a la Vista (Menú rápido visual en POS + Administración en Ventas)
+router.get('/comida-vista/menu', comidaVistaController.getPosMenu);
+router.get('/comida-vista/admin', checkPermission('manage_comida_vista'), comidaVistaController.getAdminData);
+router.post('/comida-vista/sections', checkPermission('manage_comida_vista'), comidaVistaController.createSection);
+router.put('/comida-vista/sections/:id', checkPermission('manage_comida_vista'), comidaVistaController.updateSection);
+router.delete('/comida-vista/sections/:id', checkPermission('manage_comida_vista'), comidaVistaController.deleteSection);
+router.post('/comida-vista/items', checkPermission('manage_comida_vista'), comidaVistaController.addItems);
+router.post('/comida-vista/items/import-category', checkPermission('manage_comida_vista'), comidaVistaController.importCategoryItems);
+router.put('/comida-vista/items/reorder', checkPermission('manage_comida_vista'), comidaVistaController.reorderItems);
+router.put('/comida-vista/items/:id', checkPermission('manage_comida_vista'), comidaVistaController.updateItem);
+router.delete('/comida-vista/items/:id', checkPermission('manage_comida_vista'), comidaVistaController.deleteItem);
 
 // Sales - Remesa Deliveries (Entrega de Remesas - Ventas/Tienda) — antes de /sales/:id
 router.get('/sales/remesas/pending', salesRemesaDeliveryController.getPendingRemesas);

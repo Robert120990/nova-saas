@@ -1,0 +1,16 @@
+const migrate = require('./migration_v328_comida_vista_menu');
+const pool = require('../server/src/config/db');
+
+async function run() {
+    try {
+        await migrate();
+        console.log('Done');
+        await pool.end();
+        process.exit(0);
+    } catch (err) {
+        console.error(err);
+        process.exit(1);
+    }
+}
+
+run();

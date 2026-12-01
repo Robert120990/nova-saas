@@ -83,10 +83,12 @@ import {
     Bot,
     Container,
     Snowflake,
+    UtensilsCrossed,
 } from 'lucide-react';
 
 const iconMap = {
     Bot,
+    UtensilsCrossed,
     Store,
     Zap,
     Sun,
