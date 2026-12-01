@@ -20,8 +20,17 @@ const round6 = (num) => {
  */
 function calculateItem(item, tipoDte = '01', ivaRate = 13) {
     const quantity = parseFloat(item.cantidad) || 0;
-    const priceInput = parseFloat(item.precioUnitario ?? item.precio_unitario ?? item.precio ?? item.price) || 0;
+    let priceInput = parseFloat(item.precioUnitario ?? item.precio_unitario ?? item.precio ?? item.price) || 0;
     const discountInput = parseFloat(item.montoDescu ?? item.monto_descuento ?? item.descuento) || 0;
+
+    // Preservar precisión en ítems con gran cantidad cuyo subtotal gravado ya viene calculado (ej. >4 decimales implícitos)
+    const storedGross = parseFloat(item.venta_gravada ?? item.ventaGravada ?? 0) || 0;
+    if (quantity > 0 && storedGross > 0 && !item.exento && item.tipoItem !== 2 && item.tipoItem !== 3 && !(Array.isArray(item.tributos) && item.tributos.some(t => t && (t.codigo === 'D1' || t.codigo === 'C8')))) {
+        const impliedGross = Math.max(0, (priceInput * quantity) - discountInput);
+        if (Math.abs(impliedGross - storedGross) > 0.01) {
+            priceInput = (storedGross + discountInput) / quantity;
+        }
+    }
 
     const rate = ivaRate / 100;
     const divisor = 1 + rate;

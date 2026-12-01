@@ -141,9 +141,20 @@ const PosLinkedDocModal = ({
             const saleItems = fullSale.items || [];
 
             let totalGravBase = 0;
-            const itemBases = saleItems.map(item => {
+            const resolvedPrices = saleItems.map(item => {
                 const qty = parseFloat(item.cantidad) || 0;
-                const price = parseFloat(item.precio_unitario) || 0;
+                const rawPrice = parseFloat(item.precio_unitario) || 0;
+                const disc = parseFloat(item.monto_descuento) || 0;
+                const storedGross = (parseFloat(item.venta_gravada) || 0) + (parseFloat(item.venta_exenta) || 0) + disc;
+                if (qty > 0 && storedGross > 0 && !(item.tipo_combustible > 0) && Math.abs((qty * rawPrice) - storedGross) > 0.01) {
+                    return Math.round((storedGross / qty) * 1e6) / 1e6;
+                }
+                return rawPrice;
+            });
+
+            const itemBases = saleItems.map((item, idx) => {
+                const qty = parseFloat(item.cantidad) || 0;
+                const price = resolvedPrices[idx];
                 const disc = parseFloat(item.monto_descuento) || 0;
                 const isExento = item.venta_exenta > 0;
                 const lineBase = isExento ? 0 : Math.max(0, (qty * price) - disc);
@@ -158,7 +169,7 @@ const PosLinkedDocModal = ({
             // Cargar items al carrito con sus descuentos correspondientes
             const newItems = saleItems.map((item, idx) => {
                 const qty = parseFloat(item.cantidad) || 0;
-                const price = parseFloat(item.precio_unitario) || 0;
+                const price = resolvedPrices[idx];
                 const origItemDisc = parseFloat(item.monto_descuento) || 0;
                 const lineBase = itemBases[idx];
 

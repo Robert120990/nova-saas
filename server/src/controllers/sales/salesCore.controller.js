@@ -952,11 +952,19 @@ const getSaleById = async (req, res) => {
         }
 
         const sale = header[0];
+        let dteTotalPagar = null;
         
         // Procesar JSON si vienen como strings (MySQL LONGTEXT) y asegurar enriquecimiento con sello y firma
         if (sale.json_original) {
             sale.json_original = formatDeliveryDteJson(sale.json_original, sale.json_firmado, sale.sello_recepcion);
+            try {
+                const parsedDte = typeof sale.json_original === 'string' ? JSON.parse(sale.json_original) : sale.json_original;
+                if (parsedDte?.resumen?.totalPagar !== undefined && parsedDte?.resumen?.totalPagar !== null) {
+                    dteTotalPagar = parseFloat(parsedDte.resumen.totalPagar) || null;
+                }
+            } catch {}
         }
+        sale.dte_total_pagar = dteTotalPagar;
         if (typeof sale.respuesta_hacienda === 'string') {
             try { sale.respuesta_hacienda = JSON.parse(sale.respuesta_hacienda); } catch (e) {}
         }
@@ -1494,10 +1502,13 @@ const getPendingRemisiones = async (req, res) => {
 
         const remisionIds = remisiones.map(r => r.id);
         const [items] = await pool.query(`
-            SELECT si.*, p.nombre as producto_nombre, p.precio as producto_precio_actual,
+            SELECT si.*, p.nombre as producto_nombre,
+                   COALESCE(pbp.precio_unitario, si.precio_unitario, 0) as producto_precio_actual,
                    p.tipo_combustible, p.unidad_medida
             FROM sales_items si
+            JOIN sales_headers sh ON sh.id = si.sale_id
             LEFT JOIN products p ON p.id = si.product_id
+            LEFT JOIN product_branch_prices pbp ON pbp.product_id = si.product_id AND pbp.branch_id = sh.branch_id
             WHERE si.sale_id IN (?)
             ORDER BY si.id ASC
         `, [remisionIds]);
