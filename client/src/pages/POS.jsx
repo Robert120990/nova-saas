@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import Table from '../components/ui/Table';
-import { PosFormModal } from '../components/pos';
+import { PosFormModal, PosPrinterConfigModal } from '../components/pos';
 import { Plus, Edit, Trash2, Power, Printer } from 'lucide-react';
 import { toast } from 'sonner';
 import { useConfirm } from '../context/ConfirmContext';
@@ -13,6 +13,7 @@ const POS = () => {
     const confirm = useConfirm();
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [selectedPos, setSelectedPos] = useState(null);
+    const [isPrinterModalOpen, setIsPrinterModalOpen] = useState(false);
 
     const { data: posList = [], isLoading } = useQuery({
         queryKey: ['pos'],
@@ -104,13 +105,23 @@ const POS = () => {
                     <h2 className="text-2xl font-bold text-slate-900 tracking-tight">Puntos de Venta (POS)</h2>
                     <p className="text-slate-500 font-medium">Terminales de facturación por sucursal</p>
                 </div>
-                <button 
-                    onClick={() => { setSelectedPos(null); setIsModalOpen(true); }} 
-                    className="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2.5 rounded-xl font-bold flex items-center justify-center gap-2 transition-all shadow-lg shadow-indigo-600/20 active:scale-95"
-                >
-                    <Plus size={20}/>
-                    <span>Nuevo POS</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                        type="button"
+                        onClick={() => setIsPrinterModalOpen(true)}
+                        className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-4 py-2.5 rounded-xl font-bold flex items-center justify-center gap-2 transition-all shadow-xs"
+                    >
+                        <Printer size={18} className="text-indigo-600" />
+                        <span>Impresora Local / Prueba</span>
+                    </button>
+                    <button 
+                        onClick={() => { setSelectedPos(null); setIsModalOpen(true); }} 
+                        className="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2.5 rounded-xl font-bold flex items-center justify-center gap-2 transition-all shadow-lg shadow-indigo-600/20 active:scale-95"
+                    >
+                        <Plus size={20}/>
+                        <span>Nuevo POS</span>
+                    </button>
+                </div>
             </div>
 
             <Table 
@@ -195,6 +206,11 @@ const POS = () => {
                 selectedPos={selectedPos}
                 branches={branches}
                 isSubmitting={createMutation.isPending || updateMutation.isPending}
+            />
+
+            <PosPrinterConfigModal
+                open={isPrinterModalOpen}
+                onClose={() => setIsPrinterModalOpen(false)}
             />
         </div>
     );

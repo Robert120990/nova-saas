@@ -300,6 +300,7 @@ const whatsappRoutes = require('./whatsapp.routes');
 const restaurantRoutes = require('./restaurant.routes');
 const agentTaskRoutes = require('./agentTask.routes');
 const ticketRoutes = require('./ticket.routes');
+const printAgentController = require('../controllers/printAgent.controller');
 
 // Public routes
 router.get('/settings/public', settingsController.getPublicSettings);
@@ -333,6 +334,11 @@ router.post('/public/scan-session/:sessionId/upload', memoryUpload.single('file'
 router.post('/rh/biometric/sync', rhBiometricController.syncFromAgent);
 router.post('/rh/biometric/heartbeat', rhBiometricController.heartbeatFromAgent);
 router.get('/rh/biometric/agent-script', rhBiometricController.downloadAgentScriptByKey);
+
+// Rutas públicas de Agente Local de Impresión POS (auto-actualización + QR local rápido)
+router.get('/print-agent/version', printAgentController.getVersion);
+router.get('/print-agent/script', printAgentController.downloadScript);
+router.get('/print-agent/qr', printAgentController.generateQrPng);
 
 // Routes
 router.use(verifyToken);
@@ -392,6 +398,10 @@ router.post('/system/trigger-deploy', verifyToken, checkPermission('manage_serve
 
 // Terminal & SSH (global server maintenance, protected by verifyToken & manage_server_terminal)
 router.use('/terminal', require('./terminal.routes'));
+
+// Descarga del paquete e instalador del Agente Local de Impresión POS (autenticado, sin tenant scope)
+router.get('/print-agent/package.zip', printAgentController.downloadPackageZip);
+router.get('/print-agent/file/:filename', printAgentController.downloadFile);
 
 // Multi-tenant scoped routes
 router.use(tenantMiddleware);

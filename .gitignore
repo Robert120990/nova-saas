@@ -67,3 +67,9 @@ spa.traineddata
 scripts/biometric-agent/config.json
 scripts/biometric-agent/sync-state.json
 scripts/biometric-agent/*.jsonl
+
+# Print Agent Local Data
+scripts/print-agent/config.json
+scripts/print-agent/print-agent.log
+scripts/print-agent/run-hidden.vbs
+scripts/print-agent/*.new

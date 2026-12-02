@@ -1,0 +1,11 @@
+{
+  "port": 18181,
+  "printerName": "",
+  "paperWidthMm": 80,
+  "contentWidthMm": 72,
+  "dpiScale": 2.12,
+  "serverUrl": "https://sys.sipesv.com",
+  "autoUpdate": true,
+  "updateIntervalMinutes": 60,
+  "copies": 1
+}

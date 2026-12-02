@@ -29,6 +29,13 @@ import {
 import { toast } from 'sonner';
 import SearchableSelect from '../components/ui/SearchableSelect';
 import { printTicket } from '../utils/qzPrint';
+import {
+    checkPrintAgentHealth,
+    printViaLocalAgent,
+    getLocalAutoPrintPref,
+    setLocalAutoPrintPref
+} from '../utils/localPrintAgent';
+import { buildTicketHtml } from '../utils/ticketBuilder';
 import { useAuth } from '../context/AuthContext';
 import Money, { MoneyInput } from '../components/ui/Money';
 import { useDirtyTracker } from '../hooks/useDirtyTracker';
@@ -48,6 +55,8 @@ import PosCustomerModal from '../components/pos/PosCustomerModal';
 import PosFuelEntryModal from '../components/pos/PosFuelEntryModal';
 import PosRemisionesModal from '../components/pos/PosRemisionesModal';
 import PosComidaVistaModal from '../components/pos/PosComidaVistaModal';
+import PosPrinterStatusBadge from '../components/pos/PosPrinterStatusBadge';
+import PosPrinterConfigModal from '../components/pos/PosPrinterConfigModal';
 
 import { isPromoApplicableNow, computePromotionDiscount } from '../utils/posCalculations';
 
@@ -161,6 +170,32 @@ const SalesTerminal = () => {
     const [isLinkedDocModalOpen, setIsLinkedDocModalOpen] = useState(false);
     const [isSuccessModalOpen, setIsSuccessModalOpen] = useState(false);
     const [saleResult, setSaleResult] = useState(null);
+    const [printAgentStatus, setPrintAgentStatus] = useState({ online: false });
+    const [localAutoPrint, setLocalAutoPrint] = useState(() => getLocalAutoPrintPref());
+    const [lastPrintedSale, setLastPrintedSale] = useState(null);
+    const [isPrinterConfigModalOpen, setIsPrinterConfigModalOpen] = useState(false);
+
+    const refreshPrintAgentStatus = useCallback(async () => {
+        const status = await checkPrintAgentHealth({ timeoutMs: 1500 });
+        setPrintAgentStatus(status);
+        return status;
+    }, []);
+
+    useEffect(() => {
+        refreshPrintAgentStatus();
+        const timer = setInterval(() => {
+            refreshPrintAgentStatus();
+        }, 30000);
+        return () => clearInterval(timer);
+    }, [refreshPrintAgentStatus]);
+
+    const handleToggleLocalAutoPrint = (enabled) => {
+        setLocalAutoPrint(enabled);
+        setLocalAutoPrintPref(enabled);
+        toast.info(enabled
+            ? 'Impresión directa automática activada (listo tras cobrar)'
+            : 'Impresión automática desactivada (mostrará resumen de venta)');
+    };
 
     // Export Data (FEX)
     const [fexData, setFexData] = useState(() => {
@@ -1676,12 +1711,17 @@ const SalesTerminal = () => {
             return (await axios.post('/api/sales', saleData)).data;
         },
         onSuccess: (data) => {
-            toast.success('Venta procesada correctamente');
-            setSaleResult({
+            const deliveredNum = parseFloat(entregado || 0);
+            const totalNum = Number(totals?.total || 0);
+            const vueltoNum = deliveredNum > totalNum ? (deliveredNum - totalNum) : 0;
+
+            const completedSale = {
                 ...data,
                 items: [...cart],
                 totals: { ...totals },
                 descuento_general: generalDiscount,
+                entregado: deliveredNum,
+                vuelto: vueltoNum,
                 customer: selectedCustomerData ? {
                     ...selectedCustomerData,
                     branch_name: selectedBranchData?.nombre || null,
@@ -1693,11 +1733,46 @@ const SalesTerminal = () => {
                 transporter_name: selectedFleetData?.motorista || (tipoDte === '04' ? nrData.transporterName : null),
                 tipoDteName: tipoDte === '01' ? 'Factura' : tipoDte === '03' ? 'Crédito Fiscal' : tipoDte === '04' ? 'Nota Remisión' : tipoDte === '05' ? 'Nota Crédito' : tipoDte === '07' ? 'Comprobante Retención' : tipoDte === '11' ? 'Factura Exportación' : 'Documento',
                 seller: sellerSession?.seller_name,
+                sellerSessionSnapshot: sellerSession ? { ...sellerSession } : null,
+                branchAddrSnapshot: currentBranch?.direccion || '',
                 contingency: Boolean(data?.dte?.contingency || activeContingency)
-            });
-            setIsSuccessModalOpen(true);
-            
-            // Note: We don't reset cart/customer here, we'll do it when closing success modal
+            };
+
+            setLastPrintedSale(completedSale);
+
+            const shouldAutoPrint = Boolean(printAgentStatus?.online && localAutoPrint);
+            if (shouldAutoPrint) {
+                // Dejar la caja limpia y lista para el siguiente cliente de inmediato
+                handleCloseSuccess();
+                handlePrintTicketRef.current(completedSale, { silentOnly: true })
+                    .then((printRes) => {
+                        if (printRes?.success) {
+                            const ctrl = completedSale.dte?.numero_control ? ` • ${completedSale.dte.numero_control}` : '';
+                            const cambioMsg = vueltoNum > 0 ? ` • Cambio: $${vueltoNum.toFixed(2)}` : '';
+                            toast.success(`Ticket impreso${ctrl}${cambioMsg}`, {
+                                duration: 6000,
+                                action: {
+                                    label: 'Reimprimir',
+                                    onClick: () => handlePrintTicketRef.current(completedSale)
+                                }
+                            });
+                        } else {
+                            toast.error(`Venta guardada, pero falló la impresión directa: ${printRes?.error || 'Error de impresora'}`);
+                            setSaleResult(completedSale);
+                            setIsSuccessModalOpen(true);
+                        }
+                    })
+                    .catch((printErr) => {
+                        toast.error(`Error imprimiendo ticket: ${printErr.message}`);
+                        setSaleResult(completedSale);
+                        setIsSuccessModalOpen(true);
+                    });
+            } else {
+                toast.success('Venta procesada correctamente');
+                setSaleResult(completedSale);
+                setIsSuccessModalOpen(true);
+            }
+
             localStorage.removeItem(DRAFT_KEY);
             queryClient.invalidateQueries({ queryKey: ['sales'] });
             queryClient.invalidateQueries({ queryKey: ['products'] });
@@ -1737,6 +1812,8 @@ const SalesTerminal = () => {
         setCustomerExemptOverride(null);
         setManualCustomerName('');
         setLinkedDocs([]);
+        setPayments([]);
+        setEntregado('');
         setActiveView('pos');
         setTipoDte('01'); // Restablecer a Factura (01) por defecto para la siguiente venta
         setCondicionPago('1'); // Restablecer a Contado (1) por defecto
@@ -1771,190 +1848,69 @@ const SalesTerminal = () => {
         toast.info('Borrador descartado correctamente');
     };
 
-    const handlePrintTicket = async (sale) => {
-        const printContainer = window.open('', '_blank', 'width=400,height=600');
+    const handlePrintTicket = async (sale, options = {}) => {
+        const { silentOnly = false } = options;
+        const effectiveSellerSession = sale?.sellerSessionSnapshot || sellerSession;
+        const branchAddr = sale?.branchAddrSnapshot ?? currentBranch?.direccion ?? '';
         const origin = window.location.origin;
-        const qrUrl = sale.dte?.codigo_generacion
-            ? `https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(origin + '/dte?codigo=' + encodeURIComponent(sale.dte.codigo_generacion))}`
-            : '';
-        const now = new Date();
-        const fechaStr = now.toLocaleDateString('es-SV');
-        const horaStr = now.toLocaleTimeString('es-SV', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-        let branchAddr = '';
-        if (sellerSession?.branch_id) {
-            try {
-                const { data: branchesData } = await axios.get('/api/branches');
-                const branch = Array.isArray(branchesData) ? branchesData.find(b => b.id == sellerSession.branch_id) : null;
-                if (branch?.direccion) branchAddr = branch.direccion;
-            } catch (e) {}
+
+        const ticketHtml = buildTicketHtml({
+            sale,
+            currentCompany,
+            user,
+            sellerSession: effectiveSellerSession,
+            branchAddr,
+            origin,
+            autoBrowserPrint: false
+        });
+
+        // 1. Prioridad maxima: Agente Local de Impresion Directa POS (127.0.0.1:18181)
+        const localRes = await printViaLocalAgent({
+            html: ticketHtml,
+            printerName: currentPos?.printer_name || undefined,
+            title: `Ticket ${sale?.dte?.numero_control || 'POS'}`
+        });
+        if (localRes?.success) {
+            return { success: true, mode: 'local-agent', printer: localRes.printer };
         }
-        
-        const itemsHtml = sale.items.map(item => {
-            const precio = parseFloat(item.precio);
-            const cantidad = parseFloat(item.cantidad);
-            const descuento = parseFloat(item.descuento || 0);
-            const showPrice = precio !== 0 && (cantidad * precio - descuento) !== 0;
-            return `
-            <div style="display: flex; justify-content: space-between; margin-bottom: 2px;">
-                <div style="flex: 1;">${item.nombre}</div>
-            </div>
-            ${showPrice ? `
-            <div style="text-align: right; font-size: 11px;">
-                ${cantidad} x $${precio.toFixed(2)}
-                ${descuento > 0 ? ` (-$${descuento.toFixed(2)})` : ''}
-                = $${(cantidad * precio - descuento).toFixed(2)}
-            </div>` : ''}
-            ${item.promoApplied && descuento > 0 ? `
-            <div style="font-size: 9px; color: #047857; margin-left: 8px; font-weight: bold;">
-                ↳ 🏷️ PROMO ${item.promoApplied.name.toUpperCase()}: -$${descuento.toFixed(2)}
-            </div>` : ''}
-        `}).join('');
 
-        const ticketHtml = `
-            <html>
-                <head>
-                    <title>Ticket de Venta</title>
-                    <style>
-                        @page { margin: 0; }
-                        body { width: 72mm; font-family: 'Courier New', monospace; font-size: 11px; font-weight: 600; margin: 0; padding: 5px 4px 5px 7px; }
-                        .center { text-align: center; }
-                        .bold { font-weight: bold; }
-                        .dashed { border-top: 1px dashed #000; margin: 4px 0; }
-                        .flex-between { display: flex; justify-content: space-between; }
-                    </style>
-                </head>
-                <body>
-                    <div class="center bold" style="font-size: 14px;">${currentCompany?.razon_social || user?.company_name || 'EMPRESA'}</div>
-                    ${sellerSession?.branch_name ? `<div class="center" style="font-size: 10px;">${sellerSession.branch_name}</div>` : ''}
-                    ${branchAddr ? `<div class="center" style="font-size: 8px;">${branchAddr}</div>` : ''}
-                    <div class="center" style="font-size: 9px;">NIT: ${currentCompany?.nit || ''} | NRC: ${currentCompany?.nrc || ''}</div>
-                    <div class="dashed"></div>
-                    <div class="flex-between"><span>TIPO DTE:</span><span>${sale.tipoDteName || 'FACTURA'}</span></div>
-                    <div class="flex-between"><span>N° CONTROL:</span><span style="font-size: 9px;">${sale.dte?.numero_control || '---'}</span></div>
-                    <div class="flex-between"><span>CÓDIGO GENERACIÓN:</span><span style="font-size: 7px;">${sale.dte?.codigo_generacion || '---'}</span></div>
-                    ${sale.dte?.sello_recepcion ? `<div class="flex-between"><span>SELLO:</span><span style="font-size: 7px;">${sale.dte.sello_recepcion}</span></div>` : ''}
-                    ${sale.dte?.contingency || sale.contingency ? `
-                    <div style="border: 2px solid #000; padding: 4px 2px; margin: 5px 0; text-align: center;">
-                        <div class="bold" style="font-size: 10px; letter-spacing: 1px; color: #000;">
-                            *** EMITIDO EN CONTINGENCIA ***
-                        </div>
-                        <div style="font-size: 8px; margin-top: 2px; color: #000; font-weight: bold;">
-                            TRANSMISI&Oacute;N DIFERIDA A HACIENDA
-                        </div>
-                    </div>` : ''}
-                    <div class="flex-between"><span>FECHA:</span><span>${fechaStr}</span></div>
-                    <div class="flex-between"><span>HORA:</span><span>${horaStr}</span></div>
-                    <div class="dashed"></div>
-                    <div><span class="bold">CLIENTE:</span> ${sale.customer?.nombre || 'CONSUMIDOR FINAL'}</div>
-                    ${sale.customer?.nit ? `<div><span class="bold">NIT:</span> ${sale.customer.nit}</div>` : ''}
-                    ${sale.customer?.nrc ? `<div><span class="bold">NRC:</span> ${sale.customer.nrc}</div>` : ''}
-                    ${(sale.vehicle_plate || sale.fleet?.placa) ? `<div><span class="bold">PLACA:</span> ${sale.vehicle_plate || sale.fleet?.placa}</div>` : ''}
-                    ${(sale.transporter_name || sale.fleet?.motorista) ? `<div><span class="bold">MOTORISTA:</span> ${sale.transporter_name || sale.fleet?.motorista}</div>` : ''}
-                    <div class="dashed"></div>
-
-                    <div class="flex-between bold">
-                        <div style="width: 50%;">DESCRIPCION</div>
-                        <div>CANT.</div>
-                        <div>PRECIO</div>
-                        <div>SUBTOTAL</div>
-                    </div>
-                    
-                    <div class="dashed"></div>
-
-                    ${itemsHtml}
-
-                    <div class="dashed"></div>
-
-                    <div class="flex-between">
-                        <div>TOTAL GRAVADAS</div>
-                        <div>$${sale.totals.viewGravadas.toFixed(2)}</div>
-                    </div>
-                    <div class="flex-between">
-                        <div>TOTAL IVA</div>
-                        <div>$${sale.totals.viewIva.toFixed(2)}</div>
-                    </div>
-                    <div class="flex-between">
-                        <div>TOTAL EXENTAS</div>
-                        <div>$${sale.totals.exento.toFixed(2)}</div>
-                    </div>
-                    <div class="flex-between">
-                        <div>VENTAS NO SUJETAS</div>
-                        <div>$${sale.totals.noSujeto.toFixed(2)}</div>
-                    </div>
-                    ${parseFloat(sale.totals.totalItemDiscounts || 0) > 0 ? `
-                    <div class="flex-between bold" style="color: #b91c1c;">
-                        <div>DESCUENTOS ÍTEMS</div>
-                        <div>-$${parseFloat(sale.totals.totalItemDiscounts).toFixed(2)}</div>
-                    </div>` : ''}
-                    ${parseFloat(sale.descuento_general || 0) > 0 ? `
-                    <div class="flex-between bold" style="color: #b91c1c;">
-                        <div>DESCUENTO GENERAL</div>
-                        <div>-$${parseFloat(sale.descuento_general).toFixed(2)}</div>
-                    </div>` : ''}
-                    ${sale.totals.cotrans > 0 ? `
-                    <div class="flex-between">
-                        <div>COTRANS</div>
-                        <div>$${sale.totals.cotrans.toFixed(2)}</div>
-                    </div>` : ''}
-                    ${sale.totals.fovial > 0 ? `
-                    <div class="flex-between">
-                        <div>FOVIAL</div>
-                        <div>$${sale.totals.fovial.toFixed(2)}</div>
-                    </div>` : ''}
-                    ${sale.totals.retencion > 0 ? `
-                    <div class="flex-between bold" style="color: #b91c1c;">
-                        <div>(-) RETENCIÓN IVA (1%)</div>
-                        <div>-$${parseFloat(sale.totals.retencion).toFixed(2)}</div>
-                    </div>` : ''}
-                    ${sale.totals.percepcion > 0 ? `
-                    <div class="flex-between bold">
-                        <div>(+) PERCEPCIÓN IVA (1%)</div>
-                        <div>+$${parseFloat(sale.totals.percepcion).toFixed(2)}</div>
-                    </div>` : ''}
-                    <div class="flex-between bold" style="font-size: 1.2em; margin-top: 5px;">
-                        <div>TOTAL A PAGAR</div>
-                        <div>$${sale.totals.total.toFixed(2)}</div>
-                    </div>
-
-                    <div class="dashed"></div>
-
-                    <div class="center">ATENDIDO POR : ${sale.seller || 'SISTEMA'}</div>
-                    <div class="center">GRACIAS POR SU COMPRA</div>
-
-                    <div class="dashed"></div>
-                    
-                    <div class="center" style="margin-top: 10px;">
-                        <div style="margin-bottom: 5px;">DESCARGUE SU DTE</div>
-                        <img src="${qrUrl}" style="width: 120px; height: 120px;" onload="setTimeout(() => { window.print(); window.close(); }, 200);" onerror="setTimeout(() => { window.print(); window.close(); }, 200);" />
-                    </div>
-
-                    <div style="height: 30px;"></div>
-                </body>
-            </html>
-        `;
-
-        printContainer.document.write(ticketHtml);
-
-        // Verificar si el POS tiene QZ Tray con impresora configurada
-        let qzSuccess = false;
+        // 2. Segundo intento: QZ Tray legado si el POS lo tiene configurado
         try {
-            if (sellerSession?.pos_id) {
-                const { data } = await axios.get('/api/pos');
-                const pos = Array.isArray(data) ? data.find(p => p.id == sellerSession.pos_id) : null;
-                if (pos?.auto_print && pos?.printer_name) {
-                    const qzResult = await printTicket(ticketHtml, pos.printer_name);
-                    qzSuccess = qzResult?.success;
+            if (currentPos?.auto_print && currentPos?.printer_name) {
+                const qzResult = await printTicket(ticketHtml, currentPos.printer_name);
+                if (qzResult?.success) {
+                    return { success: true, mode: 'qz', printer: currentPos.printer_name };
                 }
             }
-        } catch (e) { /* fallback */ }
-
-        if (qzSuccess) {
-            printContainer.close();
-            return;
+        } catch {
+            // fallback a navegador si no se pidio silentOnly
         }
 
-        // Fallback: mostrar ventana de impresión normal
+        if (silentOnly) {
+            return {
+                success: false,
+                error: localRes?.error || 'Agente local de impresión no disponible'
+            };
+        }
+
+        // 3. Fallback clasico del navegador (solo si no hubo impresion silenciosa)
+        const browserHtml = buildTicketHtml({
+            sale,
+            currentCompany,
+            user,
+            sellerSession: effectiveSellerSession,
+            branchAddr,
+            origin,
+            autoBrowserPrint: true
+        });
+        const printContainer = window.open('', '_blank', 'width=400,height=600');
+        if (!printContainer) {
+            toast.error('El navegador bloqueó la ventana emergente de impresión');
+            return { success: false, error: 'Ventana emergente bloqueada' };
+        }
+        printContainer.document.write(browserHtml);
         printContainer.document.close();
+        return { success: true, mode: 'browser' };
     };
 
     const handleProcessSale = () => {
@@ -3404,6 +3360,15 @@ const SalesTerminal = () => {
                                                 <AlertTriangle size={11} /> CONTINGENCIA ACTIVA
                                             </span>
                                         )}
+                                        <PosPrinterStatusBadge
+                                            agentStatus={printAgentStatus}
+                                            localAutoPrint={localAutoPrint}
+                                            onToggleAutoPrint={handleToggleLocalAutoPrint}
+                                            onRefreshStatus={refreshPrintAgentStatus}
+                                            lastPrintedSale={lastPrintedSale}
+                                            onReprintLast={(s) => handlePrintTicket(s)}
+                                            onOpenConfig={() => setIsPrinterConfigModalOpen(true)}
+                                        />
                                     </div>
                                 </div>
                                 <select 
@@ -4456,6 +4421,16 @@ const SalesTerminal = () => {
                 saleResult={saleResult}
                 onPrintTicket={handlePrintTicket}
                 onNewSale={handleCloseSuccess}
+            />
+
+            {/* Modal de Configuración de Impresora Local e Impresión de Prueba */}
+            <PosPrinterConfigModal
+                open={isPrinterConfigModalOpen}
+                onClose={() => setIsPrinterConfigModalOpen(false)}
+                onSaved={() => {
+                    refreshPrintAgentStatus();
+                    setLocalAutoPrint(getLocalAutoPrintPref());
+                }}
             />
 
             {/* Modal de Selección de Lotes Ovoproductos (Alt + Shift + L) */}

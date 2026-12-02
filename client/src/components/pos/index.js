@@ -12,3 +12,5 @@ export { default as PosSupervisorAuthModal } from './PosSupervisorAuthModal';
 export { default as PosRemisionesModal } from './PosRemisionesModal';
 export { default as PosFormModal } from './PosFormModal';
 export { default as PosComidaVistaModal } from './PosComidaVistaModal';
+export { default as PosPrinterStatusBadge } from './PosPrinterStatusBadge';
+export { default as PosPrinterConfigModal } from './PosPrinterConfigModal';

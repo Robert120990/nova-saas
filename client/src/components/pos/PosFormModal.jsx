@@ -1,4 +1,12 @@
+import { useState, useEffect } from 'react';
 import Modal from '../ui/Modal';
+import { Play, Loader2, RefreshCw } from 'lucide-react';
+import { toast } from 'sonner';
+import {
+    checkPrintAgentHealth,
+    getLocalPrinters,
+    sendTestPrintViaLocalAgent
+} from '../../utils/localPrintAgent';
 
 const PosFormModal = ({
     open,
@@ -8,7 +16,69 @@ const PosFormModal = ({
     branches = [],
     isSubmitting = false,
 }) => {
+    const [printerName, setPrinterName] = useState(selectedPos?.printer_name || '');
+    const [agentOnline, setAgentOnline] = useState(false);
+    const [localPrinters, setLocalPrinters] = useState([]);
+    const [loadingPrinters, setLoadingPrinters] = useState(false);
+    const [testingPrint, setTestingPrint] = useState(false);
+
+    useEffect(() => {
+        if (!open) return;
+        setPrinterName(selectedPos?.printer_name || '');
+        let cancelled = false;
+        (async () => {
+            const status = await checkPrintAgentHealth({ timeoutMs: 1200 });
+            if (cancelled) return;
+            setAgentOnline(Boolean(status?.online));
+            if (status?.online) {
+                setLoadingPrinters(true);
+                try {
+                    const res = await getLocalPrinters({ timeoutMs: 3500 });
+                    if (!cancelled) setLocalPrinters(Array.isArray(res?.printers) ? res.printers : []);
+                } catch {
+                    if (!cancelled) setLocalPrinters([]);
+                } finally {
+                    if (!cancelled) setLoadingPrinters(false);
+                }
+            } else {
+                setLocalPrinters([]);
+            }
+        })();
+        return () => { cancelled = true; };
+    }, [open, selectedPos]);
+
     if (!open) return null;
+
+    const handleReloadPrinters = async () => {
+        setLoadingPrinters(true);
+        try {
+            const status = await checkPrintAgentHealth({ timeoutMs: 1200 });
+            setAgentOnline(Boolean(status?.online));
+            if (status?.online) {
+                const res = await getLocalPrinters({ timeoutMs: 3500 });
+                setLocalPrinters(Array.isArray(res?.printers) ? res.printers : []);
+            }
+        } catch (err) {
+            toast.error(`Error listando impresoras: ${err.message}`);
+        } finally {
+            setLoadingPrinters(false);
+        }
+    };
+
+    const handleTestPrint = async () => {
+        setTestingPrint(true);
+        try {
+            const res = await sendTestPrintViaLocalAgent({
+                printerName: printerName || undefined,
+                overrideLocalPrinter: Boolean(printerName)
+            });
+            toast.success(`Ticket de prueba enviado a "${res.printer}"`);
+        } catch (err) {
+            toast.error(`Error al imprimir prueba: ${err.message}`);
+        } finally {
+            setTestingPrint(false);
+        }
+    };
 
     const handleSubmit = (e) => {
         e.preventDefault();
@@ -120,15 +190,59 @@ const PosFormModal = ({
                             </label>
                         </div>
                         <div className="space-y-1.5">
-                            <label className="text-[11px] font-bold text-slate-500 uppercase tracking-widest ml-1">
-                                Nombre de Impresora
-                            </label>
+                            <div className="flex items-center justify-between gap-2">
+                                <label className="text-[11px] font-bold text-slate-500 uppercase tracking-widest ml-1">
+                                    Nombre de Impresora
+                                </label>
+                                {agentOnline && (
+                                    <button
+                                        type="button"
+                                        onClick={handleTestPrint}
+                                        disabled={testingPrint}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-bold transition-colors disabled:opacity-50"
+                                    >
+                                        {testingPrint ? <Loader2 size={11} className="animate-spin" /> : <Play size={11} />}
+                                        <span>{testingPrint ? 'Imprimiendo...' : 'Probar Impresión'}</span>
+                                    </button>
+                                )}
+                            </div>
                             <input
                                 name="printer_name"
-                                defaultValue={selectedPos?.printer_name || ''}
+                                value={printerName}
+                                onChange={(e) => setPrinterName(e.target.value)}
                                 placeholder="Ej: EPSON TM-T20II"
                                 className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-[13px] font-medium outline-none focus:ring-4 focus:ring-indigo-500/10 focus:border-indigo-400 transition-all"
                             />
+                            {agentOnline && localPrinters.length > 0 && (
+                                <div className="flex items-center gap-2 pt-1">
+                                    <select
+                                        value={localPrinters.some(p => p.name === printerName) ? printerName : ''}
+                                        onChange={(e) => {
+                                            if (e.target.value) setPrinterName(e.target.value);
+                                        }}
+                                        className="flex-1 px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-700 outline-none focus:border-indigo-400"
+                                    >
+                                        <option value="">-- Elegir impresora detectada en esta PC --</option>
+                                        {localPrinters.map((p) => (
+                                            <option key={p.name} value={p.name}>
+                                                {p.name}{p.isDefault ? ' (Predeterminada)' : ''}
+                                            </option>
+                                        ))}
+                                    </select>
+                                    <button
+                                        type="button"
+                                        onClick={handleReloadPrinters}
+                                        disabled={loadingPrinters}
+                                        className="p-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600"
+                                        title="Recargar impresoras"
+                                    >
+                                        <RefreshCw size={13} className={loadingPrinters ? 'animate-spin' : ''} />
+                                    </button>
+                                </div>
+                            )}
+                            <p className="text-[11px] text-slate-400 ml-1">
+                                Si esta PC usa el Agente Local de Impresión (Configuración → Agentes), tendrá prioridad la impresora configurada en ese equipo.
+                            </p>
                         </div>
                     </div>
                 </div>
