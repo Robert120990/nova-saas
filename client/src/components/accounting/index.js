@@ -6,6 +6,7 @@ export { default as AccountingEntryLinesTable } from './modals/AccountingEntryLi
 export { default as AccountingSettingsConflict } from './AccountingSettingsConflict';
 export { default as AccountingEntryViewModal } from './AccountingEntryViewModal';
 export { default as AccountingAccountSearchModal } from './AccountingAccountSearchModal';
+export { default as QuickCreateAccountPanel } from './QuickCreateAccountPanel';
 export { default as AccountingGenerationTab } from './tabs/AccountingGenerationTab';
 export { default as AccountingFiscalScreen } from './AccountingFiscalScreen';
 export { default as AccountingFiscalHeader } from './AccountingFiscalHeader';

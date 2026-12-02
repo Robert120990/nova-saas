@@ -1,6 +1,8 @@
-import { Plus, Trash2, CheckCircle2, XCircle, Loader2, Save } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { Plus, Trash2, CheckCircle2, XCircle, Loader2, Save, Search } from 'lucide-react';
 import Money, { MoneyInput } from '../../ui/Money';
 import AccountSelect from '../AccountSelect';
+import AccountingAccountSearchModal from '../AccountingAccountSearchModal';
 
 const compactInputCls = "w-full px-2 py-0.5 bg-white border border-slate-300 rounded text-[11px] font-semibold text-slate-800 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500/20 uppercase transition-all";
 
@@ -24,6 +26,21 @@ const BankEntryLinesTable = ({
     isAlreadyGenerated = false,
     hasReservedCorrelative = true
 }) => {
+    const [f3Open, setF3Open] = useState(false);
+
+    useEffect(() => {
+        const onKeyDown = (e) => {
+            if (e.key !== 'F3') return;
+            if (e.target?.dataset?.accountSelect === 'true') return;
+            e.preventDefault();
+            setF3Open(true);
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, []);
+
+    const activeAccountName = selectedNewAccount?.name || newLine?.account_name || '';
+
     return (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
             {/* Top Quick Entry Bar */}
@@ -31,20 +48,29 @@ const BankEntryLinesTable = ({
                 <div className="w-full md:w-28 shrink-0">
                     <AccountSelect
                         value={newLine.account_id}
-                        onChange={v => setNewLine(p => ({ ...p, account_id: v }))}
+                        onChange={(v, acc) => setNewLine(p => ({ ...p, account_id: v, account_name: acc?.name || '', account_code: acc?.code || '' }))}
                         accounts={selectableAccounts}
                         placeholder="+ Cuenta..."
                         compact
                         showCodeOnly
                     />
                 </div>
+                <button
+                    type="button"
+                    onClick={() => setF3Open(true)}
+                    title="Búsqueda avanzada y agregar cuenta (F3)"
+                    className="px-2 py-1 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-black font-mono inline-flex items-center gap-1 shrink-0 transition-colors"
+                >
+                    <Search size={11} />
+                    <span>F3</span>
+                </button>
                 <div className="w-full md:w-72 shrink-0">
                     <div
                         className="w-full px-2 py-0.5 bg-white border border-slate-300 rounded text-[11px] font-bold uppercase truncate text-slate-800 leading-snug h-[26px] flex items-center"
-                        title={selectedNewAccount?.name || ''}
+                        title={activeAccountName}
                     >
-                        {selectedNewAccount?.name ? (
-                            <span className="truncate">{selectedNewAccount.name}</span>
+                        {activeAccountName ? (
+                            <span className="truncate">{activeAccountName}</span>
                         ) : (
                             <span className="text-slate-400 font-medium italic text-[10px]">Nombre de la cuenta...</span>
                         )}
@@ -111,7 +137,7 @@ const BankEntryLinesTable = ({
                                         <div className="w-28">
                                             <AccountSelect
                                                 value={l.account_id}
-                                                onChange={v => onAccountChange(idx, v)}
+                                                onChange={(v, acc) => onAccountChange(idx, v, acc)}
                                                 accounts={selectableAccounts}
                                                 placeholder="Asignar..."
                                                 compact
@@ -230,6 +256,22 @@ const BankEntryLinesTable = ({
                     </button>
                 </div>
             </div>
+
+            {f3Open && (
+                <AccountingAccountSearchModal
+                    open={f3Open}
+                    onClose={() => setF3Open(false)}
+                    accounts={selectableAccounts}
+                    onSelect={(acc) => {
+                        setNewLine(p => ({
+                            ...p,
+                            account_id: String(acc.id),
+                            account_name: acc.name || '',
+                            account_code: acc.code || ''
+                        }));
+                    }}
+                />
+            )}
         </div>
     );
 };

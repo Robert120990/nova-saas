@@ -101,8 +101,8 @@ const BankEntryModal = ({
 
     const unassignedCount = useMemo(() => lines.filter(l => !l.account_id).length, [lines]);
 
-    const handleAccountChange = (idx, accountId) => {
-        const acc = accountsMap.get(String(accountId));
+    const handleAccountChange = (idx, accountId, accountObj) => {
+        const acc = accountsMap.get(String(accountId)) || accountObj;
         setLines(prev => prev.map((l, i) => i === idx ? { ...l, account_id: accountId ? String(accountId) : '', account_name: acc?.name || '' } : l));
     };
 
@@ -130,10 +130,10 @@ const BankEntryModal = ({
         if (deb <= 0 && crd <= 0) return toast.error('Ingresa un valor en Cargo o Abono');
         const acc = accountsMap.get(String(newLine.account_id));
         setLines(prev => [...prev, {
-            id: Date.now(), account_id: String(newLine.account_id), account_name: acc?.name || '',
+            id: Date.now(), account_id: String(newLine.account_id), account_name: acc?.name || newLine.account_name || '',
             description: newLine.description.toUpperCase(), debit: round2(deb), credit: round2(crd)
         }]);
-        setNewLine({ account_id: '', description: (previewData?.description || '').toUpperCase(), debit: 0, credit: 0 });
+        setNewLine({ account_id: '', account_name: '', account_code: '', description: (previewData?.description || '').toUpperCase(), debit: 0, credit: 0 });
     };
 
     const handleSubmit = (e) => {

@@ -1,8 +1,9 @@
-import { useState, useMemo } from 'react';
-import { Calculator, CheckCircle2, XCircle, Trash2, Plus } from 'lucide-react';
+import { useState, useMemo, useEffect } from 'react';
+import { Calculator, CheckCircle2, XCircle, Trash2, Plus, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import Money, { MoneyInput } from '../ui/Money';
 import AccountSelect from './AccountSelect';
+import AccountingAccountSearchModal from './AccountingAccountSearchModal';
 
 const compactInputCls = "w-full px-2 py-0.5 bg-white border border-slate-300 rounded text-[11px] font-semibold text-slate-800 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500/20 uppercase transition-all";
 
@@ -19,11 +20,28 @@ const CloseoutsEntriesTable = ({
     onGenerate,
     onClear
 }) => {
-    const [newLine, setNewLine] = useState({ account_id: '', description: '', debit: 0, credit: 0 });
+    const [newLine, setNewLine] = useState({ account_id: '', account_code: '', account_name: '', description: '', debit: 0, credit: 0 });
+    const [f3Open, setF3Open] = useState(false);
 
-    const selectedNewAccount = useMemo(() =>
-        (Array.isArray(entryAccounts) ? entryAccounts : []).find(a => String(a.id) === String(newLine.account_id)),
-    [entryAccounts, newLine.account_id]);
+    useEffect(() => {
+        const onKeyDown = (e) => {
+            if (e.key !== 'F3') return;
+            if (e.target?.dataset?.accountSelect === 'true') return;
+            e.preventDefault();
+            setF3Open(true);
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, []);
+
+    const selectedNewAccount = useMemo(() => {
+        const found = (Array.isArray(entryAccounts) ? entryAccounts : []).find(a => String(a.id) === String(newLine.account_id));
+        if (found) return found;
+        if (newLine.account_id && newLine.account_name) {
+            return { id: newLine.account_id, code: newLine.account_code, name: newLine.account_name };
+        }
+        return null;
+    }, [entryAccounts, newLine.account_id, newLine.account_code, newLine.account_name]);
 
     const handleQuickAdd = () => {
         if (!newLine.account_id) {
@@ -41,7 +59,7 @@ const CloseoutsEntriesTable = ({
             return;
         }
         onAddQuickLine(newLine);
-        setNewLine({ account_id: '', description: '', debit: 0, credit: 0 });
+        setNewLine({ account_id: '', account_code: '', account_name: '', description: '', debit: 0, credit: 0 });
     };
 
     return (
@@ -51,13 +69,22 @@ const CloseoutsEntriesTable = ({
                 <div className="w-full md:w-28 shrink-0">
                     <AccountSelect
                         value={newLine.account_id}
-                        onChange={v => setNewLine(p => ({ ...p, account_id: v }))}
+                        onChange={(v, acc) => setNewLine(p => ({ ...p, account_id: v, account_code: acc?.code || '', account_name: acc?.name || '' }))}
                         accounts={entryAccounts}
                         placeholder="+ Cuenta..."
                         compact
                         showCodeOnly
                     />
                 </div>
+                <button
+                    type="button"
+                    onClick={() => setF3Open(true)}
+                    title="Búsqueda avanzada y agregar cuenta (F3)"
+                    className="px-2 py-1 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-black font-mono inline-flex items-center gap-1 shrink-0 transition-colors"
+                >
+                    <Search size={11} />
+                    <span>F3</span>
+                </button>
                 <div className="w-full md:w-72 shrink-0">
                     <div
                         className="w-full px-2 py-0.5 bg-white border border-slate-300 rounded text-[11px] font-bold uppercase truncate text-slate-800 leading-snug h-[26px] flex items-center"
@@ -129,7 +156,7 @@ const CloseoutsEntriesTable = ({
                                         <div className="w-28">
                                             <AccountSelect
                                                 value={l.account_id}
-                                                onChange={v => updateLine(idx, { account_id: v })}
+                                                onChange={(v, acc) => updateLine(idx, { account_id: v, ...(acc?.name ? { account_name: acc.name, account_code: acc.code } : {}) })}
                                                 accounts={entryAccounts}
                                                 placeholder="Asignar..."
                                                 compact
@@ -248,6 +275,22 @@ const CloseoutsEntriesTable = ({
                     </button>
                 </div>
             </div>
+
+            {f3Open && (
+                <AccountingAccountSearchModal
+                    open={f3Open}
+                    onClose={() => setF3Open(false)}
+                    accounts={entryAccounts}
+                    onSelect={(acc) => {
+                        setNewLine(p => ({
+                            ...p,
+                            account_id: String(acc.id),
+                            account_code: acc.code || '',
+                            account_name: acc.name || ''
+                        }));
+                    }}
+                />
+            )}
         </div>
     );
 };

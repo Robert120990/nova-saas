@@ -144,8 +144,8 @@ const AccountingCloseoutsTab = ({ onBusyChange }) => {
         const acc = accountsMap.get(String(newLine.account_id));
         setLines(prev => [...prev, {
             account_id: newLine.account_id,
-            account_code: acc?.code || '',
-            account_name: acc?.name || '',
+            account_code: acc?.code || newLine.account_code || '',
+            account_name: acc?.name || newLine.account_name || '',
             description: newLine.description.toUpperCase(),
             destination: previewData?.branch_label || 'SUCURSAL',
             debit: round2(newLine.debit),

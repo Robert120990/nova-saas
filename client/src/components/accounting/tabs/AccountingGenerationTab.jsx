@@ -2,9 +2,11 @@ import { useState, useMemo, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
-import { Calculator, CalendarDays, Wand2, AlertTriangle, CheckCircle2, XCircle, Trash2, Link2, Settings } from 'lucide-react';
+import { Calculator, CalendarDays, Wand2, AlertTriangle, CheckCircle2, XCircle, Trash2, Link2, Settings, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import Money, { MoneyInput } from '../../ui/Money';
+import AccountSelect from '../AccountSelect';
+import AccountingAccountSearchModal from '../AccountingAccountSearchModal';
 import { useDirtyTracker } from '../../../hooks/useDirtyTracker';
 
 import { getTodayString } from '../../../utils/dateUtils';
@@ -31,15 +33,6 @@ const KEY_LABELS = {
 
 const inputCls = "w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 transition-all";
 
-const AccountPicker = ({ value, onChange, accounts }) => (
-    <select value={value || ''} onChange={(e) => onChange(e.target.value)} className={`${inputCls} font-mono text-[12px]`}>
-        <option value="">Seleccionar cuenta...</option>
-        {(Array.isArray(accounts) ? accounts : []).map(a => (
-            <option key={a.id} value={a.id}>{a.code} — {a.name}</option>
-        ))}
-    </select>
-);
-
 const KIND_LABELS = { ventas: 'Ventas', compras: 'Compras', cxc: 'CxC', cxp: 'CxP' };
 
 const AccountingGenerationTab = ({ kind, onBusyChange }) => {
@@ -51,10 +44,24 @@ const AccountingGenerationTab = ({ kind, onBusyChange }) => {
     const [detailCredit, setDetailCredit] = useState(false);
     const [previewData, setPreviewData] = useState(null);
     const [lines, setLines] = useState([]);
+    const [f3LineIdx, setF3LineIdx] = useState(null);
 
     const previewContext = useRef();
     previewContext.current = { companyId, kind, date, detail_credit: detailCredit };
-    useEffect(() => { setPreviewData(null); setLines([]); }, [kind, companyId]);
+    useEffect(() => { setPreviewData(null); setLines([]); setF3LineIdx(null); }, [kind, companyId]);
+
+    useEffect(() => {
+        if (!lines.length) return;
+        const onKeyDown = (e) => {
+            if (e.key !== 'F3') return;
+            if (e.target?.dataset?.accountSelect === 'true') return;
+            e.preventDefault();
+            const firstMissingIdx = lines.findIndex(l => !l.account_id);
+            setF3LineIdx(firstMissingIdx >= 0 ? firstMissingIdx : 0);
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [lines]);
 
     useDirtyTracker('generar', lines.length > 0 && !!previewData && !previewData.already_generated);
 
@@ -216,7 +223,21 @@ const AccountingGenerationTab = ({ kind, onBusyChange }) => {
 
                     <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                         <div className="px-5 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                            <span className="text-[10px] font-black uppercase text-slate-400">Líneas calculadas (editables)</span>
+                            <div className="flex flex-wrap items-center gap-2.5">
+                                <span className="text-[10px] font-black uppercase text-slate-400">Líneas calculadas (editables)</span>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        const firstMissingIdx = lines.findIndex(l => !l.account_id);
+                                        setF3LineIdx(firstMissingIdx >= 0 ? firstMissingIdx : 0);
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 text-[10px] font-black uppercase transition-colors"
+                                    title="Abrir búsqueda avanzada o crear nueva cuenta (F3)"
+                                >
+                                    <Search size={11} />
+                                    <span>F3 Buscar / Nueva Cuenta</span>
+                                </button>
+                            </div>
                             <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-black uppercase w-fit ${
                                 totals.balanced ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-600'
                             }`}>
@@ -225,10 +246,10 @@ const AccountingGenerationTab = ({ kind, onBusyChange }) => {
                             </span>
                         </div>
                         <div className="overflow-x-auto">
-                            <table className="w-full md:min-w-[760px] table-cards">
+                            <table className="w-full md:min-w-[820px] table-cards">
                                 <thead>
                                     <tr className="bg-slate-50 border-b border-slate-100">
-                                        <th className="px-3 py-2.5 text-left text-[9px] font-black uppercase text-slate-400 w-[26%]">Cuenta</th>
+                                        <th className="px-3 py-2.5 text-left text-[9px] font-black uppercase text-slate-400 w-[36%] min-w-[260px]">Cuenta</th>
                                         <th className="px-3 py-2.5 text-left text-[9px] font-black uppercase text-slate-400">Descripción</th>
                                         <th className="px-3 py-2.5 text-right text-[9px] font-black uppercase text-slate-400 w-[130px]">Debe</th>
                                         <th className="px-3 py-2.5 text-right text-[9px] font-black uppercase text-slate-400 w-[130px]">Haber</th>
@@ -239,7 +260,12 @@ const AccountingGenerationTab = ({ kind, onBusyChange }) => {
                                     {(Array.isArray(lines) ? lines : []).map((l, idx) => (
                                         <tr key={idx} className="border-b border-slate-50 hover:bg-slate-50/60 transition-colors">
                                             <td data-label="Cuenta" className="px-3 py-2">
-                                                <AccountPicker value={l.account_id} onChange={(v) => updateLine(idx, { account_id: v })} accounts={entryAccounts} />
+                                                <AccountSelect
+                                                    value={l.account_id}
+                                                    onChange={(v, acc) => updateLine(idx, { account_id: v, ...(acc?.name ? { account_name: acc.name } : {}) })}
+                                                    accounts={entryAccounts}
+                                                    placeholder="Buscar código o nombre..."
+                                                />
                                             </td>
                                             <td data-label="Descripción" className="px-3 py-2">
                                                 <input value={l.description} onChange={(e) => updateLine(idx, { description: e.target.value.toUpperCase() })} className={inputCls} />
@@ -288,6 +314,17 @@ const AccountingGenerationTab = ({ kind, onBusyChange }) => {
                         </button>
                     </div>
                 </>
+            )}
+
+            {f3LineIdx !== null && (
+                <AccountingAccountSearchModal
+                    open={f3LineIdx !== null}
+                    onClose={() => setF3LineIdx(null)}
+                    accounts={entryAccounts}
+                    onSelect={(acc) => {
+                        updateLine(f3LineIdx, { account_id: String(acc.id), account_name: acc.name });
+                    }}
+                />
             )}
         </fieldset>
     );
