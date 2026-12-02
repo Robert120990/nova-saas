@@ -189,6 +189,11 @@ const createCompany = async (req, res) => {
 
 const updateCompany = async (req, res) => {
     const { id } = req.params;
+    const credentialsLocked =
+        req.body.dte_credentials_locked === '1' ||
+        req.body.dte_credentials_locked === true ||
+        req.body.dte_credentials_locked === 'true';
+
     const validColumns = [
         'nit', 'nrc', 'razon_social', 'nombre_comercial', 'codigo_actividad', 
         'direccion', 'departamento', 'municipio', 'distrito', 'correo', 'telefono', 
@@ -201,8 +206,9 @@ const updateCompany = async (req, res) => {
     Object.keys(req.body).forEach(key => {
         if (validColumns.includes(key)) {
             let val = req.body[key];
-            if (SENSITIVE_COMPANY_FIELDS.includes(key) && (!val || String(val).trim() === '')) {
-                return;
+            if (SENSITIVE_COMPANY_FIELDS.includes(key)) {
+                if (credentialsLocked) return;
+                if (!val || String(val).trim() === '') return;
             }
             if ((key === 'nit' || key === 'nrc') && typeof val === 'string') {
                 val = val.trim();
@@ -231,6 +237,9 @@ const updateCompany = async (req, res) => {
     }
 
     try {
+        if (Object.keys(data).length === 0) {
+            return res.json({ message: 'Empresa actualizada' });
+        }
         await pool.query('UPDATE companies SET ? WHERE id = ?', [data, id]);
         res.json({ message: 'Empresa actualizada' });
     } catch (error) {
