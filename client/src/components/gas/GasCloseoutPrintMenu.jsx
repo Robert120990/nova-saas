@@ -192,7 +192,7 @@ const GasCloseoutPrintMenu = ({
                             <Files size={15} className="text-emerald-600 shrink-0" />
                             <div>
                                 <div className="leading-tight">Detalle de Cierre (PDF Único)</div>
-                                <div className="text-[10px] font-normal text-slate-400">Todos los 10 anexos consolidados</div>
+                                <div className="text-[10px] font-normal text-slate-400">Todos los anexos (1 pág. por tipo)</div>
                             </div>
                         </div>
                         {loadingKey === 'consolidated' && (

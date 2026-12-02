@@ -247,7 +247,8 @@ exports.getCloseoutPrintData = async (req, res) => {
              LEFT JOIN gas_station_pos_types pt ON t.pos_type_id = pt.id
              LEFT JOIN gas_station_despachadores d ON t.despachador_id = d.id
              LEFT JOIN gas_station_closeout_despachadores cd ON cd.closeout_id = t.closeout_id AND cd.despachador_id = t.despachador_id
-             WHERE t.closeout_id = ? ORDER BY t.id ASC`, [id]
+             WHERE t.closeout_id = ?
+             ORDER BY CASE WHEN pt.nombre IS NULL THEN 1 ELSE 0 END, pt.nombre ASC, t.id ASC`, [id]
         );
 
         const [cheques] = await pool.query(
@@ -1176,7 +1177,8 @@ exports.getCloseoutAnnexesPDF = async (req, res) => {
              LEFT JOIN gas_station_pos_types pt ON t.pos_type_id = pt.id
              LEFT JOIN gas_station_despachadores d ON t.despachador_id = d.id
              LEFT JOIN gas_station_closeout_despachadores cd ON cd.closeout_id = t.closeout_id AND cd.despachador_id = t.despachador_id
-             WHERE t.closeout_id = ? ORDER BY t.id ASC`, [id]
+             WHERE t.closeout_id = ?
+             ORDER BY CASE WHEN pt.nombre IS NULL THEN 1 ELSE 0 END, pt.nombre ASC, t.id ASC`, [id]
         );
 
         const [cheques] = await pool.query(
@@ -1231,6 +1233,7 @@ exports.getCloseoutAnnexesPDF = async (req, res) => {
                 nrc: closeout.company_nrc
             },
             sectionFilter: tipo || null,
+            singlePagePerSection: true,
             remesas,
             gastos,
             creditos,

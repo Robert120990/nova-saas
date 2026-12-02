@@ -116,6 +116,7 @@ export function buildCloseoutAnnexPrintHtml(data, annexKey) {
 
     let rowsHtml = '';
     let totalMonto = 0;
+    let totalLabel = `TOTAL LIQUIDADO (${items.length} REGISTRO${items.length === 1 ? '' : 'S'}):`;
 
     switch (annexKey) {
         case 'remesas': {
@@ -228,19 +229,62 @@ export function buildCloseoutAnnexPrintHtml(data, annexKey) {
 
         case 'tarjetas': {
             totalMonto = items.reduce((s, t) => s + (parseFloat(t.monto) || 0), 0);
-            rowsHtml = items.length === 0
-                ? `<tr><td colspan="7" class="empty">No se registraron transacciones con tarjeta en este turno</td></tr>`
-                : items.map((t, i) => `
-                    <tr>
-                        <td class="center mono">${i + 1}</td>
-                        <td class="mono font-bold">${escHtml(t.num_tarjeta || t.numero_tarjeta || '—')}</td>
-                        <td class="mono">${escHtml(t.num_autorizacion || t.numero_autorizacion || '—')}</td>
-                        <td>${escHtml(t.tipo_pos_nombre || t.pos_tipo || '—')}</td>
-                        <td>${escHtml(t.despachador_descripcion || t.despachador_codigo || '—')}</td>
-                        <td>${escHtml(t.tipo_operacion || 'Venta')}</td>
-                        <td class="right mono font-bold">${fmtMoney(t.monto)}</td>
-                    </tr>
-                `).join('');
+            totalLabel = `TOTAL TARJETAS (${items.length} TRANSACCION${items.length === 1 ? '' : 'ES'}):`;
+            if (items.length === 0) {
+                rowsHtml = `<tr><td colspan="7" class="empty">No se registraron transacciones con tarjeta en este turno</td></tr>`;
+            } else {
+                const posMap = new Map();
+                items.forEach((t) => {
+                    const posName = String(t.tipo_pos_nombre || t.tipo_pos || t.pos_tipo || 'SIN TIPO').trim() || 'SIN TIPO';
+                    if (!posMap.has(posName)) posMap.set(posName, []);
+                    posMap.get(posName).push(t);
+                });
+                const posGroups = Array.from(posMap.entries())
+                    .map(([name, groupItems]) => ({
+                        name,
+                        items: groupItems,
+                        subtotal: groupItems.reduce((s, x) => s + (parseFloat(x.monto) || 0), 0)
+                    }))
+                    .sort((a, b) => {
+                        const aUnk = a.name.toUpperCase() === 'SIN TIPO';
+                        const bUnk = b.name.toUpperCase() === 'SIN TIPO';
+                        if (aUnk !== bUnk) return aUnk ? 1 : -1;
+                        return a.name.localeCompare(b.name, 'es');
+                    });
+
+                let globalIdx = 0;
+                rowsHtml = posGroups.map((group) => {
+                    const headerRow = `
+                        <tr style="background:#e2e8f0;">
+                            <td colspan="7" class="font-bold" style="color:#0f172a; padding:6px 8px; text-transform:uppercase; font-size:9px;">
+                                POS: ${escHtml(group.name)} (${group.items.length} trans.)
+                            </td>
+                        </tr>`;
+                    const dataRows = group.items.map((t) => {
+                        globalIdx += 1;
+                        return `
+                        <tr>
+                            <td class="center mono">${globalIdx}</td>
+                            <td class="mono font-bold">${escHtml(t.num_tarjeta || t.numero_tarjeta || '—')}</td>
+                            <td class="mono">${escHtml(t.num_autorizacion || t.numero_autorizacion || '—')}</td>
+                            <td>${escHtml(t.tipo_pos_nombre || t.tipo_pos || t.pos_tipo || '—')}</td>
+                            <td>${escHtml(t.despachador_descripcion || t.despachador_codigo || '—')}</td>
+                            <td>${escHtml(t.tipo_operacion || 'Venta')}</td>
+                            <td class="right mono font-bold">${fmtMoney(t.monto)}</td>
+                        </tr>`;
+                    }).join('');
+                    const subtotalRow = `
+                        <tr style="background:#f1f5f9;">
+                            <td colspan="6" class="right font-bold" style="color:#0f172a; border-top:1px solid #cbd5e1; border-bottom:1px solid #cbd5e1;">
+                                SUBTOTAL ${escHtml(group.name.toUpperCase())} (${group.items.length}):
+                            </td>
+                            <td class="right mono font-bold" style="color:#0f172a; border-top:1px solid #cbd5e1; border-bottom:1px solid #cbd5e1;">
+                                ${fmtMoney(group.subtotal)}
+                            </td>
+                        </tr>`;
+                    return headerRow + dataRows + subtotalRow;
+                }).join('');
+            }
             break;
         }
 
@@ -618,7 +662,7 @@ export function buildCloseoutAnnexPrintHtml(data, annexKey) {
             <tfoot>
                 <tr>
                     <td colspan="${footerColspan}" style="text-align:right;">
-                        TOTAL LIQUIDADO (${items.length} REGISTRO${items.length === 1 ? '' : 'S'}):
+                        ${escHtml(totalLabel)}
                     </td>
                     <td class="right mono" style="color:#0f172a; font-size:11px;">
                         ${fmtMoney(totalMonto)}
