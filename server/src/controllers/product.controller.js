@@ -45,13 +45,16 @@ const getProducts = async (req, res) => {
             params.push(pos_id);
         }
 
-        if (search) {
+        const rawSearch = String(search || '').trim();
+        const tokens = rawSearch ? rawSearch.split(/\s+/).filter(Boolean) : [];
+
+        for (const tok of tokens) {
             query += ` AND (p.nombre LIKE ? OR p.descripcion LIKE ? OR p.codigo LIKE ? OR p.codigo_barra LIKE ? OR EXISTS (
                 SELECT 1 FROM product_barcodes pb_alt 
                 WHERE pb_alt.company_id = p.company_id AND pb_alt.product_id = p.id AND pb_alt.barcode LIKE ?
             ))`;
-            const searchTerm = `%${search}%`;
-            params.push(searchTerm, searchTerm, searchTerm, searchTerm, searchTerm);
+            const tokTerm = `%${tok}%`;
+            params.push(tokTerm, tokTerm, tokTerm, tokTerm, tokTerm);
         }
 
         if (category_ids) {
@@ -77,11 +80,54 @@ const getProducts = async (req, res) => {
         const [countResult] = await pool.query(countQuery, params);
         const total = countResult[0].total;
 
-        // Final query with pagination
-        query += ` ORDER BY c.name ASC, p.nombre ASC LIMIT ? OFFSET ?`;
-        params.push(parseInt(limit), parseInt(offset));
+        let finalQuery;
+        let finalParams;
+        if (tokens.length > 0) {
+            const exactTerm = rawSearch;
+            const firstToken = tokens[0];
+            const prefixFull = `${rawSearch}%`;
+            const prefixFirst = `${firstToken}%`;
+            finalQuery = `
+                SELECT sub.* FROM (${query}) AS sub
+                ORDER BY
+                    CASE
+                        WHEN sub.codigo = ? OR sub.codigo_barra = ? OR EXISTS (
+                            SELECT 1 FROM product_barcodes pb_ex
+                            WHERE pb_ex.company_id = sub.company_id AND pb_ex.product_id = sub.id AND pb_ex.barcode = ?
+                        ) THEN 0
+                        WHEN sub.codigo = ? OR sub.codigo_barra = ? OR EXISTS (
+                            SELECT 1 FROM product_barcodes pb_ex2
+                            WHERE pb_ex2.company_id = sub.company_id AND pb_ex2.product_id = sub.id AND pb_ex2.barcode = ?
+                        ) THEN 1
+                        WHEN sub.codigo LIKE ? OR sub.codigo_barra LIKE ? THEN 2
+                        WHEN sub.codigo LIKE ? OR sub.codigo_barra LIKE ? THEN 3
+                        WHEN sub.nombre LIKE ? OR sub.nombre LIKE ? THEN 4
+                        ELSE 5
+                    END ASC,
+                    LEAST(
+                        IF(sub.codigo IS NOT NULL AND sub.codigo != '', LENGTH(sub.codigo), 999),
+                        IF(sub.codigo_barra IS NOT NULL AND sub.codigo_barra != '', LENGTH(sub.codigo_barra), 999)
+                    ) ASC,
+                    COALESCE(NULLIF(sub.codigo_barra, ''), sub.codigo, '') ASC,
+                    sub.codigo ASC,
+                    sub.nombre ASC
+                LIMIT ? OFFSET ?
+            `;
+            finalParams = [
+                ...params,
+                exactTerm, exactTerm, exactTerm,
+                firstToken, firstToken, firstToken,
+                prefixFull, prefixFull,
+                prefixFirst, prefixFirst,
+                prefixFull, prefixFirst,
+                parseInt(limit), parseInt(offset)
+            ];
+        } else {
+            finalQuery = `${query} ORDER BY c.name ASC, p.nombre ASC LIMIT ? OFFSET ?`;
+            finalParams = [...params, parseInt(limit), parseInt(offset)];
+        }
 
-        const [rows] = await pool.query(query, params);
+        const [rows] = await pool.query(finalQuery, finalParams);
         
         // Cargar sucursales, POS, tributos y precios por sucursal para cada producto
         const productsWithDetails = await Promise.all(rows.map(async (p) => {
@@ -293,7 +339,10 @@ const updateProduct = async (req, res) => {
 
 const lookupProduct = async (req, res) => {
     try {
-        const { code } = req.params;
+        const cleanCode = String(req.params.code || '').trim();
+        if (!cleanCode) {
+            return res.status(400).json({ message: 'Debe ingresar un código para buscar' });
+        }
         const { branch_id, pos_id } = req.query;
         let query = `
             SELECT p.id, p.company_id, p.codigo, p.codigo_barra, p.nombre, p.descripcion,
@@ -317,7 +366,7 @@ const lookupProduct = async (req, res) => {
                 )
             )
         `;
-        let params = [branch_id, req.company_id, code, code, code];
+        let params = [branch_id, req.company_id, cleanCode, cleanCode, cleanCode];
 
         if (pos_id) {
             query += ` AND (NOT EXISTS (SELECT 1 FROM product_pos pp WHERE pp.product_id = p.id)
@@ -325,7 +374,19 @@ const lookupProduct = async (req, res) => {
             params.push(pos_id);
         }
 
-        query += ` LIMIT 1`;
+        query += `
+            ORDER BY
+                CASE WHEN p.status = 'activo' THEN 0 ELSE 1 END ASC,
+                CASE
+                    WHEN p.codigo = ? THEN 0
+                    WHEN p.codigo_barra = ? THEN 1
+                    ELSE 2
+                END ASC,
+                p.id DESC
+            LIMIT 1
+        `;
+        params.push(cleanCode, cleanCode);
+
         const [rows] = await pool.query(query, params);
         if (rows.length === 0) return res.status(404).json({ message: 'Producto no encontrado' });
 

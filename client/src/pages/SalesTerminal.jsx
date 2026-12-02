@@ -424,7 +424,7 @@ const SalesTerminal = () => {
         return Array.isArray(productCategoriesData.data) ? productCategoriesData.data : (Array.isArray(productCategoriesData) ? productCategoriesData : []);
     }, [productCategoriesData]);
 
-    const { data: modalProductsData = { data: [], total: 0, totalPages: 0 }, isLoading: isLoadingModalProducts } = useQuery({
+    const { data: modalProductsData = { data: [], total: 0, totalPages: 0 }, isLoading: isLoadingModalProducts, isFetching: isFetchingModalProducts } = useQuery({
         queryKey: ['terminal-products', debouncedProductSearch, sellerSession?.branch_id, sellerSession?.pos_id, selectedCategoryFilter, modalPage],
         queryFn: async () => (await axios.get('/api/products', {
             params: {
@@ -432,6 +432,7 @@ const SalesTerminal = () => {
                 branch_id: sellerSession?.branch_id,
                 pos_id: sellerSession?.pos_id,
                 category_id: (selectedCategoryFilter && selectedCategoryFilter !== 'combos') ? selectedCategoryFilter : undefined,
+                status: 'activo',
                 limit: 24,
                 page: modalPage
             }
@@ -440,9 +441,14 @@ const SalesTerminal = () => {
     });
 
     React.useEffect(() => {
-        const timer = setTimeout(() => { setDebouncedProductSearch(productSearch); setModalPage(1); }, 350);
+        const timer = setTimeout(() => { setDebouncedProductSearch(productSearch); setModalPage(1); }, 250);
         return () => clearTimeout(timer);
     }, [productSearch]);
+
+    const handleFlushProductSearch = useCallback((val) => {
+        setDebouncedProductSearch(val);
+        setModalPage(1);
+    }, []);
 
     const { data: combos = [] } = useQuery({
         queryKey: ['combos-all', sellerSession?.branch_id],
@@ -1125,16 +1131,18 @@ const SalesTerminal = () => {
         if (!isProductModalOpen) return { filteredProducts: [], filteredCombos: [] };
         
         const search = productSearch.toLowerCase().trim();
+        const tokens = search ? search.split(/\s+/).filter(Boolean) : [];
 
         let fCombos = [];
         if (!selectedCategoryFilter || selectedCategoryFilter === 'combos') {
-            if (!search) {
-                fCombos = combos.slice(0, 24);
+            const activeCombos = combos.filter(c => c.status !== 'inactive');
+            if (tokens.length === 0) {
+                fCombos = activeCombos.slice(0, 24);
             } else {
-                fCombos = combos.filter(c => 
-                    (c.name || '').toLowerCase().includes(search) || 
-                    (c.barcode || '').toLowerCase().includes(search)
-                ).slice(0, 24);
+                fCombos = activeCombos.filter(c => {
+                    const haystack = `${c.name || ''} ${c.barcode || ''}`.toLowerCase();
+                    return tokens.every(tok => haystack.includes(tok));
+                }).slice(0, 24);
             }
         }
 
@@ -2854,12 +2862,12 @@ const SalesTerminal = () => {
 
         try {
             // Buscar directo en el servidor (búsqueda exacta por código o código de barras)
-            let code = quickBarcode;
+            let code = String(quickBarcode || '').trim();
             if (sellerSession?.omitir_digito_verificador && code.length > 1) {
                 code = code.slice(0, -1);
             }
             try {
-                const res = await axios.get(`/api/products/lookup/${code}`, {
+                const res = await axios.get(`/api/products/lookup/${encodeURIComponent(code)}`, {
                     params: { branch_id: sellerSession?.branch_id, pos_id: sellerSession?.pos_id }
                 });
                 const product = res.data;
@@ -4319,6 +4327,9 @@ const SalesTerminal = () => {
                 productViewMode={productViewMode}
                 setProductViewMode={setProductViewMode}
                 isLoadingModalProducts={isLoadingModalProducts}
+                isFetchingModalProducts={isFetchingModalProducts}
+                debouncedProductSearch={debouncedProductSearch}
+                onFlushSearch={handleFlushProductSearch}
                 modalProductsData={modalProductsData}
                 filteredCombos={filteredCombos}
                 filteredProducts={filteredProducts}

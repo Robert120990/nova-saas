@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { 
     Package, 
     X, 
@@ -17,7 +17,8 @@ import Pagination from '../ui/Pagination';
 /**
  * PosProductCatalogModal Component
  * Interactive product catalog modal (F3 shortcut) with category filtering,
- * combo support, grid/list view toggles, pagination, and quick add-to-cart.
+ * combo support, grid/list view toggles, keyboard navigation (ArrowUp/ArrowDown/Enter),
+ * pagination, and quick add-to-cart.
  */
 const PosProductCatalogModal = ({
     isOpen,
@@ -32,6 +33,9 @@ const PosProductCatalogModal = ({
     productViewMode,
     setProductViewMode,
     isLoadingModalProducts,
+    isFetchingModalProducts = false,
+    debouncedProductSearch = '',
+    onFlushSearch,
     modalProductsData = {},
     filteredCombos = [],
     filteredProducts = [],
@@ -39,6 +43,106 @@ const PosProductCatalogModal = ({
     getCustomerAgreedPrice,
     modalPage
 }) => {
+    const [highlightedIndex, setHighlightedIndex] = useState(0);
+    const pendingEnterRef = useRef(false);
+    const searchInputRef = useRef(null);
+    const itemRefs = useRef({});
+
+    const orderedEntries = useMemo(() => {
+        const safeCombos = Array.isArray(filteredCombos) ? filteredCombos : [];
+        const safeProducts = Array.isArray(filteredProducts) ? filteredProducts : [];
+
+        if (selectedCategoryFilter === 'combos') {
+            return safeCombos.map((c) => ({ key: `combo-${c.id}`, isCombo: true, item: c }));
+        }
+
+        const term = String(productSearch || '').trim().toLowerCase();
+        if (term) {
+            const exactCombos = [];
+            const otherCombos = [];
+            for (const c of safeCombos) {
+                const bc = String(c.barcode || '').trim().toLowerCase();
+                if (bc && bc === term) exactCombos.push(c);
+                else otherCombos.push(c);
+            }
+            return [
+                ...exactCombos.map((c) => ({ key: `combo-${c.id}`, isCombo: true, item: c })),
+                ...safeProducts.map((p) => ({ key: `prod-${p.id}`, isCombo: false, item: p })),
+                ...otherCombos.map((c) => ({ key: `combo-${c.id}`, isCombo: true, item: c }))
+            ];
+        }
+
+        return [
+            ...safeCombos.map((c) => ({ key: `combo-${c.id}`, isCombo: true, item: c })),
+            ...safeProducts.map((p) => ({ key: `prod-${p.id}`, isCombo: false, item: p }))
+        ];
+    }, [filteredCombos, filteredProducts, selectedCategoryFilter, productSearch]);
+
+    useEffect(() => {
+        setHighlightedIndex(0);
+    }, [isOpen, productSearch, selectedCategoryFilter, modalPage, orderedEntries.length]);
+
+    useEffect(() => {
+        if (!isOpen) {
+            pendingEnterRef.current = false;
+            return;
+        }
+        const activeEntry = orderedEntries[highlightedIndex];
+        const el = activeEntry ? itemRefs.current[activeEntry.key] : null;
+        el?.scrollIntoView?.({ block: 'nearest' });
+    }, [isOpen, highlightedIndex, orderedEntries]);
+
+    const handleTriggerEnter = useCallback(() => {
+        const isSynced =
+            String(productSearch || '').trim() === String(debouncedProductSearch || '').trim() &&
+            !isLoadingModalProducts &&
+            !isFetchingModalProducts;
+
+        if (!isSynced) {
+            onFlushSearch?.(productSearch);
+            pendingEnterRef.current = true;
+            return;
+        }
+
+        if (orderedEntries.length > 0) {
+            const target = orderedEntries[highlightedIndex] || orderedEntries[0];
+            if (target) {
+                addToCart(target.item, target.isCombo);
+            }
+        }
+    }, [
+        productSearch,
+        debouncedProductSearch,
+        isLoadingModalProducts,
+        isFetchingModalProducts,
+        onFlushSearch,
+        orderedEntries,
+        highlightedIndex,
+        addToCart
+    ]);
+
+    useEffect(() => {
+        if (!isOpen || !pendingEnterRef.current) return;
+        const isSynced =
+            String(productSearch || '').trim() === String(debouncedProductSearch || '').trim() &&
+            !isLoadingModalProducts &&
+            !isFetchingModalProducts;
+
+        if (!isSynced) return;
+        pendingEnterRef.current = false;
+        if (orderedEntries.length > 0) {
+            addToCart(orderedEntries[0].item, orderedEntries[0].isCombo);
+        }
+    }, [
+        isOpen,
+        productSearch,
+        debouncedProductSearch,
+        isLoadingModalProducts,
+        isFetchingModalProducts,
+        orderedEntries,
+        addToCart
+    ]);
+
     useEffect(() => {
         if (!isOpen) return;
         const handleKeyDown = (e) => {
@@ -46,11 +150,34 @@ const PosProductCatalogModal = ({
                 e.preventDefault();
                 e.stopPropagation();
                 onClose?.();
+                return;
+            }
+            if (e.key === 'ArrowDown') {
+                if (orderedEntries.length === 0) return;
+                e.preventDefault();
+                e.stopPropagation();
+                setHighlightedIndex((prev) => Math.min(prev + 1, orderedEntries.length - 1));
+                return;
+            }
+            if (e.key === 'ArrowUp') {
+                if (orderedEntries.length === 0) return;
+                e.preventDefault();
+                e.stopPropagation();
+                setHighlightedIndex((prev) => Math.max(prev - 1, 0));
+                return;
+            }
+            if (e.key === 'Enter') {
+                const tag = document.activeElement?.tagName;
+                const inSearchInput = document.activeElement === searchInputRef.current;
+                if (!inSearchInput && (tag === 'BUTTON' || tag === 'SELECT' || tag === 'A')) return;
+                e.preventDefault();
+                e.stopPropagation();
+                handleTriggerEnter();
             }
         };
-        window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isOpen, onClose]);
+        window.addEventListener('keydown', handleKeyDown, true);
+        return () => window.removeEventListener('keydown', handleKeyDown, true);
+    }, [isOpen, onClose, orderedEntries.length, handleTriggerEnter]);
 
     if (!isOpen) return null;
 
@@ -103,17 +230,14 @@ const PosProductCatalogModal = ({
                         <div className="relative w-full sm:flex-1 min-w-0">
                             <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" size={15} />
                             <input 
+                                ref={searchInputRef}
                                 autoFocus
                                 type="text"
-                                placeholder="Buscar por nombre, código o código de barras... (ESC para salir)"
+                                placeholder="Código exacto o combinado (ej: 20 cafe)... Enter selecciona el 1°"
                                 value={productSearch}
-                                onChange={(e) => setProductSearch(e.target.value)}
-                                onKeyDown={(e) => {
-                                    if (e.key === 'Escape') {
-                                        e.preventDefault();
-                                        e.stopPropagation();
-                                        onClose?.();
-                                    }
+                                onChange={(e) => {
+                                    pendingEnterRef.current = false;
+                                    setProductSearch(e.target.value);
                                 }}
                                 className="w-full pl-8 pr-7 py-2 sm:py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all shadow-xs"
                             />
@@ -237,7 +361,7 @@ const PosProductCatalogModal = ({
                             <Loader2 size={24} className="animate-spin text-indigo-500" />
                             <span className="text-xs font-medium">Buscando en el catálogo...</span>
                         </div>
-                    ) : filteredProducts.length === 0 && filteredCombos.length === 0 ? (
+                    ) : orderedEntries.length === 0 ? (
                         <div className="text-center py-16 opacity-40">
                             <Search size={40} className="mx-auto mb-2 text-slate-400" />
                             <p className="font-black uppercase tracking-wider text-xs text-slate-600">No se encontraron productos</p>
@@ -245,47 +369,67 @@ const PosProductCatalogModal = ({
                         </div>
                     ) : productViewMode === 'grid' ? (
                         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
-                            {/* Combos en Cuadrícula */}
-                            {(Array.isArray(filteredCombos) ? filteredCombos : []).map(c => (
-                                <button 
-                                    key={`combo-${c.id}`} 
-                                    onClick={() => addToCart(c, true)} 
-                                    className="p-2.5 rounded-xl border border-amber-200/90 bg-amber-50/30 hover:border-amber-400 hover:bg-amber-100/40 hover:shadow-sm transition-all text-left flex items-center justify-between gap-2 group cursor-pointer"
-                                >
-                                    <div className="flex-1 min-w-0">
-                                        <div className="flex items-center gap-1 mb-0.5">
-                                            <span className="text-[9px] font-bold uppercase tracking-wider text-amber-700 bg-amber-100/80 px-1 py-0.2 rounded flex items-center gap-0.5">
-                                                <Zap size={9} /> Combo
-                                            </span>
-                                            {c.barcode && <span className="text-[9px] font-mono text-slate-400 truncate">{c.barcode}</span>}
-                                        </div>
-                                        <div className="font-bold text-slate-900 text-xs truncate leading-tight group-hover:text-amber-800" title={c.name}>
-                                            {c.name}
-                                        </div>
-                                    </div>
-                                    <div className="text-right shrink-0 flex flex-col items-end">
-                                        <div className="font-black text-amber-700 text-xs">
-                                            <Money value={c.price || 0} />
-                                        </div>
-                                        <div className="w-5 h-5 mt-1 rounded bg-amber-100 text-amber-700 group-hover:bg-amber-600 group-hover:text-white flex items-center justify-center transition-colors">
-                                            <Plus size={11} />
-                                        </div>
-                                    </div>
-                                </button>
-                            ))}
+                            {orderedEntries.map((entry, idx) => {
+                                const isActive = idx === highlightedIndex;
+                                if (entry.isCombo) {
+                                    const c = entry.item;
+                                    return (
+                                        <button
+                                            key={entry.key}
+                                            ref={(el) => { if (el) itemRefs.current[entry.key] = el; }}
+                                            type="button"
+                                            onClick={() => addToCart(c, true)}
+                                            onMouseEnter={() => setHighlightedIndex(idx)}
+                                            className={`p-2.5 rounded-xl border transition-all text-left flex items-center justify-between gap-2 group cursor-pointer ${
+                                                isActive
+                                                    ? 'ring-2 ring-amber-500 border-amber-500 bg-amber-50/90 shadow-sm'
+                                                    : 'border-amber-200/90 bg-amber-50/30 hover:border-amber-400 hover:bg-amber-100/40 hover:shadow-sm'
+                                            }`}
+                                        >
+                                            <div className="flex-1 min-w-0">
+                                                <div className="flex items-center gap-1 mb-0.5 flex-wrap">
+                                                    <span className="text-[9px] font-bold uppercase tracking-wider text-amber-700 bg-amber-100/80 px-1 py-0.2 rounded flex items-center gap-0.5">
+                                                        <Zap size={9} /> Combo
+                                                    </span>
+                                                    {c.barcode && <span className="text-[9px] font-mono text-slate-400 truncate">{c.barcode}</span>}
+                                                    {isActive && (
+                                                        <span className="text-[8px] font-black text-amber-800 bg-amber-200/80 px-1 rounded">
+                                                            Enter ↵
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <div className="font-bold text-slate-900 text-xs truncate leading-tight group-hover:text-amber-800" title={c.name}>
+                                                    {c.name}
+                                                </div>
+                                            </div>
+                                            <div className="text-right shrink-0 flex flex-col items-end">
+                                                <div className="font-black text-amber-700 text-xs">
+                                                    <Money value={c.price || 0} />
+                                                </div>
+                                                <div className={`w-5 h-5 mt-1 rounded flex items-center justify-center transition-colors ${isActive ? 'bg-amber-600 text-white' : 'bg-amber-100 text-amber-700 group-hover:bg-amber-600 group-hover:text-white'}`}>
+                                                    <Plus size={11} />
+                                                </div>
+                                            </div>
+                                        </button>
+                                    );
+                                }
 
-                            {/* Productos en Cuadrícula */}
-                            {(Array.isArray(filteredProducts) ? filteredProducts : []).map(p => {
+                                const p = entry.item;
                                 const agreed = getCustomerAgreedPrice(p);
                                 const isFuel = p.tipo_combustible > 0;
                                 return (
-                                    <button 
-                                        key={p.id} 
-                                        onClick={() => addToCart(p)} 
+                                    <button
+                                        key={entry.key}
+                                        ref={(el) => { if (el) itemRefs.current[entry.key] = el; }}
+                                        type="button"
+                                        onClick={() => addToCart(p)}
+                                        onMouseEnter={() => setHighlightedIndex(idx)}
                                         className={`p-2.5 rounded-xl border transition-all text-left flex items-center justify-between gap-2 group cursor-pointer ${
-                                            agreed 
-                                                ? 'border-indigo-300 bg-indigo-50/30 hover:border-indigo-500 hover:bg-indigo-50/60 hover:shadow-sm' 
-                                                : 'border-slate-200/90 bg-white hover:border-indigo-400 hover:bg-indigo-50/30 hover:shadow-sm'
+                                            isActive
+                                                ? 'ring-2 ring-indigo-500 border-indigo-500 bg-indigo-50/70 shadow-sm'
+                                                : agreed
+                                                    ? 'border-indigo-300 bg-indigo-50/30 hover:border-indigo-500 hover:bg-indigo-50/60 hover:shadow-sm'
+                                                    : 'border-slate-200/90 bg-white hover:border-indigo-400 hover:bg-indigo-50/30 hover:shadow-sm'
                                         }`}
                                     >
                                         <div className="flex-1 min-w-0">
@@ -293,6 +437,11 @@ const PosProductCatalogModal = ({
                                                 <span className="text-[9px] font-mono font-bold text-indigo-700 bg-indigo-50 px-1 py-0.2 rounded border border-indigo-100/60 truncate max-w-[80px]">
                                                     {p.codigo}
                                                 </span>
+                                                {isActive && (
+                                                    <span className="text-[8px] font-black text-indigo-700 bg-indigo-100 px-1 rounded">
+                                                        Enter ↵
+                                                    </span>
+                                                )}
                                                 {p.category_name && (
                                                     <span className="text-[9px] font-semibold text-slate-400 truncate max-w-[75px]" title={p.category_name}>
                                                         {p.category_name}
@@ -333,7 +482,7 @@ const PosProductCatalogModal = ({
                                                     <Money value={p.precio_unitario || 0} />
                                                 </div>
                                             )}
-                                            <div className="w-5 h-5 mt-1 rounded bg-slate-100 text-slate-400 group-hover:bg-indigo-600 group-hover:text-white flex items-center justify-center transition-colors">
+                                            <div className={`w-5 h-5 mt-1 rounded flex items-center justify-center transition-colors ${isActive ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-400 group-hover:bg-indigo-600 group-hover:text-white'}`}>
                                                 <Plus size={11} />
                                             </div>
                                         </div>
@@ -357,57 +506,86 @@ const PosProductCatalogModal = ({
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-slate-100 text-xs">
-                                        {/* Combos en Lista */}
-                                        {(Array.isArray(filteredCombos) ? filteredCombos : []).map(c => (
-                                            <tr 
-                                                key={`combo-${c.id}`}
-                                                onClick={() => addToCart(c, true)}
-                                                className="hover:bg-amber-50/50 cursor-pointer transition-colors group"
-                                            >
-                                                <td className="py-1.5 px-3">
-                                                    <span className="text-[10px] font-mono font-bold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
-                                                        COMBO
-                                                    </span>
-                                                </td>
-                                                <td className="py-1.5 px-3 font-bold text-slate-900 group-hover:text-amber-800">
-                                                    <div className="flex items-center gap-1.5">
-                                                        <Zap size={12} className="text-amber-500 shrink-0" />
-                                                        <span className="truncate">{c.name}</span>
-                                                    </div>
-                                                </td>
-                                                <td className="py-1.5 px-3">
-                                                    <span className="text-[10px] font-bold text-amber-700 bg-amber-100/60 px-1.5 py-0.5 rounded-full">
-                                                        Combos
-                                                    </span>
-                                                </td>
-                                                <td className="py-1.5 px-3 font-mono text-[10px] text-slate-400 hidden sm:table-cell">
-                                                    {c.barcode || '—'}
-                                                </td>
-                                                <td className="py-1.5 px-3 text-right font-black text-amber-700">
-                                                    <Money value={c.price || 0} />
-                                                </td>
-                                                <td className="py-1.5 px-3 text-center">
-                                                    <div className="w-5 h-5 mx-auto rounded bg-amber-100 text-amber-700 group-hover:bg-amber-600 group-hover:text-white flex items-center justify-center transition-colors">
-                                                        <Plus size={11} />
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        ))}
+                                        {orderedEntries.map((entry, idx) => {
+                                            const isActive = idx === highlightedIndex;
+                                            if (entry.isCombo) {
+                                                const c = entry.item;
+                                                return (
+                                                    <tr
+                                                        key={entry.key}
+                                                        ref={(el) => { if (el) itemRefs.current[entry.key] = el; }}
+                                                        onClick={() => addToCart(c, true)}
+                                                        onMouseEnter={() => setHighlightedIndex(idx)}
+                                                        className={`cursor-pointer transition-colors group ${
+                                                            isActive ? 'bg-amber-100/70 ring-1 ring-inset ring-amber-400' : 'hover:bg-amber-50/50'
+                                                        }`}
+                                                    >
+                                                        <td className="py-1.5 px-3">
+                                                            <div className="flex items-center gap-1">
+                                                                <span className="text-[10px] font-mono font-bold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
+                                                                    COMBO
+                                                                </span>
+                                                                {isActive && (
+                                                                    <span className="text-[8px] font-black text-amber-800 bg-amber-200 px-1 rounded">
+                                                                        Enter ↵
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        </td>
+                                                        <td className="py-1.5 px-3 font-bold text-slate-900 group-hover:text-amber-800">
+                                                            <div className="flex items-center gap-1.5">
+                                                                <Zap size={12} className="text-amber-500 shrink-0" />
+                                                                <span className="truncate">{c.name}</span>
+                                                            </div>
+                                                        </td>
+                                                        <td className="py-1.5 px-3">
+                                                            <span className="text-[10px] font-bold text-amber-700 bg-amber-100/60 px-1.5 py-0.5 rounded-full">
+                                                                Combos
+                                                            </span>
+                                                        </td>
+                                                        <td className="py-1.5 px-3 font-mono text-[10px] text-slate-400 hidden sm:table-cell">
+                                                            {c.barcode || '—'}
+                                                        </td>
+                                                        <td className="py-1.5 px-3 text-right font-black text-amber-700">
+                                                            <Money value={c.price || 0} />
+                                                        </td>
+                                                        <td className="py-1.5 px-3 text-center">
+                                                            <div className={`w-5 h-5 mx-auto rounded flex items-center justify-center transition-colors ${isActive ? 'bg-amber-600 text-white' : 'bg-amber-100 text-amber-700 group-hover:bg-amber-600 group-hover:text-white'}`}>
+                                                                <Plus size={11} />
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            }
 
-                                        {/* Productos en Lista */}
-                                        {(Array.isArray(filteredProducts) ? filteredProducts : []).map(p => {
+                                            const p = entry.item;
                                             const agreed = getCustomerAgreedPrice(p);
                                             const isFuel = p.tipo_combustible > 0;
                                             return (
-                                                <tr 
-                                                    key={p.id}
+                                                <tr
+                                                    key={entry.key}
+                                                    ref={(el) => { if (el) itemRefs.current[entry.key] = el; }}
                                                     onClick={() => addToCart(p)}
-                                                    className={`hover:bg-indigo-50/50 cursor-pointer transition-colors group ${agreed ? 'bg-indigo-50/20' : ''}`}
+                                                    onMouseEnter={() => setHighlightedIndex(idx)}
+                                                    className={`cursor-pointer transition-colors group ${
+                                                        isActive
+                                                            ? 'bg-indigo-100/60 ring-1 ring-inset ring-indigo-500'
+                                                            : agreed
+                                                                ? 'bg-indigo-50/20 hover:bg-indigo-50/50'
+                                                                : 'hover:bg-indigo-50/50'
+                                                    }`}
                                                 >
                                                     <td className="py-1.5 px-3">
-                                                        <span className="text-[10px] font-mono font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-100">
-                                                            {p.codigo}
-                                                        </span>
+                                                        <div className="flex items-center gap-1">
+                                                            <span className="text-[10px] font-mono font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-100">
+                                                                {p.codigo}
+                                                            </span>
+                                                            {isActive && (
+                                                                <span className="text-[8px] font-black text-indigo-700 bg-indigo-100 px-1 rounded">
+                                                                    Enter ↵
+                                                                </span>
+                                                            )}
+                                                        </div>
                                                     </td>
                                                     <td className="py-1.5 px-3 font-bold text-slate-800 group-hover:text-indigo-600">
                                                         <div className="flex items-center gap-1.5">
@@ -447,7 +625,7 @@ const PosProductCatalogModal = ({
                                                         )}
                                                     </td>
                                                     <td className="py-1.5 px-3 text-center">
-                                                        <div className="w-5 h-5 mx-auto rounded bg-slate-100 text-slate-400 group-hover:bg-indigo-600 group-hover:text-white flex items-center justify-center transition-colors">
+                                                        <div className={`w-5 h-5 mx-auto rounded flex items-center justify-center transition-colors ${isActive ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-400 group-hover:bg-indigo-600 group-hover:text-white'}`}>
                                                             <Plus size={11} />
                                                         </div>
                                                     </td>
@@ -463,9 +641,11 @@ const PosProductCatalogModal = ({
 
                 {/* Footer Compacto */}
                 <div className="px-4 py-2 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
-                    <div className="flex items-center gap-3 text-[11px] text-slate-500 font-medium">
+                    <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500 font-medium">
                         <span><kbd className="px-1.5 py-0.5 bg-white border border-slate-200 rounded font-mono font-bold text-[10px] text-slate-700 shadow-xs">ESC</kbd> Cerrar</span>
-                        <span><kbd className="px-1.5 py-0.5 bg-white border border-slate-200 rounded font-mono font-bold text-[10px] text-slate-700 shadow-xs">Clic</kbd> Agregar al carrito</span>
+                        <span><kbd className="px-1.5 py-0.5 bg-white border border-slate-200 rounded font-mono font-bold text-[10px] text-slate-700 shadow-xs">↑↓</kbd> Navegar</span>
+                        <span><kbd className="px-1.5 py-0.5 bg-white border border-slate-200 rounded font-mono font-bold text-[10px] text-slate-700 shadow-xs">Enter</kbd> Seleccionar</span>
+                        <span><kbd className="px-1.5 py-0.5 bg-white border border-slate-200 rounded font-mono font-bold text-[10px] text-slate-700 shadow-xs">Clic</kbd> Agregar</span>
                     </div>
                     {modalProductsData.totalPages > 1 && (
                         <div className="scale-90 origin-right">
