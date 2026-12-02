@@ -88,7 +88,7 @@ export async function checkPrintAgentHealth({ timeoutMs = 1500 } = {}) {
     }
 }
 
-export async function getLocalPrinters({ timeoutMs = 5000 } = {}) {
+export async function getLocalPrinters({ timeoutMs = 15000 } = {}) {
     return fetchAgent('/printers', { method: 'GET' }, timeoutMs);
 }
 
@@ -106,7 +106,7 @@ export async function printViaLocalAgent({
     paperWidthMm,
     overrideLocalPrinter = false,
     title = 'Ticket DTE SIPE',
-    timeoutMs = 15000
+    timeoutMs = 35000
 }) {
     try {
         const result = await fetchAgent('/print', {
@@ -131,14 +131,15 @@ export async function printViaLocalAgent({
     }
 }
 
-export async function sendTestPrintViaLocalAgent({ printerName, overrideLocalPrinter = false } = {}) {
+export async function sendTestPrintViaLocalAgent({ printerName, overrideLocalPrinter = false, paperWidthMm } = {}) {
     return fetchAgent('/test-print', {
         method: 'POST',
         body: JSON.stringify({
             printerName: printerName || undefined,
-            overrideLocalPrinter
+            overrideLocalPrinter,
+            paperWidthMm: paperWidthMm || undefined
         })
-    }, 15000);
+    }, 35000);
 }
 
 export async function triggerLocalAgentUpdate() {

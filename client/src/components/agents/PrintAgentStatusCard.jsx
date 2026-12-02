@@ -90,7 +90,8 @@ const PrintAgentStatusCard = ({
         try {
             const res = await sendTestPrintViaLocalAgent({
                 printerName: selectedPrinter || undefined,
-                overrideLocalPrinter: Boolean(selectedPrinter)
+                overrideLocalPrinter: Boolean(selectedPrinter),
+                paperWidthMm: Number(paperWidthMm)
             });
             toast.success(`Ticket de prueba enviado a "${res.printer}" (${res.durationMs || 0}ms)`);
         } catch (err) {

@@ -33,7 +33,7 @@ const PosFormModal = ({
             if (status?.online) {
                 setLoadingPrinters(true);
                 try {
-                    const res = await getLocalPrinters({ timeoutMs: 3500 });
+                    const res = await getLocalPrinters({ timeoutMs: 12000 });
                     if (!cancelled) setLocalPrinters(Array.isArray(res?.printers) ? res.printers : []);
                 } catch {
                     if (!cancelled) setLocalPrinters([]);
@@ -55,7 +55,7 @@ const PosFormModal = ({
             const status = await checkPrintAgentHealth({ timeoutMs: 1200 });
             setAgentOnline(Boolean(status?.online));
             if (status?.online) {
-                const res = await getLocalPrinters({ timeoutMs: 3500 });
+                const res = await getLocalPrinters({ timeoutMs: 12000 });
                 setLocalPrinters(Array.isArray(res?.printers) ? res.printers : []);
             }
         } catch (err) {

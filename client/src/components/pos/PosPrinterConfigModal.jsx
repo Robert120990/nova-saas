@@ -88,7 +88,8 @@ const PosPrinterConfigModal = ({
         try {
             const res = await sendTestPrintViaLocalAgent({
                 printerName: selectedPrinter || undefined,
-                overrideLocalPrinter: Boolean(selectedPrinter)
+                overrideLocalPrinter: Boolean(selectedPrinter),
+                paperWidthMm: Number(paperWidthMm)
             });
             toast.success(`Ticket de prueba impreso en "${res.printer}" (${res.durationMs || 0}ms)`);
         } catch (err) {

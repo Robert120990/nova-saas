@@ -18,7 +18,7 @@ const net = require('net');
 const { execFile, execFileSync, spawn } = require('child_process');
 const { URL } = require('url');
 
-const AGENT_VERSION = '1.0.0';
+const AGENT_VERSION = '1.1.0';
 const BASE_DIR = __dirname;
 const CONFIG_PATH = process.env.SIPE_PRINT_CONFIG
     ? path.resolve(process.env.SIPE_PRINT_CONFIG)
@@ -26,6 +26,7 @@ const CONFIG_PATH = process.env.SIPE_PRINT_CONFIG
 const LOG_PATH = process.env.SIPE_PRINT_LOG
     ? path.resolve(process.env.SIPE_PRINT_LOG)
     : path.join(BASE_DIR, 'print-agent.log');
+const renderJobs = new Map();
 
 const DEFAULT_CONFIG = {
     port: 18181,
@@ -180,7 +181,7 @@ function readJsonBody(req, maxBytes = 5 * 1024 * 1024) {
     });
 }
 
-function findBrowserPath() {
+function findAllBrowsers() {
     const candidates = [
         process.env.SIPE_BROWSER_PATH,
         path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
@@ -191,14 +192,22 @@ function findBrowserPath() {
         path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'Edge', 'Application', 'msedge.exe')
     ].filter(Boolean);
 
+    const found = [];
     for (const candidate of candidates) {
         try {
-            if (fs.existsSync(candidate)) return candidate;
+            if (fs.existsSync(candidate) && !found.includes(candidate)) {
+                found.push(candidate);
+            }
         } catch {
             // ignorar
         }
     }
-    return null;
+    return found;
+}
+
+function findBrowserPath() {
+    const all = findAllBrowsers();
+    return all.length > 0 ? all[0] : null;
 }
 
 function runPowerShell(scriptText, envVars = {}, timeoutMs = 20000) {
@@ -598,24 +607,18 @@ class HeadlessBrowserPool {
         this.profileDir = path.join(os.tmpdir(), `sipe-print-agent-profile-${process.pid}`);
     }
 
-    async ensureReady() {
-        if (this.proc && !this.proc.killed && this.cdp && !this.cdp.closed) {
-            return;
-        }
-        await this.dispose();
-
-        const browserPath = findBrowserPath();
-        if (!browserPath) {
-            throw new Error('No se encontro Microsoft Edge ni Google Chrome instalado en esta PC');
-        }
-
+    async _launchBrowserWithFlags(browserPath, headlessFlag) {
         if (!fs.existsSync(this.profileDir)) {
             fs.mkdirSync(this.profileDir, { recursive: true });
         }
 
         const args = [
-            '--headless=new',
+            headlessFlag,
+            '--no-sandbox',
             '--disable-gpu',
+            '--disable-software-rasterizer',
+            '--disable-dev-shm-usage',
+            '--disable-crash-reporter',
             '--no-first-run',
             '--no-default-browser-check',
             '--disable-extensions',
@@ -627,23 +630,25 @@ class HeadlessBrowserPool {
             'about:blank'
         ];
 
-        const debugPort = await new Promise((resolve, reject) => {
+        return new Promise((resolve, reject) => {
             const proc = spawn(browserPath, args, {
                 windowsHide: true,
                 stdio: ['ignore', 'pipe', 'pipe']
             });
             this.proc = proc;
 
+            let errOutput = '';
             let settled = false;
             const timer = setTimeout(() => {
                 if (!settled) {
                     settled = true;
-                    reject(new Error('Timeout iniciando Edge/Chrome headless'));
+                    reject(new Error(`Timeout iniciando ${path.basename(browserPath)} (${headlessFlag})`));
                 }
-            }, 12000);
+            }, 15000);
 
             const scanOutput = (buf) => {
                 const text = buf.toString('utf8');
+                errOutput = (errOutput + text).slice(-1000);
                 const match = text.match(/DevTools listening on ws:\/\/[^:]+:(\d+)/i);
                 if (match && !settled) {
                     settled = true;
@@ -658,7 +663,7 @@ class HeadlessBrowserPool {
                 if (!settled) {
                     settled = true;
                     clearTimeout(timer);
-                    reject(new Error(`Navegador headless cerro inesperadamente (codigo ${code})`));
+                    reject(new Error(`Navegador cerro inesperadamente (codigo ${code}): ${errOutput.trim() || 'sin detalle'}`));
                 }
                 this.proc = null;
                 this.cdp = null;
@@ -671,6 +676,41 @@ class HeadlessBrowserPool {
                 }
             });
         });
+    }
+
+    async ensureReady() {
+        if (this.proc && !this.proc.killed && this.cdp && !this.cdp.closed) {
+            return;
+        }
+        await this.dispose();
+
+        const browsers = findAllBrowsers();
+        if (!browsers.length) {
+            throw new Error('No se encontro Microsoft Edge ni Google Chrome instalado en esta PC');
+        }
+
+        const attempts = [];
+        let debugPort = null;
+        let lastErr = null;
+
+        for (const browserPath of browsers) {
+            for (const headlessFlag of ['--headless=new', '--headless']) {
+                try {
+                    debugPort = await this._launchBrowserWithFlags(browserPath, headlessFlag);
+                    lastErr = null;
+                    break;
+                } catch (err) {
+                    lastErr = err;
+                    attempts.push(`${path.basename(browserPath)} ${headlessFlag}: ${err.message}`);
+                    await this.dispose();
+                }
+            }
+            if (debugPort) break;
+        }
+
+        if (!debugPort) {
+            throw new Error(lastErr ? `${lastErr.message} [${attempts.join(' | ')}]` : 'No se pudo iniciar navegador headless');
+        }
 
         this.debugPort = debugPort;
         let targets = await httpGetJson(`http://127.0.0.1:${debugPort}/json/list`, 5000);
@@ -690,7 +730,7 @@ class HeadlessBrowserPool {
         log('INFO', `Edge/Chrome headless iniciado en puerto CDP ${debugPort}`);
     }
 
-    async renderHtmlToPng(htmlPath, pngPath, { viewportWidth = 288, dpiScale = 2.12 } = {}) {
+    async renderHtmlToPng(targetUrl, pngPath, { viewportWidth = 288, dpiScale = 2.12 } = {}) {
         await this.ensureReady();
         const cdp = this.cdp;
 
@@ -701,9 +741,8 @@ class HeadlessBrowserPool {
             mobile: false
         });
 
-        const fileUrl = `file:///${htmlPath.replace(/\\/g, '/')}`;
-        const loadPromise = cdp.waitForEvent('Page.loadEventFired', 5000).catch(() => {});
-        await cdp.send('Page.navigate', { url: fileUrl });
+        const loadPromise = cdp.waitForEvent('Page.loadEventFired', 6000).catch(() => {});
+        await cdp.send('Page.navigate', { url: targetUrl });
         await loadPromise;
 
         // Esperar a que carguen imagenes (ej. QR) con limite de 2.5 segundos
@@ -777,12 +816,16 @@ class HeadlessBrowserPool {
 
 const browserPool = new HeadlessBrowserPool();
 
-function sanitizeTicketHtml(rawHtml) {
+function sanitizeTicketHtml(rawHtml, paperWidthMm = 80) {
     let html = String(rawHtml || '');
     // Eliminar scripts y auto-disparadores de window.print() del navegador web
     html = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
     html = html.replace(/\s+on(?:load|error)\s*=\s*"[^"]*window\.print[^"]*"/gi, '');
     html = html.replace(/\s+on(?:load|error)\s*=\s*'[^']*window\.print[^']*'/gi, '');
+
+    const narrowCss = Number(paperWidthMm) <= 62
+        ? `  body { width: 52mm !important; font-size: 9.5px !important; padding: 3px 3px 3px 4px !important; box-sizing: border-box !important; }`
+        : '';
 
     const extraCss = `
 <style id="sipe-silent-print-reset">
@@ -793,6 +836,7 @@ function sanitizeTicketHtml(rawHtml) {
     min-height: 0 !important;
     overflow: visible !important;
   }
+${narrowCss}
 </style>`;
 
     if (/<\/head>/i.test(html)) {
@@ -805,31 +849,320 @@ function sanitizeTicketHtml(rawHtml) {
     return html;
 }
 
-function renderOneShotFallback(htmlPath, pngPath, viewportWidth = 288) {
-    const browserPath = findBrowserPath();
-    if (!browserPath) {
+function execFileAsync(cmd, args, options = {}) {
+    return new Promise((resolve, reject) => {
+        execFile(cmd, args, options, (err, stdout, stderr) => {
+            if (err) {
+                err.stdout = stdout;
+                err.stderr = stderr;
+                return reject(err);
+            }
+            resolve({ stdout, stderr });
+        });
+    });
+}
+
+async function renderOneShotFallback(targetUrl, pngPath, viewportWidth = 288) {
+    const browsers = findAllBrowsers();
+    if (!browsers.length) {
         throw new Error('No se encontro Edge ni Chrome para respaldo de impresion');
     }
-    const profileTmp = path.join(os.tmpdir(), `sipe-oneshot-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
+
+    const errors = [];
+
+    for (const browserPath of browsers) {
+        for (const headlessFlag of ['--headless=new', '--headless']) {
+            const profileTmp = path.join(os.tmpdir(), `sipe-oneshot-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
+            try {
+                await execFileAsync(
+                    browserPath,
+                    [
+                        headlessFlag,
+                        '--no-sandbox',
+                        '--disable-gpu',
+                        '--disable-software-rasterizer',
+                        '--disable-crash-reporter',
+                        '--no-first-run',
+                        '--no-default-browser-check',
+                        '--hide-scrollbars',
+                        `--user-data-dir=${profileTmp}`,
+                        `--window-size=${viewportWidth},2800`,
+                        '--force-device-scale-factor=2',
+                        `--screenshot=${pngPath}`,
+                        targetUrl
+                    ],
+                    { windowsHide: true, timeout: 16000 }
+                );
+                if (fs.existsSync(pngPath) && fs.statSync(pngPath).size > 200) {
+                    return;
+                }
+                errors.push(`${path.basename(browserPath)} ${headlessFlag}: no genero screenshot`);
+            } catch (err) {
+                const detail = (err.stderr ? String(err.stderr) : err.message || '').trim().slice(0, 220);
+                errors.push(`${path.basename(browserPath)} ${headlessFlag}: ${detail}`);
+            } finally {
+                try { fs.rmSync(profileTmp, { recursive: true, force: true }); } catch {}
+            }
+        }
+    }
+
+    throw new Error(`OneShot headless fallo: ${errors.join(' | ')}`);
+}
+
+function decodeHtmlEntities(str) {
+    return String(str || '')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;|&apos;/gi, "'")
+        .replace(/&aacute;/g, 'á').replace(/&Aacute;/g, 'Á')
+        .replace(/&eacute;/g, 'é').replace(/&Eacute;/g, 'É')
+        .replace(/&iacute;/g, 'í').replace(/&Iacute;/g, 'Í')
+        .replace(/&oacute;/g, 'ó').replace(/&Oacute;/g, 'Ó')
+        .replace(/&uacute;/g, 'ú').replace(/&Uacute;/g, 'Ú')
+        .replace(/&ntilde;/g, 'ñ').replace(/&Ntilde;/g, 'Ñ')
+        .replace(/&#(\d+);/g, (_, num) => String.fromCharCode(parseInt(num, 10)))
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function stripTags(htmlFrag) {
+    return decodeHtmlEntities(String(htmlFrag || '').replace(/<[^>]+>/g, ' '));
+}
+
+function downloadBinary(targetUrl, timeoutMs = 3000) {
+    return new Promise((resolve, reject) => {
+        const parsed = new URL(targetUrl);
+        const mod = parsed.protocol === 'https:' ? https : http;
+        const req = mod.get(targetUrl, { timeout: timeoutMs }, (res) => {
+            if (res.statusCode < 200 || res.statusCode >= 300) {
+                return reject(new Error(`HTTP ${res.statusCode}`));
+            }
+            const chunks = [];
+            res.on('data', c => chunks.push(c));
+            res.on('end', () => resolve(Buffer.concat(chunks)));
+        });
+        req.on('timeout', () => { req.destroy(); reject(new Error('Timeout descargando QR')); });
+        req.on('error', reject);
+    });
+}
+
+async function parseHtmlToGdiInstructions(html) {
+    const bodyMatch = String(html || '').match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+    const bodyHtml = bodyMatch ? bodyMatch[1] : String(html || '');
+    const instructions = [];
+    const tempQrFiles = [];
+
+    // Tokenizar bloques de nivel superior dentro del ticket
+    const tokenized = bodyHtml
+        .replace(/<div[^>]*class="[^"]*dashed[^"]*"[^>]*>[\s\S]*?<\/div>/gi, '\n@@DASHED@@\n')
+        .replace(/<img[^>]*src=["']([^"']+)["'][^>]*>/gi, (_, src) => `\n@@IMG::${src}@@\n`)
+        .replace(/<div[^>]*class="[^"]*flex-between[^"]*"[^>]*>([\s\S]*?)<\/div>/gi, (_, inner) => {
+            const cells = [];
+            const cellRegex = /<(?:span|div)[^>]*>([\s\S]*?)<\/(?:span|div)>/gi;
+            let m;
+            while ((m = cellRegex.exec(inner)) !== null) {
+                const txt = stripTags(m[1]);
+                if (txt) cells.push(txt);
+            }
+            if (cells.length === 0) {
+                const plain = stripTags(inner);
+                return plain ? `\n@@TEXT::L::0::11::${plain}@@\n` : '\n';
+            }
+            return `\n@@FLEX::${JSON.stringify(cells)}@@\n`;
+        })
+        .replace(/<\/div>/gi, '\n')
+        .replace(/<br\s*\/?>/gi, '\n');
+
+    const lines = tokenized.split(/\r?\n/);
+    for (const rawLine of lines) {
+        const trimmed = rawLine.trim();
+        if (!trimmed) continue;
+
+        if (trimmed === '@@DASHED@@') {
+            instructions.push({ type: 'dashed' });
+            continue;
+        }
+
+        if (trimmed.startsWith('@@IMG::') && trimmed.endsWith('@@')) {
+            const qrUrl = trimmed.slice(7, -2);
+            if (/^https?:\/\//i.test(qrUrl)) {
+                try {
+                    const qrBuf = await downloadBinary(qrUrl, 3000);
+                    if (qrBuf && qrBuf.length > 100) {
+                        const qrPath = path.join(os.tmpdir(), `sipe-qr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.png`);
+                        fs.writeFileSync(qrPath, qrBuf);
+                        tempQrFiles.push(qrPath);
+                        instructions.push({ type: 'qr', qrPath });
+                    }
+                } catch {
+                    // Si no hay red o fallo descarga QR, continuar sin bloquear impresion
+                }
+            }
+            continue;
+        }
+
+        if (trimmed.startsWith('@@FLEX::') && trimmed.endsWith('@@')) {
+            try {
+                const cells = JSON.parse(trimmed.slice(8, -2));
+                if (cells.length >= 3) {
+                    instructions.push({ type: 'cols', cols: cells });
+                } else if (cells.length === 2) {
+                    instructions.push({ type: 'flex', left: cells[0], right: cells[1], bold: /TOTAL/i.test(cells[0]) });
+                } else if (cells.length === 1) {
+                    instructions.push({ type: 'text', text: cells[0], align: 'left', bold: false, size: 'md' });
+                }
+            } catch {}
+            continue;
+        }
+
+        if (trimmed.startsWith('@@TEXT::') && trimmed.endsWith('@@')) {
+            const parts = trimmed.slice(8, -2).split('::');
+            const text = parts.slice(3).join('::');
+            if (text) instructions.push({ type: 'text', text, align: 'left', bold: false, size: 'md' });
+            continue;
+        }
+
+        const isCenter = /class="[^"]*center[^"]*"/i.test(trimmed) || /text-align:\s*center/i.test(trimmed);
+        const isRight = /text-align:\s*right/i.test(trimmed);
+        const isBold = /class="[^"]*bold[^"]*"/i.test(trimmed) || /font-weight:\s*bold/i.test(trimmed);
+        const sizeMatch = trimmed.match(/font-size:\s*(\d+(?:\.\d+)?)px/i);
+        const pxSize = sizeMatch ? parseFloat(sizeMatch[1]) : 11;
+        const size = pxSize >= 13 ? 'lg' : (pxSize <= 9.5 ? 'sm' : 'md');
+        const cleanText = stripTags(trimmed);
+        if (cleanText) {
+            instructions.push({
+                type: 'text',
+                text: cleanText,
+                align: isCenter ? 'center' : (isRight ? 'right' : 'left'),
+                bold: isBold,
+                size
+            });
+        }
+    }
+
+    return { instructions, tempQrFiles };
+}
+
+/**
+ * Motor Tier 3 garantizado: renderiza el ticket directo a PNG 203 DPI via .NET System.Drawing
+ * sin depender de navegador headless.
+ */
+async function renderTicketNativeGdi(sanitizedHtml, pngPath, { paperWidthMm = 80 } = {}) {
+    const { instructions, tempQrFiles } = await parseHtmlToGdiInstructions(sanitizedHtml);
+    const jsonPath = path.join(os.tmpdir(), `sipe-gdi-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.json`);
+
     try {
-        execFileSync(
-            browserPath,
-            [
-                '--headless=new',
-                '--disable-gpu',
-                '--no-first-run',
-                '--no-default-browser-check',
-                '--hide-scrollbars',
-                `--user-data-dir=${profileTmp}`,
-                `--window-size=${viewportWidth},2800`,
-                '--force-device-scale-factor=2',
-                `--screenshot=${pngPath}`,
-                `file:///${htmlPath.replace(/\\/g, '/')}`
-            ],
-            { windowsHide: true, timeout: 15000 }
-        );
+        fs.writeFileSync(jsonPath, JSON.stringify({ paperWidthMm, instructions }), 'utf8');
+        const psScript = `
+Add-Type -AssemblyName System.Drawing
+$payload = Get-Content $env:SIPE_GDI_JSON_PATH -Raw -Encoding UTF8 | ConvertFrom-Json
+$paperMm = [double]$payload.paperWidthMm
+$widthPx = if ($paperMm -le 62) { 384 } else { 576 }
+$scale = $widthPx / 576.0
+$padX = [int][Math]::Round(10 * $scale)
+$contentW = $widthPx - (2 * $padX)
+
+$fontFamily = "Courier New"
+$fLg = New-Object System.Drawing.Font($fontFamily, ([single](23 * $scale)), [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
+$fMd = New-Object System.Drawing.Font($fontFamily, ([single](17 * $scale)), [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
+$fMdReg = New-Object System.Drawing.Font($fontFamily, ([single](17 * $scale)), [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)
+$fSm = New-Object System.Drawing.Font($fontFamily, ([single](14 * $scale)), [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)
+$penDash = New-Object System.Drawing.Pen([System.Drawing.Color]::Black, ([single][Math]::Max(1, 2 * $scale)))
+$penDash.DashPattern = @([single]6, [single]4)
+$brushBlack = [System.Drawing.Brushes]::Black
+
+$tmpBmp = New-Object System.Drawing.Bitmap($widthPx, 200)
+$mg = [System.Drawing.Graphics]::FromImage($tmpBmp)
+
+# Pasada 1: calcular altura exacta
+$y = [int][Math]::Round(12 * $scale)
+foreach ($item in $payload.instructions) {
+    if ($item.type -eq "dashed") {
+        $y += [int][Math]::Round(12 * $scale)
+    } elseif ($item.type -eq "qr" -and $item.qrPath -and (Test-Path $item.qrPath)) {
+        $qrSide = [int][Math]::Round(210 * $scale)
+        $y += $qrSide + [int][Math]::Round(14 * $scale)
+    } elseif ($item.type -eq "flex") {
+        $sz = $mg.MeasureString("$($item.left) $($item.right)", $fMd)
+        $y += [int][Math]::Ceiling($sz.Height) + [int][Math]::Round(4 * $scale)
+    } elseif ($item.type -eq "cols") {
+        $y += [int][Math]::Round(22 * $scale)
+    } elseif ($item.type -eq "text") {
+        $font = if ($item.size -eq "lg") { $fLg } elseif ($item.size -eq "sm") { $fSm } elseif ($item.bold) { $fMd } else { $fMdReg }
+        $sz = $mg.MeasureString([string]$item.text, $font, $contentW)
+        $y += [int][Math]::Ceiling($sz.Height) + [int][Math]::Round(4 * $scale)
+    }
+}
+$mg.Dispose()
+$tmpBmp.Dispose()
+
+$totalH = [Math]::Max(180, $y + [int][Math]::Round(40 * $scale))
+$bmp = New-Object System.Drawing.Bitmap($widthPx, $totalH)
+$bmp.SetResolution(203, 203)
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$g.Clear([System.Drawing.Color]::White)
+$g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+
+# Pasada 2: dibujar ticket
+$y = [int][Math]::Round(12 * $scale)
+foreach ($item in $payload.instructions) {
+    if ($item.type -eq "dashed") {
+        $lineY = $y + [int][Math]::Round(5 * $scale)
+        $g.DrawLine($penDash, $padX, $lineY, ($widthPx - $padX), $lineY)
+        $y += [int][Math]::Round(12 * $scale)
+    } elseif ($item.type -eq "qr" -and $item.qrPath -and (Test-Path $item.qrPath)) {
+        $qrSide = [int][Math]::Round(210 * $scale)
+        $qrX = [int](($widthPx - $qrSide) / 2)
+        $qrImg = [System.Drawing.Image]::FromFile($item.qrPath)
+        $g.DrawImage($qrImg, (New-Object System.Drawing.Rectangle($qrX, $y, $qrSide, $qrSide)))
+        $qrImg.Dispose()
+        $y += $qrSide + [int][Math]::Round(14 * $scale)
+    } elseif ($item.type -eq "flex") {
+        $font = if ($item.bold) { $fMd } else { $fMdReg }
+        $sfLeft = New-Object System.Drawing.StringFormat
+        $sfLeft.Alignment = [System.Drawing.StringAlignment]::Near
+        $sfRight = New-Object System.Drawing.StringFormat
+        $sfRight.Alignment = [System.Drawing.StringAlignment]::Far
+        $rect = New-Object System.Drawing.RectangleF($padX, $y, $contentW, 80)
+        $g.DrawString([string]$item.left, $font, $brushBlack, $rect, $sfLeft)
+        $g.DrawString([string]$item.right, $font, $brushBlack, $rect, $sfRight)
+        $sz = $g.MeasureString("$($item.left) $($item.right)", $font)
+        $y += [int][Math]::Ceiling($sz.Height) + [int][Math]::Round(4 * $scale)
+    } elseif ($item.type -eq "cols") {
+        $line = ($item.cols -join "  ")
+        $rect = New-Object System.Drawing.RectangleF($padX, $y, $contentW, 40)
+        $g.DrawString($line, $fMd, $brushBlack, $rect)
+        $y += [int][Math]::Round(22 * $scale)
+    } elseif ($item.type -eq "text") {
+        $font = if ($item.size -eq "lg") { $fLg } elseif ($item.size -eq "sm") { $fSm } elseif ($item.bold) { $fMd } else { $fMdReg }
+        $sf = New-Object System.Drawing.StringFormat
+        if ($item.align -eq "center") { $sf.Alignment = [System.Drawing.StringAlignment]::Center }
+        elseif ($item.align -eq "right") { $sf.Alignment = [System.Drawing.StringAlignment]::Far }
+        else { $sf.Alignment = [System.Drawing.StringAlignment]::Near }
+        $sz = $g.MeasureString([string]$item.text, $font, $contentW)
+        $rect = New-Object System.Drawing.RectangleF($padX, $y, $contentW, ([Math]::Ceiling($sz.Height) + 6))
+        $g.DrawString([string]$item.text, $font, $brushBlack, $rect, $sf)
+        $y += [int][Math]::Ceiling($sz.Height) + [int][Math]::Round(4 * $scale)
+    }
+}
+
+$bmp.Save($env:SIPE_GDI_PNG_PATH, [System.Drawing.Imaging.ImageFormat]::Png)
+$g.Dispose()
+$bmp.Dispose()
+$fLg.Dispose(); $fMd.Dispose(); $fMdReg.Dispose(); $fSm.Dispose(); $penDash.Dispose()
+`;
+        await runPowerShell(psScript, {
+            SIPE_GDI_JSON_PATH: jsonPath,
+            SIPE_GDI_PNG_PATH: pngPath
+        }, 20000);
     } finally {
-        try { fs.rmSync(profileTmp, { recursive: true, force: true }); } catch {}
+        try { fs.unlinkSync(jsonPath); } catch {}
+        for (const qrFile of tempQrFiles) {
+            try { fs.unlinkSync(qrFile); } catch {}
+        }
     }
 }
 
@@ -840,26 +1173,49 @@ async function renderHtmlToPng(html, options = {}) {
     const viewportWidth = paperWidthMm <= 62 ? 216 : 288;
 
     const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const htmlPath = path.join(os.tmpdir(), `sipe-ticket-${stamp}.html`);
+    const jobId = `job-${stamp}`;
     const pngPath = path.join(os.tmpdir(), `sipe-ticket-${stamp}.png`);
+    const cleanHtml = sanitizeTicketHtml(html, paperWidthMm);
 
-    fs.writeFileSync(htmlPath, sanitizeTicketHtml(html), 'utf8');
+    renderJobs.set(jobId, cleanHtml);
+    const activePort = currentConfig?.port || 18181;
+    const targetUrl = `http://127.0.0.1:${activePort}/__render/${jobId}`;
 
     let usedFallback = false;
+    let renderEngine = 'cdp';
+    let cdpError = null;
+    let oneShotError = null;
+
     try {
-        await browserPool.renderHtmlToPng(htmlPath, pngPath, { viewportWidth, dpiScale });
-    } catch (cdpErr) {
-        log('WARN', 'CDP fallo, usando modo respaldo headless one-shot', cdpErr.message);
-        await browserPool.dispose();
-        renderOneShotFallback(htmlPath, pngPath, viewportWidth);
-        usedFallback = true;
+        try {
+            await browserPool.renderHtmlToPng(targetUrl, pngPath, { viewportWidth, dpiScale });
+        } catch (err1) {
+            cdpError = err1;
+            log('WARN', 'Tier 1 CDP fallo, intentando Tier 2 OneShot', err1.message);
+            await browserPool.dispose();
+
+            try {
+                await renderOneShotFallback(targetUrl, pngPath, viewportWidth);
+                usedFallback = true;
+                renderEngine = 'oneshot';
+            } catch (err2) {
+                oneShotError = err2;
+                log('WARN', 'Tier 2 OneShot fallo, usando Tier 3 Native GDI .NET', err2.message);
+                await renderTicketNativeGdi(cleanHtml, pngPath, { paperWidthMm });
+                usedFallback = false;
+                renderEngine = 'native-gdi';
+            }
+        }
+    } finally {
+        renderJobs.delete(jobId);
     }
 
-    if (!fs.existsSync(pngPath)) {
-        throw new Error('No se pudo generar la imagen PNG del ticket');
+    if (!fs.existsSync(pngPath) || fs.statSync(pngPath).size < 100) {
+        const msg = [cdpError?.message, oneShotError?.message].filter(Boolean).join(' | ');
+        throw new Error(`No se pudo generar la imagen PNG del ticket${msg ? ` (${msg})` : ''}`);
     }
 
-    return { htmlPath, pngPath, usedFallback, paperWidthMm };
+    return { pngPath, usedFallback, renderEngine, paperWidthMm };
 }
 
 async function printPngToSpooler({ pngPath, printerName, paperWidthMm = 80, copies = 1, cropWhitespace = false }) {
@@ -982,11 +1338,9 @@ async function processPrintRequest(body) {
     const copies = Math.max(1, Math.min(5, Number(body?.copies || currentConfig.copies || 1)));
 
     return enqueuePrintJob(async () => {
-        let htmlPath = null;
         let pngPath = null;
         try {
             const rendered = await renderHtmlToPng(html, { paperWidthMm, dpiScale: currentConfig.dpiScale });
-            htmlPath = rendered.htmlPath;
             pngPath = rendered.pngPath;
 
             const printedOn = await printPngToSpooler({
@@ -998,23 +1352,26 @@ async function processPrintRequest(body) {
             });
 
             const durationMs = Date.now() - started;
-            log('INFO', `Ticket impreso correctamente en "${printedOn}" (${durationMs}ms)`);
+            log('INFO', `Ticket impreso correctamente en "${printedOn}" [motor=${rendered.renderEngine}] (${durationMs}ms)`);
             return {
                 ok: true,
                 printer: printedOn,
                 paperWidthMm,
                 copies,
+                renderEngine: rendered.renderEngine,
                 durationMs,
                 version: AGENT_VERSION
             };
         } finally {
-            if (htmlPath) try { fs.unlinkSync(htmlPath); } catch {}
             if (pngPath) try { fs.unlinkSync(pngPath); } catch {}
         }
     });
 }
 
-function buildTestTicketHtml(printerName) {
+function buildTestTicketHtml(printerName, paperWidthMm = 80) {
+    const rollWidth = Number(paperWidthMm || currentConfig?.paperWidthMm || 80);
+    const bodyWidth = rollWidth <= 62 ? '52mm' : '72mm';
+    const fontSize = rollWidth <= 62 ? '9.5px' : '11px';
     const now = new Date();
     const fechaStr = now.toLocaleDateString('es-SV');
     const horaStr = now.toLocaleTimeString('es-SV', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -1024,7 +1381,7 @@ function buildTestTicketHtml(printerName) {
 <title>Ticket de Prueba SIPE</title>
 <style>
   @page { margin: 0; }
-  body { width: 72mm; font-family: 'Courier New', monospace; font-size: 11px; font-weight: 600; margin: 0; padding: 5px 4px 5px 7px; }
+  body { width: ${bodyWidth}; font-family: 'Courier New', monospace; font-size: ${fontSize}; font-weight: 600; margin: 0; padding: 5px 4px 5px 7px; }
   .center { text-align: center; }
   .bold { font-weight: bold; }
   .dashed { border-top: 1px dashed #000; margin: 4px 0; }
@@ -1038,14 +1395,14 @@ function buildTestTicketHtml(printerName) {
   <div class="flex-between"><span>VERSION AGENTE:</span><span>v${AGENT_VERSION}</span></div>
   <div class="flex-between"><span>EQUIPO PC:</span><span>${os.hostname()}</span></div>
   <div class="flex-between"><span>IMPRESORA:</span><span style="font-size: 9px;">${printerName || currentConfig.printerName || 'Predeterminada'}</span></div>
-  <div class="flex-between"><span>ANCHO TICKET:</span><span>72mm (${currentConfig.paperWidthMm || 80}mm rollo)</span></div>
+  <div class="flex-between"><span>ANCHO TICKET:</span><span>${bodyWidth} (${rollWidth}mm rollo)</span></div>
   <div class="flex-between"><span>FECHA:</span><span>${fechaStr}</span></div>
   <div class="flex-between"><span>HORA:</span><span>${horaStr}</span></div>
   <div class="dashed"></div>
   <div class="center bold" style="padding: 6px 0;">IMPRESION SILENCIOSA 100% ACTIVA</div>
   <div class="center" style="font-size: 9px;">Este ticket valida la alineacion y corte correcto para facturacion DTE en POS.</div>
   <div class="dashed"></div>
-  <div style="border: 1px solid #000; text-align: center; padding: 2px 0; font-size: 9px;">|&lt;----- CALIBRACION 72mm -----&gt;|</div>
+  <div style="border: 1px solid #000; text-align: center; padding: 2px 0; font-size: 9px;">|&lt;----- CALIBRACION ${bodyWidth} -----&gt;|</div>
   <div style="height: 20px;"></div>
 </body>
 </html>`;
@@ -1194,6 +1551,33 @@ async function handleRequest(req, res) {
     const pathname = reqUrl.pathname;
 
     try {
+        if (req.method === 'GET' && pathname.startsWith('/__render/')) {
+            const jobId = pathname.slice('/__render/'.length);
+            const htmlDoc = renderJobs.get(jobId);
+            if (!htmlDoc) {
+                res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+                return res.end('Render job not found');
+            }
+            res.writeHead(200, {
+                'Content-Type': 'text/html; charset=utf-8',
+                'Cache-Control': 'no-store'
+            });
+            return res.end(htmlDoc);
+        }
+
+        if (req.method === 'GET' && pathname === '/logs') {
+            let lines = [];
+            try {
+                if (fs.existsSync(LOG_PATH)) {
+                    lines = fs.readFileSync(LOG_PATH, 'utf8')
+                        .split(/\r?\n/)
+                        .filter(Boolean)
+                        .slice(-50);
+                }
+            } catch {}
+            return sendJson(req, res, 200, { ok: true, version: AGENT_VERSION, lines });
+        }
+
         if (req.method === 'GET' && pathname === '/health') {
             return sendJson(req, res, 200, {
                 ok: true,
@@ -1262,12 +1646,13 @@ async function handleRequest(req, res) {
         if (req.method === 'POST' && pathname === '/test-print') {
             const body = await readJsonBody(req);
             const printerOverride = body?.printerName ? String(body.printerName).trim() : '';
-            const html = buildTestTicketHtml(printerOverride || currentConfig.printerName);
+            const testPaperWidthMm = Number(body?.paperWidthMm || currentConfig.paperWidthMm || 80);
+            const html = buildTestTicketHtml(printerOverride || currentConfig.printerName, testPaperWidthMm);
             const result = await processPrintRequest({
                 html,
                 printerName: printerOverride || undefined,
                 overrideLocalPrinter: Boolean(body?.overrideLocalPrinter && printerOverride),
-                paperWidthMm: body?.paperWidthMm || currentConfig.paperWidthMm,
+                paperWidthMm: testPaperWidthMm,
                 copies: 1,
                 title: 'Ticket Prueba SIPE'
             });
@@ -1339,7 +1724,10 @@ if (require.main === module) {
         loadConfig,
         listWindowsPrinters,
         sanitizeTicketHtml,
+        renderOneShotFallback,
+        renderTicketNativeGdi,
         renderHtmlToPng,
+        renderJobs,
         buildTestTicketHtml,
         browserPool,
         startAgent
