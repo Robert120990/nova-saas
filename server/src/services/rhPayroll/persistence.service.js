@@ -19,8 +19,8 @@ async function replaceDetails(connection, id, details) {
 }
 
 function validDays(days, response) {
-    if (days === undefined || (Number.isInteger(Number(days)) && Number(days) >= 0 && Number(days) <= 15)) return true;
-    response.status(400).json({ message: 'Los días trabajados deben ser un entero entre 0 y 15.' });
+    if (days === undefined || (Number.isInteger(Number(days)) && Number(days) >= 0 && Number(days) <= 31)) return true;
+    response.status(400).json({ message: 'Los días trabajados deben ser un entero entre 0 y 31.' });
     return false;
 }
 

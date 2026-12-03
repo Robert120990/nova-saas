@@ -44,10 +44,20 @@ const PlanillaHeader = ({ model }) => {
                                 <label className={labelCls}>Días Trab.</label>
                                 <input
                                     type="number"
-                                    min="1"
-                                    max="30"
+                                    min="0"
+                                    max="31"
                                     value={diasTrabajados}
-                                    onChange={e => handleDiasTrabajadosChange(parseInt(e.target.value) || 15)}
+                                    onChange={e => {
+                                        const raw = e.target.value;
+                                        if (raw === '') {
+                                            handleDiasTrabajadosChange(0);
+                                            return;
+                                        }
+                                        const parsed = parseInt(raw, 10);
+                                        if (!Number.isNaN(parsed)) {
+                                            handleDiasTrabajadosChange(Math.min(31, Math.max(0, parsed)));
+                                        }
+                                    }}
                                     disabled={periodoBloqueado}
                                     className={fieldCls}
                                 />
