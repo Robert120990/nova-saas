@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { toast } from 'sonner';
 import Modal from '../ui/Modal';
 import { getTodayString, formatDate } from '../../utils/dateUtils';
@@ -33,34 +33,70 @@ const AccountingEntryModal = ({
         return map;
     }, [selectableAccounts]);
 
+    const initializedForRef = useRef(null);
+    const accountsMapRef = useRef(accountsMap);
+    accountsMapRef.current = accountsMap;
+    const entryTypesRef = useRef(entryTypes);
+    entryTypesRef.current = entryTypes;
+
     useEffect(() => {
-        if (open) {
-            if (editingEntry) {
-                setEntryTypeId(editingEntry.entry_type_id ? String(editingEntry.entry_type_id) : (entryTypes[0]?.id ? String(entryTypes[0].id) : ''));
-                setDate(editingEntry.date ? editingEntry.date.slice(0, 10) : getTodayString());
-                const desc = (editingEntry.description || '').toUpperCase();
-                setDescription(desc);
-                setLines((editingEntry.lines || []).map((l, idx) => {
-                    const acc = accountsMap.get(String(l.account_id));
-                    return {
-                        id: l.id || idx + 1,
-                        account_id: l.account_id ? String(l.account_id) : '',
-                        account_name: l.account_name || acc?.name || '',
-                        description: (l.description || desc).toUpperCase(),
-                        debit: round2(l.debit || 0),
-                        credit: round2(l.credit || 0)
-                    };
-                }));
-                setNewLine({ account_id: '', description: desc, debit: 0, credit: 0 });
-            } else {
-                setEntryTypeId(entryTypes[0]?.id ? String(entryTypes[0].id) : '');
-                setDate(getTodayString());
-                setDescription('');
-                setLines([]);
-                setNewLine({ account_id: '', description: '', debit: 0, credit: 0 });
-            }
+        if (!open) {
+            initializedForRef.current = null;
+            return;
         }
-    }, [open, editingEntry, entryTypes, accountsMap]);
+        const targetKey = editingEntry ? `edit:${editingEntry.id}` : 'new';
+        if (initializedForRef.current === targetKey) return;
+        initializedForRef.current = targetKey;
+
+        const currentAccountsMap = accountsMapRef.current;
+        const currentEntryTypes = entryTypesRef.current;
+
+        if (editingEntry) {
+            setEntryTypeId(editingEntry.entry_type_id ? String(editingEntry.entry_type_id) : (currentEntryTypes[0]?.id ? String(currentEntryTypes[0].id) : ''));
+            setDate(editingEntry.date ? editingEntry.date.slice(0, 10) : getTodayString());
+            const desc = (editingEntry.description || '').toUpperCase();
+            setDescription(desc);
+            setLines((editingEntry.lines || []).map((l, idx) => {
+                const acc = currentAccountsMap.get(String(l.account_id));
+                return {
+                    id: l.id || idx + 1,
+                    account_id: l.account_id ? String(l.account_id) : '',
+                    account_name: l.account_name || acc?.name || '',
+                    description: (l.description || desc).toUpperCase(),
+                    debit: round2(l.debit || 0),
+                    credit: round2(l.credit || 0)
+                };
+            }));
+            setNewLine({ account_id: '', description: desc, debit: 0, credit: 0 });
+        } else {
+            setEntryTypeId(currentEntryTypes[0]?.id ? String(currentEntryTypes[0].id) : '');
+            setDate(getTodayString());
+            setDescription('');
+            setLines([]);
+            setNewLine({ account_id: '', description: '', debit: 0, credit: 0 });
+        }
+    }, [open, editingEntry]);
+
+    // Completar de forma no destructiva si catálogos llegan después de abrir el modal
+    useEffect(() => {
+        if (!open || entryTypes.length === 0) return;
+        setEntryTypeId((prev) => prev || String(entryTypes[0].id));
+    }, [open, entryTypes]);
+
+    useEffect(() => {
+        if (!open || accountsMap.size === 0) return;
+        setLines((prev) => {
+            let changed = false;
+            const next = prev.map((l) => {
+                if (!l.account_id || l.account_name) return l;
+                const resolvedName = accountsMap.get(String(l.account_id))?.name;
+                if (!resolvedName) return l;
+                changed = true;
+                return { ...l, account_name: resolvedName };
+            });
+            return changed ? next : prev;
+        });
+    }, [open, accountsMap]);
 
     const selectedNewAccount = useMemo(() =>
         accountsMap.get(String(newLine.account_id)),

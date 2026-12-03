@@ -32,7 +32,7 @@ const getUsers = async (req, res) => {
         const companyId = req.user?.company_id || null;
 
         let query = `
-            SELECT u.id, u.username, u.nombre, u.email, u.telefono, u.status, u.allowed_ips, u.allow_concurrent_sessions, ue.role_id, r.name as role_name 
+            SELECT u.id, u.username, u.nombre, u.email, u.telefono, u.status, u.allowed_ips, u.allow_concurrent_sessions, u.enable_workspace_tabs, ue.role_id, r.name as role_name 
             FROM users u 
             LEFT JOIN usuario_empresa ue ON u.id = ue.usuario_id AND ue.empresa_id = ?
             LEFT JOIN roles r ON ue.role_id = r.id
@@ -70,7 +70,7 @@ const getUsers = async (req, res) => {
 };
 
 const createUser = async (req, res) => {
-    const { username, password, nombre, email, telefono, role_id, branches, allowed_ips, allow_concurrent_sessions } = req.body;
+    const { username, password, nombre, email, telefono, role_id, branches, allowed_ips, allow_concurrent_sessions, enable_workspace_tabs } = req.body;
     const companyId = req.user.company_id;
 
     if (telefono && !/^\d{4}-\d{4}$/.test(telefono)) {
@@ -109,8 +109,8 @@ const createUser = async (req, res) => {
             const hashedPassword = await bcrypt.hash(password, 10);
             const ipArray = allowed_ips ? (Array.isArray(allowed_ips) ? allowed_ips : allowed_ips.split('\n').map(s => s.trim()).filter(Boolean)) : [];
             const [userResult] = await connection.query(
-                'INSERT INTO users (username, password, nombre, email, telefono, allowed_ips, allow_concurrent_sessions) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                [username, hashedPassword, nombre, email, telefono || null, ipArray.length > 0 ? JSON.stringify(ipArray) : null, allow_concurrent_sessions ? 1 : 0]
+                'INSERT INTO users (username, password, nombre, email, telefono, allowed_ips, allow_concurrent_sessions, enable_workspace_tabs) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                [username, hashedPassword, nombre, email, telefono || null, ipArray.length > 0 ? JSON.stringify(ipArray) : null, allow_concurrent_sessions ? 1 : 0, enable_workspace_tabs ? 1 : 0]
             );
             userId = userResult.insertId;
         }
@@ -140,7 +140,7 @@ const createUser = async (req, res) => {
 
 const updateUser = async (req, res) => {
     const { id } = req.params;
-    const { username, nombre, email, telefono, role_id, status, branches, password, allowed_ips, allow_concurrent_sessions } = req.body;
+    const { username, nombre, email, telefono, role_id, status, branches, password, allowed_ips, allow_concurrent_sessions, enable_workspace_tabs } = req.body;
     const companyId = req.user.company_id;
 
     if (telefono && !/^\d{4}-\d{4}$/.test(telefono)) {
@@ -176,6 +176,10 @@ const updateUser = async (req, res) => {
         if (allow_concurrent_sessions !== undefined) {
             updates.push('allow_concurrent_sessions = ?');
             params.push(allow_concurrent_sessions ? 1 : 0);
+        }
+        if (enable_workspace_tabs !== undefined) {
+            updates.push('enable_workspace_tabs = ?');
+            params.push(enable_workspace_tabs ? 1 : 0);
         }
 
         if (password && password.trim() !== '') {
@@ -302,35 +306,47 @@ const assignCompanyAccess = async (req, res) => {
 
 const updateProfile = async (req, res) => {
     const userId = req.user.id;
-    const { nombre, email, username, password } = req.body;
+    const { nombre, email, username, password, enable_workspace_tabs } = req.body;
     console.log('--- UPDATE PROFILE START ---');
     console.log('User ID:', userId);
-    console.log('Incoming Data:', { nombre, email, username });
+    console.log('Incoming Data:', { nombre, email, username, enable_workspace_tabs });
     
     try {
+        const updates = [];
+        const params = [];
+        if (nombre !== undefined) { updates.push('nombre = ?'); params.push(nombre); }
+        if (email !== undefined) { updates.push('email = ?'); params.push(email); }
+        if (username !== undefined) { updates.push('username = ?'); params.push(username); }
+        if (enable_workspace_tabs !== undefined) {
+            updates.push('enable_workspace_tabs = ?');
+            params.push(enable_workspace_tabs ? 1 : 0);
+        }
         if (password && password.trim() !== '') {
             console.log('Updating with password hash...');
             const hashed = await bcrypt.hash(password, 10);
-            await pool.query(
-                'UPDATE users SET nombre = ?, email = ?, username = ?, password = ? WHERE id = ?',
-                [nombre, email, username, hashed, userId]
-            );
-        } else {
-            console.log('Updating WITHOUT password...');
+            updates.push('password = ?');
+            params.push(hashed);
+        }
+
+        if (updates.length > 0) {
+            params.push(userId);
             const results = await pool.query(
-                'UPDATE users SET nombre = ?, email = ?, username = ? WHERE id = ?',
-                [nombre, email, username, userId]
+                `UPDATE users SET ${updates.join(', ')} WHERE id = ?`,
+                params
             );
             console.log('Update result:', results[0]?.affectedRows, 'rows affected');
         }
         // Get updated user (excluding password)
         const [rows] = await pool.query(
-            'SELECT id, username, nombre, email FROM users WHERE id = ?',
+            'SELECT id, username, nombre, email, enable_workspace_tabs FROM users WHERE id = ?',
             [userId]
         );
-        console.log('Fetched updated user from DB:', rows[0]);
+        const updatedUser = rows[0]
+            ? { ...rows[0], enable_workspace_tabs: Boolean(rows[0].enable_workspace_tabs) }
+            : null;
+        console.log('Fetched updated user from DB:', updatedUser);
         console.log('--- UPDATE PROFILE END ---');
-        res.json(rows[0]);
+        res.json(updatedUser);
     } catch (error) {
         console.error('--- UPDATE PROFILE ERROR ---');
         console.error(error);

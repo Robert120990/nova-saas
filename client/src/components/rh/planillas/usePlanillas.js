@@ -1,4 +1,5 @@
 import { useAuth } from '../../../context/AuthContext';
+import { useTabActive } from '../../../context/TabActivityContext';
 import { unwrapList } from '../../../utils/apiUtils';
 import { createPayrollSaveQueue } from './payrollSaveQueue';
 import { normalizarDetallesGuardados } from './planillaDetails';
@@ -13,6 +14,7 @@ export default function usePlanillas() {
 
     const queryClient = useQueryClient();
     const { user } = useAuth();
+    const { isActive: isTabActive } = useTabActive();
     const companyId = user?.company_id;
     const draftKey = `rh-planilla-draft:${user?.id}:${companyId}`;
     const confirm = useConfirm();
@@ -110,6 +112,7 @@ export default function usePlanillas() {
     useDirtyTracker('planillas', activeTab === 'nuevo' && (unsaved || guardandoManual));
 
     useEffect(() => {
+        if (!isTabActive) return undefined;
         const handleKeyDown = (e) => {
             if (e.key === 'F3') {
                 e.preventDefault();
@@ -121,7 +124,7 @@ export default function usePlanillas() {
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [activeTab, loadingEmployee, generando, guardandoManual]);
+    }, [isTabActive, activeTab, loadingEmployee, generando, guardandoManual]);
 
     const { data: response = { data: [], total: 0, totalPages: 0 }, isLoading } = useQuery({
         staleTime: 0, refetchOnWindowFocus: true,

@@ -37,6 +37,7 @@ import {
 } from '../utils/localPrintAgent';
 import { buildTicketHtml } from '../utils/ticketBuilder';
 import { useAuth } from '../context/AuthContext';
+import { useTabActive } from '../context/TabActivityContext';
 import Money, { MoneyInput } from '../components/ui/Money';
 import { useDirtyTracker } from '../hooks/useDirtyTracker';
 import { validateDocumentNumber, isValidDocumentNumber, formatNRC } from '../utils/svfeValidators';
@@ -68,6 +69,7 @@ const SalesTerminal = () => {
     const navigate = useNavigate();
     const queryClient = useQueryClient();
     const { user } = useAuth();
+    const { isActive: isTabActive } = useTabActive();
     const [activeView, setActiveView] = useState('pos'); // 'pos' o 'pago'
     
     // Claves de persistencia de borrador y sesión de vendedor por usuario, empresa y sucursal
@@ -194,12 +196,13 @@ const SalesTerminal = () => {
     }, []);
 
     useEffect(() => {
+        if (!isTabActive) return undefined;
         refreshPrintAgentStatus();
         const timer = setInterval(() => {
             refreshPrintAgentStatus();
         }, 30000);
         return () => clearInterval(timer);
-    }, [refreshPrintAgentStatus]);
+    }, [isTabActive, refreshPrintAgentStatus]);
 
     const handleToggleLocalAutoPrint = (enabled) => {
         setLocalAutoPrint(enabled);
@@ -441,7 +444,7 @@ const SalesTerminal = () => {
     const { data: contingencyData } = useQuery({
         queryKey: ['contingency', 'status'],
         queryFn: async () => (await axios.get('/api/contingency/status')).data,
-        refetchInterval: 5000,
+        refetchInterval: isTabActive ? 5000 : false,
     });
     const activeContingency = (contingencyData?.history || []).find(c => c.estado === 'OPEN');
 
@@ -1376,6 +1379,7 @@ const SalesTerminal = () => {
 
     // Keyboard Shortcuts
     useEffect(() => {
+        if (!isTabActive) return undefined;
         const handleKeyDown = (e) => {
             if (hasEggLots && e.altKey && e.shiftKey && (e.key === 'l' || e.key === 'L')) {
                 e.preventDefault();
@@ -1465,7 +1469,7 @@ const SalesTerminal = () => {
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [cart.length, customerId, isProductModalOpen, isComidaVistaModalOpen, isAuthModalOpen, isSuccessModalOpen, isFuelModalOpen, tipoDte, navigate, activeView, saleResult, linkedDocs.length, posAllowsDiscounts, canApplyGeneralDiscount, hasItemDiscounts, hasEggLots]);
+    }, [isTabActive, cart.length, customerId, isProductModalOpen, isComidaVistaModalOpen, isAuthModalOpen, isSuccessModalOpen, isFuelModalOpen, tipoDte, navigate, activeView, saleResult, linkedDocs.length, posAllowsDiscounts, canApplyGeneralDiscount, hasItemDiscounts, hasEggLots]);
 
     // Detect if any modal or overlay dialog is active to prevent stealing focus
     const isAnyModalOpen = Boolean(

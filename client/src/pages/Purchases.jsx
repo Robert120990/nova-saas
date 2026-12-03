@@ -33,6 +33,7 @@ import SearchableSelect from '../components/ui/SearchableSelect';
 import Table from '../components/ui/Table';
 import Pagination from '../components/ui/Pagination';
 import { useAuth } from '../context/AuthContext';
+import { useTabActive } from '../context/TabActivityContext';
 import { useConfirm } from '../context/ConfirmContext';
 import Money, { MoneyInput } from '../components/ui/Money';
 import { useDirtyTracker } from '../hooks/useDirtyTracker';
@@ -77,6 +78,7 @@ const getShortDocType = (name, code) => {
 
 const Purchases = () => {
     const { user } = useAuth();
+    const { isActive: isTabActive } = useTabActive();
     const queryClient = useQueryClient();
     const confirm = useConfirm();
     const DRAFT_KEY = `sipe_purchase_draft_${user?.id || '0'}_${user?.company_id || '0'}_${user?.branch_id || '0'}`;
@@ -163,6 +165,7 @@ const Purchases = () => {
     const [qrStatus, setQrStatus] = useState('pending'); // 'pending' | 'processing' | 'completed' | 'expired' | 'error'
 
     useEffect(() => {
+        if (!isTabActive) return undefined;
         const handleKeyDown = (e) => {
             if (e.key === 'F3') {
                 e.preventDefault();
@@ -177,7 +180,7 @@ const Purchases = () => {
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [branchId, activeTab]);
+    }, [isTabActive, branchId, activeTab]);
     const qtyInputRef = useRef(null);
     const costInputRef = useRef(null);
 

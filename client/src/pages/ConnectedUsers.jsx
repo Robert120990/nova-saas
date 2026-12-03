@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { useConfirm } from '../context/ConfirmContext';
+import { useTabActive } from '../context/TabActivityContext';
 import { Users, LogOut, Circle } from 'lucide-react';
 import { toast } from 'sonner';
 import Table from '../components/ui/Table';
@@ -10,18 +11,21 @@ import { formatDateTime } from '../utils/dateUtils';
 const ConnectedUsers = () => {
     const confirm = useConfirm();
     const queryClient = useQueryClient();
+    const { isActive: isTabActive } = useTabActive();
     const [now, setNow] = useState(Date.now());
     const timerRef = useRef(null);
 
     useEffect(() => {
+        if (!isTabActive) return undefined;
+        setNow(Date.now());
         timerRef.current = setInterval(() => setNow(Date.now()), 1000);
         return () => clearInterval(timerRef.current);
-    }, []);
+    }, [isTabActive]);
 
     const { data, isLoading, isError, error } = useQuery({
         queryKey: ['users-connected'],
         queryFn: async () => (await axios.get('/api/users/connected')).data,
-        refetchInterval: 10000,
+        refetchInterval: isTabActive ? 10000 : false,
     });
 
     console.log('[ConnectedUsers]', { data, isLoading, isError, error: error?.message });

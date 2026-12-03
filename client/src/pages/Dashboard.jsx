@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useTabActive } from '../context/TabActivityContext';
 import { 
     BarChart2, 
     Fuel, 
@@ -36,6 +37,7 @@ const parsePermissions = (raw) => {
 
 export default function Dashboard() {
     const { user } = useAuth();
+    const { isActive: isTabActive } = useTabActive();
 
     const isSuperAdmin = user?.role === 'SuperAdmin';
     const permissions = parsePermissions(user?.permissions);
@@ -114,6 +116,7 @@ export default function Dashboard() {
     });
 
     useEffect(() => {
+        if (!isTabActive) return;
         if (tabParam && allowedDashboards.some(d => d.id === tabParam) && activeTab !== tabParam) {
             setActiveTab(tabParam);
         } else if (allowedDashboards.length > 0 && !allowedDashboards.some(d => d.id === activeTab)) {
@@ -123,7 +126,7 @@ export default function Dashboard() {
                 : allowedDashboards[0]?.id;
             setActiveTab(fallback);
         }
-    }, [tabParam, allowedDashboards, activeTab, user?.default_dashboard]);
+    }, [isTabActive, tabParam, allowedDashboards, activeTab, user?.default_dashboard]);
 
     const handleSelectTab = (tabId) => {
         setActiveTab(tabId);

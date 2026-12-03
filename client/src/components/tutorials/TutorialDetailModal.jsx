@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import Modal from '../ui/Modal';
 import AnnotatedScreenshot from './AnnotatedScreenshot';
+import { useTabActive } from '../../context/TabActivityContext';
 
 export default function TutorialDetailModal({
     isOpen,
@@ -15,6 +16,7 @@ export default function TutorialDetailModal({
     onDownloadPdf,
     onNavigateModule
 }) {
+    const { isActive: isTabActive } = useTabActive();
     const [stepIndex, setStepIndex] = useState(0);
     const [showTroubleshooting, setShowTroubleshooting] = useState(false);
 
@@ -26,8 +28,9 @@ export default function TutorialDetailModal({
     }, [tutorial?.slug, isOpen]);
 
     useEffect(() => {
-        if (!isOpen || steps.length <= 1) return undefined;
+        if (!isOpen || !isTabActive || steps.length <= 1) return undefined;
         const onKeyDown = (e) => {
+            if (e.altKey || e.ctrlKey || e.metaKey) return;
             const tag = e.target?.tagName;
             if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
             if (e.key === 'ArrowRight') {
@@ -38,7 +41,7 @@ export default function TutorialDetailModal({
         };
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-    }, [isOpen, steps.length]);
+    }, [isOpen, isTabActive, steps.length]);
 
     if (!isOpen || !tutorial) return null;
 

@@ -2,6 +2,7 @@ import { useRef, useEffect, useState } from 'react';
 import { FileText, Download, Printer, ExternalLink, X, Loader2, RefreshCw, Mail } from 'lucide-react';
 import { extractPdfPageCount } from '../../utils/pdfPagination';
 import PdfPageNavigator from './PdfPageNavigator';
+import { useTabActive } from '../../context/TabActivityContext';
 
 /**
  * PdfViewerModal - Modal interactivo para visualizar reportes PDF con opciones de impresión y descarga.
@@ -59,11 +60,14 @@ const PdfViewerModal = ({
         };
     }, [pdfUrl]);
 
+    const { isActive: isTabActive, isInsideWorkspaceTabs } = useTabActive();
+
     // Navegación por teclado (Flechas Izquierda/Derecha, RePág/AvPág)
     useEffect(() => {
-        if (!isOpen || !pdfUrl || totalPages <= 1) return;
+        if (!isOpen || !isTabActive || !pdfUrl || totalPages <= 1) return;
 
         const handleKeyboardNav = (e) => {
+            if (e.altKey || e.ctrlKey || e.metaKey) return;
             const tag = e.target?.tagName?.toLowerCase();
             if (tag === 'input' || tag === 'textarea' || e.target?.isContentEditable) return;
 
@@ -78,7 +82,7 @@ const PdfViewerModal = ({
 
         window.addEventListener('keydown', handleKeyboardNav);
         return () => window.removeEventListener('keydown', handleKeyboardNav);
-    }, [isOpen, pdfUrl, totalPages]);
+    }, [isOpen, isTabActive, pdfUrl, totalPages]);
 
     // Sincronizar página en iframe de forma efectiva
     useEffect(() => {
@@ -93,14 +97,15 @@ const PdfViewerModal = ({
 
     // Manejo de atajo ESC para cerrar
     useEffect(() => {
+        if (!isOpen || !isTabActive) return;
         const handleKeyDown = (e) => {
-            if (e.key === 'Escape' && isOpen) {
+            if (e.key === 'Escape') {
                 onClose();
             }
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isOpen, onClose]);
+    }, [isOpen, isTabActive, onClose]);
 
     if (!isOpen) return null;
 
@@ -133,7 +138,7 @@ const PdfViewerModal = ({
             onClick={onClose}
         >
             <div 
-                className="bg-white w-full max-w-6xl h-[92vh] max-h-[92vh] rounded-3xl shadow-2xl flex flex-col overflow-hidden border border-slate-200 animate-in zoom-in-95 duration-150"
+                className={`bg-white w-full max-w-6xl ${isInsideWorkspaceTabs ? 'h-full max-h-full' : 'h-[92vh] max-h-[92vh]'} rounded-3xl shadow-2xl flex flex-col overflow-hidden border border-slate-200 animate-in zoom-in-95 duration-150`}
                 onClick={(e) => e.stopPropagation()}
             >
                 {/* Header */}

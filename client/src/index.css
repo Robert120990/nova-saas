@@ -462,4 +462,9 @@ input[type="number"] {
   }
 }
 
+/* Encapsular modales inline dentro del área visible de cada pestaña */
+.workspace-tab-stage .fixed.inset-0 > div.flex.flex-col {
+  max-height: 100% !important;
+}
+
 

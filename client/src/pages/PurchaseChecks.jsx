@@ -18,6 +18,7 @@ import {
 import Table from '../components/ui/Table';
 import Pagination from '../components/ui/Pagination';
 import { useAuth } from '../context/AuthContext';
+import { useTabActive } from '../context/TabActivityContext';
 import { useConfirm } from '../context/ConfirmContext';
 import Money from '../components/ui/Money';
 import { getTodayString, formatDate } from '../utils/dateUtils';
@@ -33,6 +34,7 @@ const today = () => getTodayString();
 
 const PurchaseChecks = () => {
     const { user } = useAuth();
+    const { isActive: isTabActive } = useTabActive();
     const queryClient = useQueryClient();
     const confirm = useConfirm();
     const navigate = useNavigate();
@@ -192,7 +194,7 @@ const PurchaseChecks = () => {
             return res.data;
         },
         enabled: checks.length > 0 && checks.some(c => c.status === 'SOLICITADO'),
-        refetchInterval: 30000,
+        refetchInterval: isTabActive ? 30000 : false,
     });
 
     const revertMutation = useMutation({

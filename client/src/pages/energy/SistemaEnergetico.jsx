@@ -26,9 +26,11 @@ import {
 } from '../../components/energy';
 import { getTodayString } from '../../utils/dateUtils';
 import { useAuth } from '../../context/AuthContext';
+import { useTabActive } from '../../context/TabActivityContext';
 
 export default function SistemaEnergetico() {
     const { user } = useAuth();
+    const { isActive: isTabActive } = useTabActive();
     const [activeTab, setActiveTab] = useState('live'); // 'live' | 'charts' | 'history'
     const [locations, setLocations] = useState([]);
     const [selectedCompanyId, setSelectedCompanyId] = useState(user?.company_id || 9);
@@ -138,12 +140,12 @@ export default function SistemaEnergetico() {
 
     // Polling en vivo cada 30s si auto-refresco está activo
     useEffect(() => {
-        if (!autoRefresh) return;
+        if (!autoRefresh || !isTabActive) return;
         const interval = setInterval(() => {
             fetchLive(false);
         }, 30000);
         return () => clearInterval(interval);
-    }, [autoRefresh, selectedCompanyId]);
+    }, [autoRefresh, isTabActive, selectedCompanyId]);
 
     // Recargar historial al cambiar filtros, tab o empresa
     useEffect(() => {

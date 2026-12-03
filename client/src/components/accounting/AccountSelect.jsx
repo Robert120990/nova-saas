@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Search, Plus } from 'lucide-react';
 import { filterAndRankAccounts } from '../../utils/accountSearch';
 import AccountingAccountSearchModal from './AccountingAccountSearchModal';
+import { useTabActive } from '../../context/TabActivityContext';
 
 const defaultInputCls = "w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold outline-none focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 transition-all";
 const compactInputCls = "w-full px-2 py-0.5 bg-white hover:bg-slate-50 focus:bg-white border border-slate-300 focus:border-indigo-500 rounded text-[11px] font-mono font-bold outline-none transition-all";
@@ -16,7 +17,14 @@ const AccountSelect = ({
     showCodeOnly = false,
     className = ''
 }) => {
+    const { isActive: isTabActive } = useTabActive();
     const [open, setOpen] = useState(false);
+
+    useEffect(() => {
+        if (!isTabActive && open) {
+            setOpen(false);
+        }
+    }, [isTabActive, open]);
     const [query, setQuery] = useState('');
     const [panelPos, setPanelPos] = useState(null);
     const [highlightedIdx, setHighlightedIdx] = useState(0);
@@ -279,7 +287,7 @@ const AccountSelect = ({
                     {!compact && <span className="text-[10px] font-black font-mono">F3</span>}
                 </button>
             </div>
-            {typeof document !== 'undefined' && dropdownPanel && createPortal(dropdownPanel, document.body)}
+            {typeof document !== 'undefined' && isTabActive && dropdownPanel && createPortal(dropdownPanel, document.body)}
             {f3Open && (
                 <AccountingAccountSearchModal
                     open={f3Open}

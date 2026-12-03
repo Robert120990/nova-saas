@@ -5,9 +5,11 @@ import { X, Scale, Building2, Calendar, Edit, Wrench } from 'lucide-react';
 import Money from '../../../ui/Money';
 import { formatDate } from '../../../../utils/dateUtils';
 import { useAuth } from '../../../../context/AuthContext';
+import { useTabActive } from '../../../../context/TabActivityContext';
 
 export const AuditEntryDetailModal = ({ open, onClose, entryId, onEditEntry, onFixEntry }) => {
     const { user } = useAuth();
+    const { isActive: isTabActive, isInsideWorkspaceTabs, portalContainer } = useTabActive();
     const headers = user?.company_id ? { 'x-company-id': String(user.company_id) } : {};
 
     const { data: entry, isLoading } = useQuery({
@@ -33,8 +35,11 @@ export const AuditEntryDetailModal = ({ open, onClose, entryId, onEditEntry, onF
     const isDesynced = syncDiff > 0.01;
 
     const modalContent = (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden">
+        <div
+            aria-hidden={!isTabActive}
+            className={`fixed inset-0 z-50 ${isTabActive ? 'flex' : 'hidden'} items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200`}
+        >
+            <div className={`bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl w-full max-w-4xl ${isInsideWorkspaceTabs ? 'max-h-full' : 'max-h-[90vh]'} flex flex-col overflow-hidden`}>
                 {/* Modal Header */}
                 <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-800/30">
                     <div className="flex items-center gap-3">
@@ -267,5 +272,6 @@ export const AuditEntryDetailModal = ({ open, onClose, entryId, onEditEntry, onF
         </div>
     );
 
-    return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
+    const target = (isInsideWorkspaceTabs && portalContainer) || (typeof document !== 'undefined' ? document.body : null);
+    return target ? createPortal(modalContent, target) : modalContent;
 };

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import Money from '../ui/Money';
 import Pagination from '../ui/Pagination';
+import { useTabActive } from '../../context/TabActivityContext';
 
 /**
  * Standardized Product Search Modal (F3)
@@ -70,8 +71,9 @@ const ProductSearchModal = ({
     }, [productSearch]);
 
     // Keyboard ESC listener & autofocus
+    const { isActive: isTabActive } = useTabActive();
     useEffect(() => {
-        if (!isOpen) return;
+        if (!isOpen || !isTabActive) return;
 
         const handleKeyDown = (e) => {
             if (e.key === 'Escape') {
@@ -88,7 +90,7 @@ const ProductSearchModal = ({
             window.removeEventListener('keydown', handleKeyDown, true);
             clearTimeout(focusTimer);
         };
-    }, [isOpen, onClose]);
+    }, [isOpen, isTabActive, onClose]);
 
     // Reset search on modal close
     useEffect(() => {

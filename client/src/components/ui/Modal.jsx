@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
+import { useTabActive } from '../../context/TabActivityContext';
 
 const Modal = ({
     isOpen,
@@ -13,13 +14,17 @@ const Modal = ({
     className = "",
     bodyClassName = "px-3.5 sm:px-6 pt-3.5 sm:pt-6 pb-8 sm:pb-6"
 }) => {
+    const { isActive: isTabActive, isInsideWorkspaceTabs, portalContainer } = useTabActive();
     if (!isOpen) return null;
 
     const modalContent = (
-        <div className={`fixed inset-0 ${zIndex} flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-sm`}>
+        <div
+            aria-hidden={!isTabActive}
+            className={`fixed inset-0 ${zIndex} ${isTabActive ? 'flex' : 'hidden'} items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-sm`}
+        >
             <div 
-                style={{ maxHeight: '92vh' }}
-                className={`bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl w-full ${maxWidth} ${height} ${maxHeight} overflow-hidden animate-in slide-in-from-bottom-2 sm:zoom-in-95 duration-200 flex flex-col ${className}`}
+                style={{ maxHeight: isInsideWorkspaceTabs ? '100%' : '92vh' }}
+                className={`bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl w-full ${maxWidth} ${height} ${isInsideWorkspaceTabs ? 'max-h-full' : maxHeight} overflow-hidden animate-in slide-in-from-bottom-2 sm:zoom-in-95 duration-200 flex flex-col ${className}`}
             >
                 <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-slate-100 shrink-0 bg-slate-50/50">
                     <h3 className="text-sm sm:text-lg md:text-xl font-bold text-slate-900 leading-snug line-clamp-2 pr-2">{title}</h3>
@@ -34,7 +39,8 @@ const Modal = ({
         </div>
     );
 
-    return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
+    const target = (isInsideWorkspaceTabs && portalContainer) || (typeof document !== 'undefined' ? document.body : null);
+    return target ? createPortal(modalContent, target) : modalContent;
 };
 
 export default Modal;

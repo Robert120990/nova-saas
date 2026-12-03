@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import Money, { MoneyInput } from '../ui/Money';
 import AccountSelect from './AccountSelect';
 import AccountingAccountSearchModal from './AccountingAccountSearchModal';
+import { useTabActive } from '../../context/TabActivityContext';
 
 const compactInputCls = "w-full px-2 py-0.5 bg-white border border-slate-300 rounded text-[11px] font-semibold text-slate-800 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500/20 uppercase transition-all";
 
@@ -20,10 +21,12 @@ const CloseoutsEntriesTable = ({
     onGenerate,
     onClear
 }) => {
+    const { isActive: isTabActive } = useTabActive();
     const [newLine, setNewLine] = useState({ account_id: '', account_code: '', account_name: '', description: '', debit: 0, credit: 0 });
     const [f3Open, setF3Open] = useState(false);
 
     useEffect(() => {
+        if (!isTabActive) return undefined;
         const onKeyDown = (e) => {
             if (e.key !== 'F3') return;
             if (e.target?.dataset?.accountSelect === 'true') return;
@@ -32,7 +35,7 @@ const CloseoutsEntriesTable = ({
         };
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-    }, []);
+    }, [isTabActive]);
 
     const selectedNewAccount = useMemo(() => {
         const found = (Array.isArray(entryAccounts) ? entryAccounts : []).find(a => String(a.id) === String(newLine.account_id));

@@ -4,6 +4,7 @@ import axios from 'axios';
 import { Landmark, CheckSquare, BookmarkCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '../../../context/AuthContext';
+import { useDirtyTracker } from '../../../hooks/useDirtyTracker';
 import { unwrapList } from '../../../utils/apiUtils';
 import BankFilterBar from '../BankFilterBar';
 import BankChecksTable from '../BankChecksTable';
@@ -32,6 +33,7 @@ const AccountingBankTab = () => {
     // Modal state
     const [modalOpen, setModalOpen] = useState(false);
     const [previewData, setPreviewData] = useState(null);
+    useDirtyTracker('bank-entry-modal', Boolean(modalOpen && previewData));
 
     // 1. Fetch Chart of Accounts
     const { data: accounts = [] } = useQuery({

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import axios from 'axios';
 import { useAuth } from '../../context/AuthContext';
+import { useTabActive } from '../../context/TabActivityContext';
 import Money from '../ui/Money';
 import { 
     Store, 
@@ -17,6 +18,7 @@ import {
 
 export default function DashboardTienda() {
     const { user } = useAuth();
+    const { isActive: isTabActive } = useTabActive();
     const [period, setPeriod] = useState('month'); // 'today' | 'week' | 'month'
     const [forceKey, setForceKey] = useState(0);
 
@@ -32,7 +34,7 @@ export default function DashboardTienda() {
         staleTime: 60000,
         gcTime: 300000,
         refetchOnWindowFocus: false,
-        refetchInterval: 60000
+        refetchInterval: isTabActive ? 60000 : false
     });
 
     const { 

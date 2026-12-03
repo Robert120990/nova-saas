@@ -8,8 +8,10 @@ import {
 import { toast } from 'sonner';
 import { formatDateTime } from '../../utils/dateUtils';
 import GasFusionAgentFiles from './GasFusionAgentFiles';
+import { useTabActive } from '../../context/TabActivityContext';
 
 const GasFusionAgentModal = ({ isOpen, onClose, branch }) => {
+    const { isActive: isTabActive } = useTabActive();
     const [copiedKey, setCopiedKey] = useState(false);
     const [copiedCmd, setCopiedCmd] = useState(false);
     const [copiedPsUpdate, setCopiedPsUpdate] = useState(false);
@@ -31,8 +33,8 @@ const GasFusionAgentModal = ({ isOpen, onClose, branch }) => {
             });
             return res.data;
         },
-        enabled: isOpen && Boolean(branchId),
-        refetchInterval: isOpen ? 4000 : false
+        enabled: isOpen && isTabActive && Boolean(branchId),
+        refetchInterval: isOpen && isTabActive ? 4000 : false
     });
 
     if (!isOpen) return null;

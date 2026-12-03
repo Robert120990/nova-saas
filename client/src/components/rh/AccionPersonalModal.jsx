@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import Modal from '../ui/Modal';
 import EmployeeSearchModal from './EmployeeSearchModal';
+import { useTabActive } from '../../context/TabActivityContext';
 import { toast } from 'sonner';
 import {
     AlertTriangle, CheckSquare, Square, Search, Users, User,
@@ -30,6 +31,7 @@ const AccionPersonalModal = ({
     zIndex = "z-[60]"
 }) => {
     const queryClient = useQueryClient();
+    const { isActive: isTabActive } = useTabActive();
     const employeeInputRef = useRef(null);
 
     const [isEmpModalOpen, setIsEmpModalOpen] = useState(false);
@@ -149,15 +151,16 @@ const AccionPersonalModal = ({
 
     // F3 shortcut for employee search
     useEffect(() => {
+        if (!isOpen || !isTabActive || initialEmployee) return;
         const handleKeyDown = (e) => {
-            if (e.key === 'F3' && isOpen && !initialEmployee) {
+            if (e.key === 'F3') {
                 e.preventDefault();
                 setIsEmpModalOpen(true);
             }
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isOpen, initialEmployee]);
+    }, [isOpen, isTabActive, initialEmployee]);
 
     const toggleInfraccion = (item) => {
         setFormInfracciones(prev => {

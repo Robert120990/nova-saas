@@ -12,6 +12,7 @@ import { useDirtyTracker } from '../../../hooks/useDirtyTracker';
 import { getTodayString } from '../../../utils/dateUtils';
 import { unwrapList } from '../../../utils/apiUtils';
 import { useAuth } from '../../../context/AuthContext';
+import { useTabActive } from '../../../context/TabActivityContext';
 
 const KEY_LABELS = {
     CUENTA_CAJA: 'Caja General',
@@ -37,6 +38,7 @@ const KIND_LABELS = { ventas: 'Ventas', compras: 'Compras', cxc: 'CxC', cxp: 'Cx
 
 const AccountingGenerationTab = ({ kind, onBusyChange }) => {
     const { user } = useAuth();
+    const { isActive: isTabActive } = useTabActive();
     const companyId = user?.company_id;
     const headers = { 'x-company-id': companyId };
     const queryClient = useQueryClient();
@@ -51,7 +53,7 @@ const AccountingGenerationTab = ({ kind, onBusyChange }) => {
     useEffect(() => { setPreviewData(null); setLines([]); setF3LineIdx(null); }, [kind, companyId]);
 
     useEffect(() => {
-        if (!lines.length) return;
+        if (!isTabActive || !lines.length) return undefined;
         const onKeyDown = (e) => {
             if (e.key !== 'F3') return;
             if (e.target?.dataset?.accountSelect === 'true') return;
@@ -61,7 +63,7 @@ const AccountingGenerationTab = ({ kind, onBusyChange }) => {
         };
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-    }, [lines]);
+    }, [isTabActive, lines]);
 
     useDirtyTracker('generar', lines.length > 0 && !!previewData && !previewData.already_generated);
 

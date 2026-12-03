@@ -30,9 +30,11 @@ import Pagination from '../components/ui/Pagination';
 import ProductSearchModal from '../components/products/ProductSearchModal';
 
 import { useAuth } from '../context/AuthContext';
+import { useTabActive } from '../context/TabActivityContext';
 import { useDirtyTracker } from '../hooks/useDirtyTracker';
 const Transfers = () => {
     const { user } = useAuth();
+    const { isActive: isTabActive } = useTabActive();
     const queryClient = useQueryClient();
     const confirm = useConfirm();
     const [activeTab, setActiveTab] = useState('historial');
@@ -144,6 +146,7 @@ const Transfers = () => {
 
     // Keyboard Shortcuts
     useEffect(() => {
+        if (!isTabActive) return undefined;
         const handleKeyDown = (e) => {
             if (activeTab === 'nuevo' && e.key === 'F3') {
                 e.preventDefault();
@@ -152,7 +155,7 @@ const Transfers = () => {
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [activeTab]);
+    }, [isTabActive, activeTab]);
 
     const handleBarcodeSubmit = async (e) => {
         if (e.key === 'Enter') {

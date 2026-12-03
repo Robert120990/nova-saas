@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import axios from 'axios';
+import { useTabActive } from '../../context/TabActivityContext';
 import { 
     Server, 
     Cpu, 
@@ -25,6 +26,7 @@ function formatUptime(seconds) {
 }
 
 export default function DashboardServer() {
+    const { isActive: isTabActive } = useTabActive();
     const [forceKey, setForceKey] = useState(0);
 
     const { data: serverData, isLoading, isFetching } = useQuery({
@@ -38,7 +40,7 @@ export default function DashboardServer() {
         staleTime: 10000,
         gcTime: 60000,
         refetchOnWindowFocus: false,
-        refetchInterval: 15000 // Refresca cada 15 segundos para telemetría en vivo
+        refetchInterval: isTabActive ? 15000 : false // Refresca cada 15 segundos para telemetría en vivo
     });
 
     const { 

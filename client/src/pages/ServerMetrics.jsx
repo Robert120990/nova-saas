@@ -18,6 +18,7 @@ import {
     GitBranch,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { useTabActive } from '../context/TabActivityContext';
 
 const REFRESH_INTERVALS = [
     { label: '3 seg', value: 3000 },
@@ -42,6 +43,7 @@ function formatDuration(seconds) {
 }
 
 export default function ServerMetrics() {
+    const { isActive: isTabActive } = useTabActive();
     const [refreshInterval, setRefreshInterval] = useState(5000);
     const [isRestartingDte, setIsRestartingDte] = useState(false);
     const [showRestartConfirm, setShowRestartConfirm] = useState(false);
@@ -79,7 +81,7 @@ export default function ServerMetrics() {
             const res = await axios.get('/api/system/metrics');
             return res.data;
         },
-        refetchInterval: refreshInterval > 0 ? refreshInterval : false,
+        refetchInterval: isTabActive && refreshInterval > 0 ? refreshInterval : false,
         refetchIntervalInBackground: false,
     });
 

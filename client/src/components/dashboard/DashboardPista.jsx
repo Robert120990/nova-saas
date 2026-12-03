@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import axios from 'axios';
 import { useAuth } from '../../context/AuthContext';
+import { useTabActive } from '../../context/TabActivityContext';
 import Money from '../ui/Money';
 import { 
     Fuel, 
@@ -65,6 +66,7 @@ function getTankFuelDisplay(tank) {
 
 export default function DashboardPista() {
     const { user } = useAuth();
+    const { isActive: isTabActive } = useTabActive();
     const [balanceTab, setBalanceTab] = useState('trupput'); // 'trupput' | 'advances' | 'credits'
     const [forceKey, setForceKey] = useState(0);
 
@@ -80,7 +82,7 @@ export default function DashboardPista() {
         staleTime: 60000,
         gcTime: 300000,
         refetchOnWindowFocus: false,
-        refetchInterval: 30000 // Refresca cada 30 segundos en pista
+        refetchInterval: isTabActive ? 30000 : false // Refresca cada 30 segundos en pista
     });
 
     const { 

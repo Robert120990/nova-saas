@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { X, AlertTriangle, Lock } from 'lucide-react';
 import Money from '../../ui/Money';
 import { formatDate } from '../../../utils/dateUtils';
@@ -34,33 +34,59 @@ const BankEntryModal = ({
         return map;
     }, [selectableAccounts]);
 
+    const initializedPreviewRef = useRef(null);
+    const accountsMapRef = useRef(accountsMap);
+    accountsMapRef.current = accountsMap;
+    const entryTypesRef = useRef(entryTypes);
+    entryTypesRef.current = entryTypes;
+
     useEffect(() => {
-        if (previewData) {
-            const defaultDesc = (previewData.description || '').toUpperCase();
-            const defaultDetallar = previewData.detallar_iva !== undefined
-                ? Boolean(previewData.detallar_iva)
-                : (previewData.type === 'cheque' && !previewData.is_remesa);
-            setDetallarIva(defaultDetallar);
-            setTaxDetailMode(previewData.tax_detail_mode || 'none');
-            const availableTypes = Array.isArray(entryTypes) && entryTypes.length > 0 ? entryTypes : (previewData.entry_types || []);
+        if (!previewData) {
+            initializedPreviewRef.current = null;
+            return;
+        }
+        if (initializedPreviewRef.current === previewData) return;
+        initializedPreviewRef.current = previewData;
+
+        const currentAccountsMap = accountsMapRef.current;
+        const currentEntryTypes = entryTypesRef.current;
+        const defaultDesc = (previewData.description || '').toUpperCase();
+        const defaultDetallar = previewData.detallar_iva !== undefined
+            ? Boolean(previewData.detallar_iva)
+            : (previewData.type === 'cheque' && !previewData.is_remesa);
+        setDetallarIva(defaultDetallar);
+        setTaxDetailMode(previewData.tax_detail_mode || 'none');
+        const availableTypes = Array.isArray(currentEntryTypes) && currentEntryTypes.length > 0 ? currentEntryTypes : (previewData.entry_types || []);
+        const initialType = previewData.entry_type_id
+            ? availableTypes.find(t => t.id === previewData.entry_type_id)
+            : (previewData.entry_type_code ? availableTypes.find(t => t.code === previewData.entry_type_code) : null);
+        setEntryTypeId(initialType ? String(initialType.id) : (previewData.entry_type_id ? String(previewData.entry_type_id) : ''));
+        setLines((previewData.lines || []).map((l, idx) => {
+            const acc = currentAccountsMap.get(String(l.account_id));
+            return {
+                id: idx + 1,
+                account_id: l.account_id ? String(l.account_id) : '',
+                account_name: l.account_name || acc?.name || '',
+                description: (l.description || defaultDesc).toUpperCase(),
+                debit: round2(l.debit || 0),
+                credit: round2(l.credit || 0)
+            };
+        }));
+        setNewLine({ account_id: '', description: defaultDesc, debit: 0, credit: 0 });
+    }, [previewData]);
+
+    useEffect(() => {
+        if (!previewData) return;
+        const availableTypes = Array.isArray(entryTypes) && entryTypes.length > 0 ? entryTypes : (previewData.entry_types || []);
+        if (availableTypes.length === 0) return;
+        setEntryTypeId((prev) => {
+            if (prev) return prev;
             const initialType = previewData.entry_type_id
                 ? availableTypes.find(t => t.id === previewData.entry_type_id)
                 : (previewData.entry_type_code ? availableTypes.find(t => t.code === previewData.entry_type_code) : null);
-            setEntryTypeId(initialType ? String(initialType.id) : (previewData.entry_type_id ? String(previewData.entry_type_id) : ''));
-            setLines((previewData.lines || []).map((l, idx) => {
-                const acc = accountsMap.get(String(l.account_id));
-                return {
-                    id: idx + 1,
-                    account_id: l.account_id ? String(l.account_id) : '',
-                    account_name: l.account_name || acc?.name || '',
-                    description: (l.description || defaultDesc).toUpperCase(),
-                    debit: round2(l.debit || 0),
-                    credit: round2(l.credit || 0)
-                };
-            }));
-            setNewLine({ account_id: '', description: defaultDesc, debit: 0, credit: 0 });
-        }
-    }, [previewData, accountsMap, entryTypes]);
+            return initialType ? String(initialType.id) : (previewData.entry_type_id ? String(previewData.entry_type_id) : '');
+        });
+    }, [previewData, entryTypes]);
 
     const handleToggleIva = useCallback((checked) => {
         setDetallarIva(checked);

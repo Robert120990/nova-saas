@@ -5,6 +5,7 @@ import axios from 'axios';
 import Table from '../../components/ui/Table';
 import Pagination from '../../components/ui/Pagination';
 import { useConfirm } from '../../context/ConfirmContext';
+import { useTabActive } from '../../context/TabActivityContext';
 import { toast } from 'sonner';
 import {
     Plus, Edit, Trash2, Search, FileSignature, FileText,
@@ -29,6 +30,7 @@ const fmtDate = (val) => {
 const AccionesPersonal = () => {
     const queryClient = useQueryClient();
     const confirm = useConfirm();
+    const { isActive: isTabActive } = useTabActive();
     const [searchParams] = useSearchParams();
 
     const [isModalOpen, setIsModalOpen] = useState(false);
@@ -44,6 +46,7 @@ const AccionesPersonal = () => {
 
     // Support query param navigation (e.g. from other pages)
     useEffect(() => {
+        if (!isTabActive) return;
         const empId = searchParams.get('empleado_id');
         const isNuevo = searchParams.get('nuevo') === '1';
         if (empId) {
@@ -62,7 +65,7 @@ const AccionesPersonal = () => {
                 console.error('Error fetching employee from params:', err);
             });
         }
-    }, [searchParams]);
+    }, [isTabActive, searchParams]);
 
     useEffect(() => {
         const timer = setTimeout(() => { setDebouncedSearch(searchTerm); setPage(1); }, 400);
