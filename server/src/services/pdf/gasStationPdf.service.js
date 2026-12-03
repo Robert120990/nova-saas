@@ -61,7 +61,7 @@ const generateCloseoutDetailPDF = async (data) => {
             const align = c.align || (c.format === 'money' || c.format === 'qty' ? 'right' : c.format === 'date' ? 'center' : 'left');
             const padX = align === 'right' ? x : x + 2;
             const w = align === 'right' ? c.w - 2 : c.w - 4;
-            doc.text(c.label, padX, y + 3, { width: w, align });
+            doc.text(c.label, padX, y + 3, { width: w, align, lineBreak: false });
             x += c.w;
         });
         doc.strokeColor('#cbd5e1').lineWidth(0.5).moveTo(startX, y + 14).lineTo(startX + pageW, y + 14).stroke();
