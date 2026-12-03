@@ -60,6 +60,9 @@ import PosPrinterConfigModal from '../components/pos/PosPrinterConfigModal';
 
 import { isPromoApplicableNow, computePromotionDiscount } from '../utils/posCalculations';
 
+// Tipos de DTE que requieren seleccionar primero al cliente/contribuyente antes de agregar ítems
+const DTE_TYPES_FOCUS_CUSTOMER = new Set(['03', '05', '07', '11']);
+
 const SalesTerminal = () => {
     const navigate = useNavigate();
     const queryClient = useQueryClient();
@@ -309,6 +312,7 @@ const SalesTerminal = () => {
     });
 
     // Refs for Keyboard Navigation
+    const customerSelectRef = useRef(null);
     const barcodeInputRef = useRef(null);
     const qtyInputRef = useRef(null);
     const priceInputRef = useRef(null);
@@ -316,6 +320,44 @@ const SalesTerminal = () => {
     const barcodeLookupInFlightRef = useRef(false);
     const scanEntryRef = useRef(null);
     const quickAddFocusRef = useRef(false);
+    const posFocusTimerRef = useRef(null);
+    const latestTipoDteRef = useRef(tipoDte);
+    latestTipoDteRef.current = tipoDte;
+    const latestCustomerIdRef = useRef(customerId);
+    latestCustomerIdRef.current = customerId;
+    const latestCartLengthRef = useRef(cart.length);
+    latestCartLengthRef.current = cart.length;
+
+    const schedulePosFocus = useCallback((target, delay = 50) => {
+        if (posFocusTimerRef.current) {
+            clearTimeout(posFocusTimerRef.current);
+            posFocusTimerRef.current = null;
+        }
+        const applyFocus = () => {
+            if (target === 'customer') {
+                customerSelectRef.current?.focus();
+            } else {
+                barcodeInputRef.current?.focus();
+            }
+        };
+        if (delay <= 0) {
+            applyFocus();
+            return;
+        }
+        posFocusTimerRef.current = setTimeout(() => {
+            posFocusTimerRef.current = null;
+            applyFocus();
+        }, delay);
+    }, []);
+
+    useEffect(() => {
+        return () => {
+            if (posFocusTimerRef.current) {
+                clearTimeout(posFocusTimerRef.current);
+                posFocusTimerRef.current = null;
+            }
+        };
+    }, []);
 
     useDirtyTracker('terminal', Array.isArray(cart) && cart.length > 0);
 
@@ -1136,6 +1178,7 @@ const SalesTerminal = () => {
 
     const handleCustomerSelect = (value, option) => {
         setCustomerId(value);
+        latestCustomerIdRef.current = value;
         setCustomerExemptOverride(null);
         if (option) {
             setCustomersCache(prev => ({ ...prev, [option.id]: option }));
@@ -1149,6 +1192,26 @@ const SalesTerminal = () => {
                     toast.warning(`El cliente "${cust.nombre}" no tiene ${missing.join(', ')}. Complételos para facturar.`);
                 }
             }
+            if (isPosReady) {
+                // Trasladar el foco de inmediato antes de desmontar el portal del selector y reforzar tras el re-render
+                barcodeInputRef.current?.focus();
+                schedulePosFocus('barcode', 40);
+            }
+        } else if (isPosReady) {
+            schedulePosFocus(
+                DTE_TYPES_FOCUS_CUSTOMER.has(latestTipoDteRef.current) ? 'customer' : 'barcode',
+                40
+            );
+        }
+    };
+
+    const handleTipoDteChange = (nextTipoDte) => {
+        setTipoDte(nextTipoDte);
+        latestTipoDteRef.current = nextTipoDte;
+        if (DTE_TYPES_FOCUS_CUSTOMER.has(nextTipoDte) && !latestCustomerIdRef.current) {
+            schedulePosFocus('customer', 50);
+        } else {
+            schedulePosFocus('barcode', 50);
         }
     };
 
@@ -1289,6 +1352,7 @@ const SalesTerminal = () => {
                 res = await axios.post('/api/customers', data);
                 toast.success('Cliente registrado');
                 setCustomerId(res.data.id); // Auto-select new customer
+                latestCustomerIdRef.current = res.data.id;
                 setCustomersCache(prev => ({ ...prev, [res.data.id]: res.data }));
             }
             queryClient.invalidateQueries({ queryKey: ['customers'] });
@@ -1404,23 +1468,32 @@ const SalesTerminal = () => {
         isLotModalOpen || 
         isRemisionesModalOpen || 
         isSuccessModalOpen || 
+        isPrinterConfigModalOpen ||
         isGeneralDiscountModalOpen || 
         selectedDiscountItem
     );
 
-    // Auto-focus barcode input when starting POS or returning to POS without modals open
+    const isPosReady = activeView === 'pos' && !isAnyModalOpen && (!sellerSession || (!isLoadingShift && Boolean(currentShift)));
+
+    // Auto-focus Cliente (03/05/07/11 sin cliente) o Código (01/04 o con cliente ya seleccionado) al iniciar/volver al POS
     useEffect(() => {
-        if (activeView === 'pos' && !isAnyModalOpen) {
-            if (quickAddFocusRef.current) {
-                quickAddFocusRef.current = false;
-                return;
-            }
-            const timer = setTimeout(() => {
-                barcodeInputRef.current?.focus();
-            }, 300);
-            return () => clearTimeout(timer);
+        if (!isPosReady) return undefined;
+        if (quickAddFocusRef.current) {
+            quickAddFocusRef.current = false;
+            return undefined;
         }
-    }, [activeView, isAnyModalOpen]);
+        const shouldFocusCustomer =
+            DTE_TYPES_FOCUS_CUSTOMER.has(latestTipoDteRef.current) &&
+            !latestCustomerIdRef.current &&
+            latestCartLengthRef.current === 0;
+        schedulePosFocus(shouldFocusCustomer ? 'customer' : 'barcode', 120);
+        return () => {
+            if (posFocusTimerRef.current) {
+                clearTimeout(posFocusTimerRef.current);
+                posFocusTimerRef.current = null;
+            }
+        };
+    }, [isPosReady, schedulePosFocus]);
 
     // Check shift status on mount or when seller session changes
     useEffect(() => {
@@ -3157,6 +3230,7 @@ const SalesTerminal = () => {
                             </div>
                             <div className="relative">
                                 <SearchableSelect 
+                                    ref={customerSelectRef}
                                     loadOptions={loadCustomersOptions}
                                     value={customerId}
                                     onChange={(e, opt) => handleCustomerSelect(e.target.value, opt)}
@@ -3289,7 +3363,10 @@ const SalesTerminal = () => {
                                         <SearchableSelect
                                             options={customerBranchOptions}
                                             value={customerBranchId ? String(customerBranchId) : ''}
-                                            onChange={(e) => setCustomerBranchId(e.target.value || '')}
+                                            onChange={(e) => {
+                                                setCustomerBranchId(e.target.value || '');
+                                                schedulePosFocus('barcode', 40);
+                                            }}
                                             placeholder="Principal (Buscar sucursal...)"
                                             valueKey="id"
                                             labelKey="label"
@@ -3373,7 +3450,7 @@ const SalesTerminal = () => {
                                 </div>
                                 <select 
                                     value={tipoDte}
-                                    onChange={(e) => setTipoDte(e.target.value)}
+                                    onChange={(e) => handleTipoDteChange(e.target.value)}
                                     className="w-full px-4 py-2.5 bg-slate-50 hover:bg-slate-100/70 border border-slate-100 rounded-2xl text-sm font-bold outline-none focus:ring-4 focus:ring-indigo-500/5 focus:border-indigo-400 appearance-none transition-all cursor-pointer"
                                 >
                                     <option value="01">Factura (01)</option>

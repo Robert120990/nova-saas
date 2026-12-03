@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useCallback, forwardRef, useImperativeHandle } from 'react';
 import { createPortal } from 'react-dom';
 import { Search, ChevronDown, Check, X, Loader2 } from 'lucide-react';
 import { matchScore } from '../../utils/fuzzySearch';
@@ -16,7 +16,7 @@ import HighlightedText from './HighlightedText';
  * `dropdownWidth` (px) hace el panel más ancho que el campo y lo posiciona con `fixed`
  * para evitar recortes por contenedores con overflow.
  */
-const SearchableSelect = ({
+const SearchableSelect = forwardRef(({
     options = [],
     value,
     onChange,
@@ -42,7 +42,7 @@ const SearchableSelect = ({
     onSelect = null,
     onPressEnter = null,
     className = ''
-}) => {
+}, ref) => {
     const canClear = Boolean(isClearable || allowClear);
     const [isOpen, setIsOpen] = useState(false);
     const [search, setSearch] = useState('');
@@ -261,6 +261,29 @@ const SearchableSelect = ({
         }
     }, [dropdownWidth]);
 
+    useImperativeHandle(ref, () => ({
+        focus: () => {
+            triggerRef.current?.focus();
+        },
+        open: () => {
+            if (disabled) return;
+            setIsOpen(true);
+            setSearch('');
+            setFocusIdx(-1);
+            if (loadOptionsRef.current) {
+                skipDebounceRef.current = true;
+                loadRemotePage('', 1, false);
+            }
+            setPanelPos(computePanelPos());
+            setTimeout(() => {
+                searchInputRef.current?.focus();
+            }, 40);
+        },
+        close: () => {
+            setIsOpen(false);
+        }
+    }), [disabled, computePanelPos, loadRemotePage]);
+
     useEffect(() => {
         const handleClickOutside = (event) => {
             const inContainer = containerRef.current && containerRef.current.contains(event.target);
@@ -380,6 +403,7 @@ const SearchableSelect = ({
             // Permitir desplegar con teclado sin hacer clic: Flecha Abajo, Arriba, F4, Alt+Abajo o Espacio
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'F4' || (e.altKey && e.key === 'ArrowDown') || e.key === ' ') {
                 e.preventDefault();
+                e.stopPropagation();
                 toggleOpen();
                 return;
             }
@@ -414,7 +438,10 @@ const SearchableSelect = ({
         }
         switch (e.key) {
             case 'Escape':
+                e.preventDefault();
+                e.stopPropagation();
                 setIsOpen(false);
+                triggerRef.current?.focus();
                 break;
             case 'ArrowDown':
                 e.preventDefault();
@@ -426,6 +453,7 @@ const SearchableSelect = ({
                 break;
             case 'Enter':
                 e.preventDefault();
+                e.stopPropagation();
                 if (loadOptions && (remoteLoading || search !== lastLoadedSearchRef.current)) {
                     if (debounceTimerRef.current) {
                         clearTimeout(debounceTimerRef.current);
@@ -444,6 +472,15 @@ const SearchableSelect = ({
                 break;
             case 'Tab':
                 setIsOpen(false);
+                triggerRef.current?.focus();
+                break;
+            default:
+                if (e.target === triggerRef.current && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+                    e.preventDefault();
+                    const char = e.key.toUpperCase();
+                    setSearch(prev => `${prev}${char}`);
+                    searchInputRef.current?.focus();
+                }
                 break;
         }
     };
@@ -722,6 +759,8 @@ const SearchableSelect = ({
             <input type="hidden" name={name} value={rawValue || ''} />
         </div>
     );
-};
+});
+
+SearchableSelect.displayName = 'SearchableSelect';
 
 export default SearchableSelect;
