@@ -16,7 +16,7 @@ import { downloadCloseoutPdf } from '../utils/closeoutPdf';
 import Money from '../components/ui/Money';
 import { useDirtyTracker } from '../hooks/useDirtyTracker';
 import * as XLSX from 'xlsx';
-import { getTodayString } from '../utils/dateUtils';
+import { getTodayString, formatTime } from '../utils/dateUtils';
 import { unwrapList } from '../utils/apiUtils';
 import {
     GasNozzleAssignModal,
@@ -2120,6 +2120,7 @@ const GasCloseout = () => {
         const branchName = user?.branch_name || '';
         const cuentaBancaria = gasSettings?.cuenta_bancaria_pista || '';
         const barcodeValue = `${remesa.codigo || remesa.id}|${remesa.id}`;
+        const horaImpresion = formatTime(new Date());
         const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Remesa</title>
 <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3/dist/JsBarcode.all.min.js"></script>
 <style>
@@ -2159,6 +2160,10 @@ const GasCloseout = () => {
     <div class="row">
         <span class="lbl">Fecha</span>
         <span class="val">${fechaTurno || '—'}</span>
+    </div>
+    <div class="row">
+        <span class="lbl">Hora Impresión</span>
+        <span class="val">${horaImpresion || '—'}</span>
     </div>
     <div class="row">
         <span class="lbl">Despachador</span>
