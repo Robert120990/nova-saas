@@ -90,11 +90,13 @@ const Layout = () => {
                             <main
                                 ref={mainRef}
                                 id="main-scroll-container"
-                                className="flex-1 min-h-0 min-w-0 overflow-y-auto p-3 sm:p-6 md:p-8 touch-pan-y"
-                                style={{ WebkitOverflowScrolling: 'touch' }}
+                                className={workspaceTabsEnabled
+                                    ? 'flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden'
+                                    : 'flex-1 min-h-0 min-w-0 overflow-y-auto p-3 sm:p-6 md:p-8 touch-pan-y'}
+                                style={workspaceTabsEnabled ? undefined : { WebkitOverflowScrolling: 'touch' }}
                             >
                                 {workspaceTabsEnabled ? (
-                                    <WorkspaceTabViewport scrollContainerRef={mainRef} />
+                                    <WorkspaceTabViewport />
                                 ) : (
                                     <div className="max-w-7xl mx-auto min-h-0" key={`${user?.id}:${user?.company_id}:${user?.branch_id}:${location.pathname}`}>
                                         <ErrorBoundary showDetails>

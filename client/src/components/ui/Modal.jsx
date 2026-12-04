@@ -14,13 +14,14 @@ const Modal = ({
     className = "",
     bodyClassName = "px-3.5 sm:px-6 pt-3.5 sm:pt-6 pb-8 sm:pb-6"
 }) => {
-    const { isActive: isTabActive, isInsideWorkspaceTabs, portalContainer } = useTabActive();
+    const { isActive: isTabActive, isVisible: isTabVisible, isInsideWorkspaceTabs, portalContainer } = useTabActive();
+    const visible = isTabVisible !== undefined ? isTabVisible : isTabActive;
     if (!isOpen) return null;
 
     const modalContent = (
         <div
-            aria-hidden={!isTabActive}
-            className={`fixed inset-0 ${zIndex} ${isTabActive ? 'flex' : 'hidden'} items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-sm`}
+            aria-hidden={!visible}
+            className={`fixed inset-0 ${zIndex} ${visible ? 'flex' : 'hidden'} items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-sm`}
         >
             <div 
                 style={{ maxHeight: isInsideWorkspaceTabs ? '100%' : '92vh' }}

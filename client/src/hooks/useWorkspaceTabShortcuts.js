@@ -24,6 +24,8 @@ export function useWorkspaceTabShortcuts({
     activateAdjacentTab,
     closeActiveTab,
     reloadActiveTab,
+    toggleSplitScreen,
+    toggleFocusedPane,
     setShowAltHints,
 }) {
     const altTimerRef = useRef(null);
@@ -35,6 +37,8 @@ export function useWorkspaceTabShortcuts({
         activateAdjacentTab,
         closeActiveTab,
         reloadActiveTab,
+        toggleSplitScreen,
+        toggleFocusedPane,
         setShowAltHints,
     };
 
@@ -146,6 +150,24 @@ export function useWorkspaceTabShortcuts({
                 e.stopPropagation();
                 clearAltHint();
                 actionsRef.current.reloadActiveTab?.();
+                return;
+            }
+
+            // Alt + S -> Activar o salir de Pantalla Dividida (Split Screen)
+            if (!e.shiftKey && e.code === 'KeyS') {
+                e.preventDefault();
+                e.stopPropagation();
+                clearAltHint();
+                actionsRef.current.toggleSplitScreen?.();
+                return;
+            }
+
+            // Alt + X -> Alternar foco entre panel izquierdo y derecho en Split Screen
+            if (!e.shiftKey && e.code === 'KeyX') {
+                e.preventDefault();
+                e.stopPropagation();
+                clearAltHint();
+                actionsRef.current.toggleFocusedPane?.();
             }
         };
 

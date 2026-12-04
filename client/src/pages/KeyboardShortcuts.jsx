@@ -405,6 +405,34 @@ const SHORTCUTS = [
         description: 'Alt + W cierra la pestaña activa (solicitando confirmación si tiene cambios sin guardar) y Alt + R recarga limpiamente solo esa pestaña.',
         instructions: 'También puedes cerrar cualquier pestaña con clic central (rueda del ratón) o acceder a Fijar/Recargar/Cerrar otras con clic derecho sobre la pestaña.',
         tags: ['pestañas', 'tabs', 'alt w', 'alt r', 'cerrar', 'recargar', 'fijar']
+    },
+    {
+        id: 'global-workspace-tabs-split',
+        keys: ['Alt', 'S'],
+        category: 'global',
+        isSecret: false,
+        badgeType: 'fast',
+        badgeLabel: '🗂️ Split Screen',
+        title: 'Activar o Salir de Pantalla Dividida (Split Screen)',
+        module: 'Navegación por Pestañas (por usuario)',
+        path: 'En cualquier pantalla (Escritorio)',
+        description: 'Divide el área de trabajo en dos paneles paralelos con separador central redimensionable (28%–72%, doble clic para 50/50) y selector rápido estilo navegador.',
+        instructions: 'Presiona Alt izquierdo + S (o usa el botón de dos columnas en la barra de pestañas, o clic derecho sobre una pestaña -> Abrir en pantalla dividida) para trabajar con dos pantallas a la vez sin perder el estado de formularios ni carritos.',
+        tags: ['pestañas', 'tabs', 'split screen', 'pantalla dividida', 'alt s', 'paralelo']
+    },
+    {
+        id: 'global-workspace-tabs-split-focus',
+        keys: ['Alt', 'X'],
+        category: 'global',
+        isSecret: false,
+        badgeType: 'nav',
+        badgeLabel: '🗂️ Split Screen',
+        title: 'Cambiar Foco entre Panel Izquierdo y Derecho (Split Screen)',
+        module: 'Navegación por Pestañas (por usuario)',
+        path: 'Pantalla Dividida (Escritorio)',
+        description: 'Alterna qué panel está marcado como ACTIVO en Pantalla Dividida. Todos los comandos (F3, F4, F8, F9, F10, Esc, Alt+W, Alt+R) actúan únicamente en el panel activo.',
+        instructions: 'Haz clic en cualquier parte de un panel o presiona Alt izquierdo + X para mover el foco (● ACTIVO). Los modales como F3 se abren contenidos dentro de su propio panel sin bloquear el otro lado.',
+        tags: ['pestañas', 'tabs', 'split screen', 'pantalla dividida', 'alt x', 'foco', 'f3', 'f10']
     }
 ];
 

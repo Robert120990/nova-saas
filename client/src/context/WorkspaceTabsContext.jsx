@@ -25,6 +25,14 @@ import {
 
 const WorkspaceTabsContext = createContext(null);
 
+const DEFAULT_SPLIT_STATE = {
+    enabled: false,
+    leftTabId: null,
+    rightTabId: null,
+    focusedPane: 'left',
+    ratio: 50,
+};
+
 export const WorkspaceTabsProvider = ({ enabled = false, portalContainer = null, children }) => {
     const { user } = useAuth();
     const location = useLocation();
@@ -38,16 +46,24 @@ export const WorkspaceTabsProvider = ({ enabled = false, portalContainer = null,
     const contextKey = user ? `${user.id}:${user.company_id || 0}:${user.branch_id || 0}` : 'anon';
 
     const [tabs, setTabs] = useState([]);
+    const [split, setSplit] = useState(DEFAULT_SPLIT_STATE);
     const [hydratedContextKey, setHydratedContextKey] = useState(null);
     const [showAltHints, setShowAltHints] = useState(false);
     const [dirtyVersion, setDirtyVersion] = useState(0);
 
     const tabsRef = useRef(tabs);
     tabsRef.current = tabs;
+    const splitRef = useRef(split);
+    splitRef.current = split;
     const historyStackRef = useRef([]);
     const lastHiddenAtRef = useRef(new Map());
     const prevActiveRef = useRef(null);
     const hydratedContextRef = useRef(null);
+    const switchingFocusRef = useRef(false);
+
+    const focusedTabId = split.enabled
+        ? (split.focusedPane === 'right' ? split.rightTabId : split.leftTabId)
+        : activeTabId;
 
     // Suscribirse a cambios de dirtyState para actualizar los indicadores visuales en la barra
     useEffect(() => {
@@ -77,6 +93,8 @@ export const WorkspaceTabsProvider = ({ enabled = false, portalContainer = null,
             historyStackRef.current = [];
             lastHiddenAtRef.current.clear();
             prevActiveRef.current = null;
+            switchingFocusRef.current = false;
+            setSplit(DEFAULT_SPLIT_STATE);
             setTabs([]);
             return;
         }
@@ -90,6 +108,8 @@ export const WorkspaceTabsProvider = ({ enabled = false, portalContainer = null,
         setHydratedContextKey(contextKey);
         lastHiddenAtRef.current.clear();
         prevActiveRef.current = activeTabId;
+        switchingFocusRef.current = false;
+        setSplit(DEFAULT_SPLIT_STATE);
 
         const storageKey = getTabsStorageKey(user);
         let restored = [];
@@ -169,6 +189,8 @@ export const WorkspaceTabsProvider = ({ enabled = false, portalContainer = null,
         if (!enabled || !user?.id || hydratedContextRef.current !== contextKey) return;
 
         const prevId = prevActiveRef.current;
+        const isFocusSync = switchingFocusRef.current;
+        switchingFocusRef.current = false;
         if (prevId && prevId !== activeTabId) {
             lastHiddenAtRef.current.set(prevId, Date.now());
             const hiddenSince = lastHiddenAtRef.current.get(activeTabId);
@@ -183,6 +205,28 @@ export const WorkspaceTabsProvider = ({ enabled = false, portalContainer = null,
             ...historyStackRef.current.filter((id) => id !== activeTabId),
             activeTabId,
         ];
+
+        // Sincronizar panel enfocado en modo Pantalla Dividida al navegar desde Sidebar o Ctrl+K
+        if (splitRef.current.enabled && !isFocusSync) {
+            setSplit((prev) => {
+                if (!prev.enabled) return prev;
+                if (activeTabId === prev.leftTabId) {
+                    return prev.focusedPane === 'left' ? prev : { ...prev, focusedPane: 'left' };
+                }
+                if (activeTabId === prev.rightTabId) {
+                    return prev.focusedPane === 'right' ? prev : { ...prev, focusedPane: 'right' };
+                }
+                const targetPane = !prev.rightTabId
+                    ? 'right'
+                    : (!prev.leftTabId ? 'left' : prev.focusedPane);
+                return {
+                    ...prev,
+                    leftTabId: targetPane === 'left' ? activeTabId : prev.leftTabId,
+                    rightTabId: targetPane === 'right' ? activeTabId : prev.rightTabId,
+                    focusedPane: targetPane,
+                };
+            });
+        }
 
         setTabs((prev) => {
             const existsIdx = prev.findIndex((t) => t.id === activeTabId);
@@ -241,13 +285,168 @@ export const WorkspaceTabsProvider = ({ enabled = false, portalContainer = null,
         }
     }, [enabled, tabs, contextKey, user]);
 
+    const syncRouteToTab = useCallback((tabId, replace = true) => {
+        if (!tabId) return;
+        const target = tabsRef.current.find((t) => t.id === tabId);
+        const dest = target?.fullPath || tabId;
+        if (normalizeTabId(dest) === activeTabId && dest === currentFullPath) return;
+        switchingFocusRef.current = true;
+        navigate(dest, { replace });
+    }, [activeTabId, currentFullPath, navigate]);
+
+    const focusSplitPane = useCallback((side) => {
+        const cur = splitRef.current;
+        if (!cur.enabled || (side !== 'left' && side !== 'right')) return;
+        if (cur.focusedPane !== side) {
+            setSplit((prev) => (prev.enabled ? { ...prev, focusedPane: side } : prev));
+        }
+        const targetTabId = side === 'right' ? cur.rightTabId : cur.leftTabId;
+        if (targetTabId) {
+            syncRouteToTab(targetTabId, true);
+        }
+    }, [syncRouteToTab]);
+
+    const toggleFocusedPane = useCallback(() => {
+        const cur = splitRef.current;
+        if (!cur.enabled) return;
+        focusSplitPane(cur.focusedPane === 'left' ? 'right' : 'left');
+    }, [focusSplitPane]);
+
+    const openTabInSplit = useCallback((tabIdOrPath, side = 'right') => {
+        const targetTabId = normalizeTabId(tabIdOrPath);
+        if (!targetTabId) return;
+        const cur = splitRef.current;
+        const existingTab = tabsRef.current.find((t) => t.id === targetTabId);
+        const navDest = (tabIdOrPath && tabIdOrPath !== targetTabId)
+            ? tabIdOrPath
+            : (existingTab?.fullPath || targetTabId);
+
+        if (!cur.enabled) {
+            if (targetTabId === activeTabId) {
+                setSplit({
+                    enabled: true,
+                    leftTabId: activeTabId,
+                    rightTabId: null,
+                    focusedPane: 'right',
+                    ratio: cur.ratio || 50,
+                });
+                return;
+            }
+            setSplit({
+                enabled: true,
+                leftTabId: side === 'right' ? activeTabId : targetTabId,
+                rightTabId: side === 'right' ? targetTabId : activeTabId,
+                focusedPane: side,
+                ratio: cur.ratio || 50,
+            });
+            if (normalizeTabId(navDest) !== activeTabId || navDest !== currentFullPath) {
+                navigate(navDest);
+            }
+            return;
+        }
+
+        const otherSide = side === 'right' ? 'left' : 'right';
+        const otherTabId = otherSide === 'left' ? cur.leftTabId : cur.rightTabId;
+        if (otherTabId === targetTabId) {
+            focusSplitPane(otherSide);
+            return;
+        }
+
+        setSplit((prev) => ({
+            ...prev,
+            enabled: true,
+            leftTabId: side === 'left' ? targetTabId : prev.leftTabId,
+            rightTabId: side === 'right' ? targetTabId : prev.rightTabId,
+            focusedPane: side,
+        }));
+        if (normalizeTabId(navDest) !== activeTabId || navDest !== currentFullPath) {
+            navigate(navDest);
+        }
+    }, [activeTabId, currentFullPath, navigate, focusSplitPane]);
+
+    const toggleSplitScreen = useCallback((initialRightTabId = null) => {
+        const cur = splitRef.current;
+        if (cur.enabled) {
+            const keepTabId = (cur.focusedPane === 'right' ? cur.rightTabId : cur.leftTabId)
+                || cur.leftTabId
+                || cur.rightTabId
+                || activeTabId;
+            setSplit({ ...DEFAULT_SPLIT_STATE, ratio: cur.ratio || 50 });
+            if (keepTabId) syncRouteToTab(keepTabId, true);
+            return;
+        }
+        if (initialRightTabId) {
+            openTabInSplit(initialRightTabId, 'right');
+            return;
+        }
+        setSplit({
+            enabled: true,
+            leftTabId: activeTabId,
+            rightTabId: null,
+            focusedPane: 'right',
+            ratio: cur.ratio || 50,
+        });
+    }, [activeTabId, openTabInSplit, syncRouteToTab]);
+
+    const clearSplitPane = useCallback((side) => {
+        const cur = splitRef.current;
+        if (!cur.enabled || (side !== 'left' && side !== 'right')) return;
+        setSplit((prev) => ({
+            ...prev,
+            leftTabId: side === 'left' ? null : prev.leftTabId,
+            rightTabId: side === 'right' ? null : prev.rightTabId,
+            focusedPane: side,
+        }));
+    }, []);
+
+    const closeSplitPane = useCallback((side) => {
+        const cur = splitRef.current;
+        if (!cur.enabled) return;
+        const keepTabId = (side === 'left' ? cur.rightTabId : cur.leftTabId)
+            || cur.leftTabId
+            || cur.rightTabId
+            || activeTabId;
+        setSplit({ ...DEFAULT_SPLIT_STATE, ratio: cur.ratio || 50 });
+        if (keepTabId) syncRouteToTab(keepTabId, true);
+    }, [activeTabId, syncRouteToTab]);
+
+    const swapSplitPanes = useCallback(() => {
+        setSplit((prev) => {
+            if (!prev.enabled) return prev;
+            return {
+                ...prev,
+                leftTabId: prev.rightTabId,
+                rightTabId: prev.leftTabId,
+                focusedPane: prev.focusedPane === 'left' ? 'right' : 'left',
+            };
+        });
+    }, []);
+
+    const setSplitRatio = useCallback((nextRatio) => {
+        const clamped = Math.min(72, Math.max(28, Number(nextRatio) || 50));
+        setSplit((prev) => (prev.ratio === clamped ? prev : { ...prev, ratio: clamped }));
+    }, []);
+
     const activateTab = useCallback((tabId) => {
+        const cur = splitRef.current;
+        if (cur.enabled) {
+            if (tabId === cur.leftTabId) {
+                focusSplitPane('left');
+                return;
+            }
+            if (tabId === cur.rightTabId) {
+                focusSplitPane('right');
+                return;
+            }
+            openTabInSplit(tabId, cur.focusedPane);
+            return;
+        }
         const target = tabs.find((t) => t.id === tabId);
         const dest = target?.fullPath || tabId;
         if (!dest) return;
         if (normalizeTabId(dest) === activeTabId && dest === currentFullPath) return;
         navigate(dest);
-    }, [tabs, activeTabId, currentFullPath, navigate]);
+    }, [tabs, activeTabId, currentFullPath, navigate, focusSplitPane, openTabInSplit]);
 
     const activateTabByIndex = useCallback((idx) => {
         if (idx < 0 || idx >= tabs.length) return;
@@ -260,29 +459,31 @@ export const WorkspaceTabsProvider = ({ enabled = false, portalContainer = null,
     }, [tabs, activateTab]);
 
     const toggleLastUsedTab = useCallback(() => {
+        const refTabId = focusedTabId || activeTabId;
         const validIds = new Set(tabs.map((t) => t.id));
         const cleanStack = historyStackRef.current.filter((id) => validIds.has(id));
         historyStackRef.current = cleanStack;
         if (cleanStack.length < 2) {
             if (tabs.length >= 2) {
-                const other = tabs.find((t) => t.id !== activeTabId);
+                const other = tabs.find((t) => t.id !== refTabId);
                 if (other) activateTab(other.id);
             }
             return;
         }
         const previousTabId = cleanStack[cleanStack.length - 2];
-        if (previousTabId && previousTabId !== activeTabId) {
+        if (previousTabId && previousTabId !== refTabId) {
             activateTab(previousTabId);
         }
-    }, [tabs, activeTabId, activateTab]);
+    }, [tabs, focusedTabId, activeTabId, activateTab]);
 
     const activateAdjacentTab = useCallback((delta) => {
         if (tabs.length <= 1) return;
-        const currentIdx = tabs.findIndex((t) => t.id === activeTabId);
+        const refTabId = focusedTabId || activeTabId;
+        const currentIdx = tabs.findIndex((t) => t.id === refTabId);
         if (currentIdx === -1) return;
         const nextIdx = (currentIdx + delta + tabs.length) % tabs.length;
         activateTab(tabs[nextIdx].id);
-    }, [tabs, activeTabId, activateTab]);
+    }, [tabs, focusedTabId, activeTabId, activateTab]);
 
     const closeTab = useCallback(async (tabId, { force = false } = {}) => {
         const target = tabsRef.current.find((t) => t.id === tabId);
@@ -309,6 +510,7 @@ export const WorkspaceTabsProvider = ({ enabled = false, portalContainer = null,
         lastHiddenAtRef.current.delete(tabId);
 
         if (remaining.length === 0) {
+            setSplit((prev) => ({ ...DEFAULT_SPLIT_STATE, ratio: prev.ratio || 50 }));
             const dashMeta = resolveTabMeta('/dashboard', flatItems);
             setTabs([{
                 id: '/dashboard',
@@ -327,6 +529,20 @@ export const WorkspaceTabsProvider = ({ enabled = false, portalContainer = null,
         }
 
         setTabs(remaining);
+
+        const curSplit = splitRef.current;
+        if (curSplit.enabled && (tabId === curSplit.leftTabId || tabId === curSplit.rightTabId)) {
+            const survivingId = tabId === curSplit.leftTabId ? curSplit.rightTabId : curSplit.leftTabId;
+            setSplit((prev) => ({ ...DEFAULT_SPLIT_STATE, ratio: prev.ratio || 50 }));
+            const survivingTab = survivingId ? remaining.find((t) => t.id === survivingId) : null;
+            if (survivingTab) {
+                if (survivingTab.id !== activeTabId) {
+                    navigate(survivingTab.fullPath || survivingTab.id, { replace: true });
+                }
+                return true;
+            }
+        }
+
         if (tabId === activeTabId) {
             const mruNext = [...historyStackRef.current].reverse().find((id) => remaining.some((t) => t.id === id));
             const fallback = remaining.find((t) => t.id === mruNext) || remaining[remaining.length - 1];
@@ -338,9 +554,10 @@ export const WorkspaceTabsProvider = ({ enabled = false, portalContainer = null,
     }, [activeTabId, confirm, navigate, flatItems]);
 
     const closeActiveTab = useCallback(() => {
-        if (!activeTabId) return;
-        closeTab(activeTabId);
-    }, [activeTabId, closeTab]);
+        const targetId = focusedTabId || activeTabId;
+        if (!targetId) return;
+        closeTab(targetId);
+    }, [focusedTabId, activeTabId, closeTab]);
 
     const closeOtherTabs = useCallback(async (keepTabId) => {
         const candidates = tabsRef.current.filter((t) => t.id !== keepTabId && !t.pinned);
@@ -363,6 +580,16 @@ export const WorkspaceTabsProvider = ({ enabled = false, portalContainer = null,
         const keptIds = new Set(kept.map((t) => t.id));
         historyStackRef.current = historyStackRef.current.filter((id) => keptIds.has(id));
         setTabs(kept);
+
+        const curSplit = splitRef.current;
+        if (curSplit.enabled) {
+            const leftKept = curSplit.leftTabId && keptIds.has(curSplit.leftTabId);
+            const rightKept = curSplit.rightTabId && keptIds.has(curSplit.rightTabId);
+            if (!leftKept || !rightKept) {
+                setSplit((prev) => ({ ...DEFAULT_SPLIT_STATE, ratio: prev.ratio || 50 }));
+            }
+        }
+
         if (!keptIds.has(activeTabId)) {
             const dest = kept.find((t) => t.id === keepTabId) || kept[0];
             if (dest) navigate(dest.fullPath || dest.id);
@@ -386,14 +613,20 @@ export const WorkspaceTabsProvider = ({ enabled = false, portalContainer = null,
 
         const pinnedTabs = tabsRef.current.filter((t) => t.pinned);
         if (pinnedTabs.length > 0) {
+            const pinnedIds = new Set(pinnedTabs.map((t) => t.id));
             setTabs(pinnedTabs);
             historyStackRef.current = pinnedTabs.map((t) => t.id);
+            const curSplit = splitRef.current;
+            if (curSplit.enabled && (!pinnedIds.has(curSplit.leftTabId) || !pinnedIds.has(curSplit.rightTabId))) {
+                setSplit((prev) => ({ ...DEFAULT_SPLIT_STATE, ratio: prev.ratio || 50 }));
+            }
             if (!pinnedTabs.some((t) => t.id === activeTabId)) {
                 navigate(pinnedTabs[0].fullPath || pinnedTabs[0].id);
             }
             return;
         }
 
+        setSplit((prev) => ({ ...DEFAULT_SPLIT_STATE, ratio: prev.ratio || 50 }));
         const dashMeta = resolveTabMeta('/dashboard', flatItems);
         setTabs([{
             id: '/dashboard',
@@ -419,7 +652,8 @@ export const WorkspaceTabsProvider = ({ enabled = false, portalContainer = null,
     }, []);
 
     const reloadTab = useCallback(async (tabId) => {
-        const targetId = tabId || activeTabId;
+        const targetId = tabId || focusedTabId || activeTabId;
+        if (!targetId) return;
         const target = tabs.find((t) => t.id === targetId);
         if (isTabDirty(targetId)) {
             const ok = await confirm({
@@ -432,16 +666,26 @@ export const WorkspaceTabsProvider = ({ enabled = false, portalContainer = null,
             if (!ok) return;
         }
         clearTabDirty(targetId);
+
+        const curSplit = splitRef.current;
+        if (curSplit.enabled && targetId !== activeTabId) {
+            if (targetId === curSplit.leftTabId) {
+                focusSplitPane('left');
+            } else if (targetId === curSplit.rightTabId) {
+                focusSplitPane('right');
+            }
+        }
+
         setTabs((prev) => prev.map((t) => (
             t.id === targetId ? { ...t, reloadNonce: (t.reloadNonce || 0) + 1 } : t
         )));
         queryClient.invalidateQueries({ type: 'active' }).catch(() => {});
         toast.success('Pestaña recargada', { id: 'workspace-tab-reloaded', duration: 1800 });
-    }, [activeTabId, tabs, confirm, queryClient]);
+    }, [focusedTabId, activeTabId, tabs, confirm, queryClient, focusSplitPane]);
 
     const reloadActiveTab = useCallback(() => {
-        reloadTab(activeTabId);
-    }, [activeTabId, reloadTab]);
+        reloadTab(focusedTabId || activeTabId);
+    }, [focusedTabId, activeTabId, reloadTab]);
 
     useWorkspaceTabShortcuts({
         enabled,
@@ -451,6 +695,8 @@ export const WorkspaceTabsProvider = ({ enabled = false, portalContainer = null,
         activateAdjacentTab,
         closeActiveTab,
         reloadActiveTab,
+        toggleSplitScreen,
+        toggleFocusedPane,
         setShowAltHints,
     });
 
@@ -460,6 +706,8 @@ export const WorkspaceTabsProvider = ({ enabled = false, portalContainer = null,
         contextKey,
         tabs,
         activeTabId,
+        focusedTabId,
+        split,
         dirtyTabIds,
         showAltHints,
         maxOpenTabs: MAX_OPEN_TABS,
@@ -475,12 +723,22 @@ export const WorkspaceTabsProvider = ({ enabled = false, portalContainer = null,
         togglePinTab,
         reloadTab,
         reloadActiveTab,
+        toggleSplitScreen,
+        openTabInSplit,
+        clearSplitPane,
+        closeSplitPane,
+        focusSplitPane,
+        toggleFocusedPane,
+        swapSplitPanes,
+        setSplitRatio,
     }), [
         enabled,
         portalContainer,
         contextKey,
         tabs,
         activeTabId,
+        focusedTabId,
+        split,
         dirtyTabIds,
         showAltHints,
         activateTab,
@@ -495,6 +753,14 @@ export const WorkspaceTabsProvider = ({ enabled = false, portalContainer = null,
         togglePinTab,
         reloadTab,
         reloadActiveTab,
+        toggleSplitScreen,
+        openTabInSplit,
+        clearSplitPane,
+        closeSplitPane,
+        focusSplitPane,
+        toggleFocusedPane,
+        swapSplitPanes,
+        setSplitRatio,
     ]);
 
     return (
