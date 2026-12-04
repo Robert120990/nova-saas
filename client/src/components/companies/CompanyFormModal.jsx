@@ -5,7 +5,9 @@ import { Lock, Unlock, Eye, EyeOff, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import Modal from '../ui/Modal';
 import SearchableSelect from '../ui/SearchableSelect';
+import Money, { MoneyInput } from '../ui/Money';
 import { unwrapList } from '../../utils/apiUtils';
+import { DEFAULT_FE_ID_LIMIT, resolveFeIdLimit } from '../../utils/dteFeLimit';
 
 const formatNIT = (value = '') => {
     const digits = String(value).replace(/\D/g, '');
@@ -30,6 +32,7 @@ const buildInitialFormState = (company) => ({
     tipo_persona: company?.tipo_persona || '',
     tipo_contribuyente: company?.tipo_contribuyente || '',
     dte_active: company ? company.dte_active === 1 : false,
+    dte_fe_id_limit: String(company ? resolveFeIdLimit(company) : DEFAULT_FE_ID_LIMIT),
     ambiente: company?.ambiente || '',
     api_user: company?.api_user || '',
     certificate_password: '',
@@ -121,6 +124,14 @@ const CompanyFormModal = ({
             return;
         }
 
+        const rawLimit = String(formState.dte_fe_id_limit ?? '').trim();
+        const parsedLimit = rawLimit === '' ? DEFAULT_FE_ID_LIMIT : Number(rawLimit);
+        if (!Number.isFinite(parsedLimit) || parsedLimit < 0) {
+            setActiveTab('dte');
+            toast.error('El límite para exigir identificación en Factura (01) debe ser un monto válido mayor o igual a 0');
+            return;
+        }
+
         const formData = new FormData();
         const generalAndDteFields = [
             'nit',
@@ -142,6 +153,7 @@ const CompanyFormModal = ({
             formData.append(key, formState[key] ?? '');
         }
         formData.append('dte_active', formState.dte_active ? '1' : '0');
+        formData.append('dte_fe_id_limit', parsedLimit.toFixed(2));
 
         if (logoFile) formData.append('logo', logoFile);
         if (removeLogo && !logoFile) formData.append('remove_logo', '1');
@@ -393,12 +405,12 @@ const CompanyFormModal = ({
                     </div>
                 ) : (
                     <div className="space-y-4">
-                        <div className="bg-indigo-50/50 p-4 rounded-xl border border-indigo-100 flex items-center justify-between">
+                        <div className="bg-indigo-50/50 p-4 rounded-xl border border-indigo-100 flex items-center justify-between gap-3">
                             <div>
                                 <h4 className="text-xs font-black text-indigo-700 uppercase tracking-widest">Facturación Electrónica</h4>
                                 <p className="text-[10px] text-indigo-600/70 font-medium">Habilitar emisión de Documentos Tributarios Electrónicos</p>
                             </div>
-                            <label className="relative inline-flex items-center cursor-pointer">
+                            <label className="relative inline-flex items-center cursor-pointer shrink-0">
                                 <input
                                     type="checkbox"
                                     checked={formState.dte_active}
@@ -407,6 +419,44 @@ const CompanyFormModal = ({
                                 />
                                 <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-indigo-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600"></div>
                             </label>
+                        </div>
+
+                        <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 border-dashed space-y-3">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                <h4 className="text-xs font-black text-indigo-600 uppercase tracking-widest">Límite de Identificación en Factura (01)</h4>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                    {[200, 1095, 25000].map((preset) => (
+                                        <button
+                                            key={preset}
+                                            type="button"
+                                            onClick={() => setField('dte_fe_id_limit', String(preset))}
+                                            className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border transition-colors ${
+                                                Number(formState.dte_fe_id_limit) === preset
+                                                    ? 'bg-indigo-600 text-white border-indigo-600'
+                                                    : 'bg-white text-slate-600 border-slate-200 hover:border-indigo-300 hover:text-indigo-600'
+                                            }`}
+                                        >
+                                            <Money value={preset} digits={0} />
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+                                <div>
+                                    <label className={labelCls}>Monto mínimo para exigir DUI / NIT ($)</label>
+                                    <MoneyInput
+                                        value={formState.dte_fe_id_limit}
+                                        onChange={(e) => setField('dte_fe_id_limit', e.target.value)}
+                                        min="0"
+                                        step="0.01"
+                                        placeholder="25000.00"
+                                        className={fieldCls}
+                                    />
+                                </div>
+                                <p className="text-[11px] text-slate-500 leading-relaxed sm:pt-5">
+                                    A partir de este monto (inclusive), las Facturas de Consumidor Final (<span className="font-bold text-slate-700">DTE 01</span>) exigirán identificación y dirección del cliente. Normativa vigente MH: <Money value={DEFAULT_FE_ID_LIMIT} className="font-bold text-indigo-600" />.
+                                </p>
+                            </div>
                         </div>
 
                         <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 border-dashed space-y-3">

@@ -24,6 +24,7 @@ const {
 const eggReturnableService = require('../../services/eggReturnableService');
 const { formatDeliveryDteJson } = require('../../utils/dteDeliveryHelper');
 const salesCreditNoteLinkService = require('../../services/salesCreditNoteLink.service');
+const { resolveFeIdLimit, formatFeIdLimit } = require('../../utils/dteFeLimit');
 
 
 // --- CREACIÓN, CONSULTA Y ANULACIÓN DE VENTAS ---
@@ -52,6 +53,7 @@ const createSale = async (req, res) => {
             WHERE c.id = ?
         `, [req.company_id]);
         const company = companies[0];
+        const feIdLimit = resolveFeIdLimit(company);
 
         let customerRow = null;
         if (header.customer_id) {
@@ -79,8 +81,8 @@ const createSale = async (req, res) => {
             fleetRow = fleetRows[0];
         }
 
-        // 0a. Limpieza silenciosa de documentos ficticios (ceros) en clientes para Facturas < $200
-        if (header.dte_type === '01' && customerRow && parseFloat(header.total_pagar || header.total || 0) < 200) {
+        // 0a. Limpieza silenciosa de documentos ficticios (ceros) en clientes para Facturas menores al límite de la empresa
+        if (header.dte_type === '01' && customerRow && parseFloat(header.total_pagar || header.total || 0) < feIdLimit) {
             const rawDoc = customerRow.numero_documento || customerRow.nit;
             const cleanDoc = String(rawDoc || '').replace(/[-\s]/g, '');
             if (cleanDoc.length > 0 && !isValidDocumentNumber(cleanDoc, customerRow.tipo_documento)) {
@@ -96,7 +98,7 @@ const createSale = async (req, res) => {
         // 0b. Validar dirección del cliente seleccionado antes de crear la venta (requisito DTE)
         if (company && company.dte_active && header.customer_id && header.dte_type !== '11') {
             const totalSale = parseFloat(header.total_pagar || header.total || 0);
-            const isFacturaMinor = header.dte_type === '01' && totalSale < 200;
+            const isFacturaMinor = header.dte_type === '01' && totalSale < feIdLimit;
 
             if (!isFacturaMinor) {
                 const addressError = await dteService.validateCustomerAddress(header.customer_id, header.customer_branch_id || null);
@@ -128,14 +130,14 @@ const createSale = async (req, res) => {
             }
         }
 
-        // 0c2. Validar Factura (01) >= $200 o con documento
+        // 0c2. Validar Factura (01) >= límite configurado por empresa o con documento
         if (company && company.dte_active && header.dte_type === '01') {
             const totalSale = parseFloat(header.total_pagar || header.total || 0);
             const rawDoc = customerRow?.numero_documento || customerRow?.nit;
-            if (totalSale >= 200 && !rawDoc) {
+            if (totalSale >= feIdLimit && !rawDoc) {
                 await connection.rollback();
                 return res.status(400).json({
-                    message: 'Facturas mayores o iguales a $200.00 requieren DUI o NIT del cliente.',
+                    message: `Facturas mayores o iguales a ${formatFeIdLimit(feIdLimit)} requieren DUI o NIT del cliente.`,
                     success: false
                 });
             }

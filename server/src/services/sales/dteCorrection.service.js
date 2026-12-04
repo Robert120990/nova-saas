@@ -1,5 +1,6 @@
 const { getEffectiveProductId, getLubricantCategoryIds, isLubricantProduct } = require('../../controllers/sales/salesUtils');
 const { validateDocumentNumber } = require('../../utils/svfeValidators');
+const { resolveFeIdLimit, ensureCompanyFeIdLimitColumn } = require('../../utils/dteFeLimit');
 
 const round2 = (n) => Number(Math.round((Number(n) || 0) + 'e+2') + 'e-2') || 0;
 const round4 = (n) => Number(Math.round((Number(n) || 0) + 'e+4') + 'e-4') || 0;
@@ -431,7 +432,8 @@ function analyzeDteRejection({
     const effectiveDepto = customerBranch?.departamento || customer?.departamento;
     const effectiveMuni = customerBranch?.municipio || customer?.municipio;
     const effectiveDistrito = customerBranch?.distrito || customer?.distrito;
-    const isFacturaMinor = tipoDte === '01' && parseFloat(sale?.total_pagar || 0) < 200;
+    const feIdLimit = resolveFeIdLimit(sale);
+    const isFacturaMinor = tipoDte === '01' && parseFloat(sale?.total_pagar || 0) < feIdLimit;
 
     // 1. Cliente / Dirección / Documentos
     if (customer && !['11', '14'].includes(tipoDte) && !isFacturaMinor) {
@@ -601,8 +603,9 @@ function analyzeDteRejection({
  * Carga todo el contexto editable de una venta con DTE no aceptado.
  */
 async function getSaleCorrectionContext(pool, saleId, companyId) {
+    await ensureCompanyFeIdLimitColumn(pool);
     const [sales] = await pool.query(
-        `SELECT s.*, c.tipo_contribuyente, c.dte_active, c.razon_social
+        `SELECT s.*, c.tipo_contribuyente, c.dte_active, c.dte_fe_id_limit, c.razon_social
          FROM sales_headers s
          JOIN companies c ON s.company_id = c.id
          WHERE s.id = ? AND s.company_id = ?`,
@@ -776,7 +779,8 @@ async function getSaleCorrectionContext(pool, saleId, companyId) {
         company: {
             razon_social: sale.razon_social,
             tipo_contribuyente: sale.tipo_contribuyente,
-            dte_active: Boolean(sale.dte_active)
+            dte_active: Boolean(sale.dte_active),
+            dte_fe_id_limit: resolveFeIdLimit(sale)
         },
         taxConfig: taxCfg,
         recalculationPreview: recalculation,
@@ -788,12 +792,13 @@ async function getSaleCorrectionContext(pool, saleId, companyId) {
  * Aplica atómicamente todas las correcciones sobre una venta no aceptada.
  */
 async function applySaleDteCorrection(pool, saleId, companyId, payload = {}, user = {}) {
+    await ensureCompanyFeIdLimitColumn(pool);
     const connection = await pool.getConnection();
     try {
         await connection.beginTransaction();
 
         const [sales] = await connection.query(
-            `SELECT s.*, c.tipo_contribuyente, c.dte_active
+            `SELECT s.*, c.tipo_contribuyente, c.dte_active, c.dte_fe_id_limit
              FROM sales_headers s
              JOIN companies c ON s.company_id = c.id
              WHERE s.id = ? AND s.company_id = ?

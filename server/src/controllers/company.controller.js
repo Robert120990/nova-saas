@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const notificationService = require('../services/notification.service');
 const { syncCertToFirmador } = require('../utils/certSync');
+const { parseFeIdLimitInput, ensureCompanyFeIdLimitColumn } = require('../utils/dteFeLimit');
 
 const SENSITIVE_COMPANY_FIELDS = ['api_password', 'certificate_password', 'clave_privada'];
 
@@ -22,6 +23,7 @@ function sanitizeCompanyRow(row) {
 
 const getCompanies = async (req, res) => {
     try {
+        await ensureCompanyFeIdLimitColumn(pool);
         const [rows] = await pool.query(`
             SELECT c.*, 
                    d.description AS departamento_nombre,
@@ -107,29 +109,33 @@ const handleFileUploads = (req, data) => {
     }
 };
 
+const COMPANY_VALID_COLUMNS = [
+    'nit', 'nrc', 'razon_social', 'nombre_comercial', 'codigo_actividad',
+    'direccion', 'departamento', 'municipio', 'distrito', 'correo', 'telefono',
+    'tipo_persona', 'tipo_contribuyente', 'api_user', 'api_password',
+    'ambiente', 'logo_url', 'certificate_path', 'certificate_password',
+    'clave_privada', 'certificate_crt_path', 'dte_active', 'dte_fe_id_limit'
+];
+
 const createCompany = async (req, res) => {
     if (req.user?.role !== 'SuperAdmin') {
         return res.status(403).json({ message: 'Solo un SuperAdmin puede crear o eliminar empresas en la plataforma.' });
     }
+    await ensureCompanyFeIdLimitColumn(pool);
 
-    const validColumns = [
-        'nit', 'nrc', 'razon_social', 'nombre_comercial', 'codigo_actividad', 
-        'direccion', 'departamento', 'municipio', 'distrito', 'correo', 'telefono', 
-        'tipo_persona', 'tipo_contribuyente', 'api_user', 'api_password', 
-        'ambiente', 'logo_url', 'certificate_path', 'certificate_password', 
-        'clave_privada', 'certificate_crt_path', 'dte_active'
-    ];
-    
     const data = {};
     Object.keys(req.body).forEach(key => {
-        if (validColumns.includes(key)) {
+        if (COMPANY_VALID_COLUMNS.includes(key)) {
             let val = req.body[key];
-            if ((key === 'nit' || key === 'nrc') && typeof val === 'string') {
-                val = val.trim();
-            }
+            if ((key === 'nit' || key === 'nrc') && typeof val === 'string') val = val.trim();
             data[key] = val === '' ? null : val;
         }
     });
+    if (Object.prototype.hasOwnProperty.call(data, 'dte_fe_id_limit')) {
+        const parsedLimit = parseFeIdLimitInput(data.dte_fe_id_limit);
+        if (parsedLimit === null) return res.status(400).json({ message: 'El límite de identificación en Factura (01) debe ser un monto válido mayor o igual a 0.' });
+        data.dte_fe_id_limit = parsedLimit;
+    }
 
     if (data.nit) {
         const nitRegex = /^\d{4}-\d{6}-\d{3}-\d{1}$/;
@@ -189,33 +195,28 @@ const createCompany = async (req, res) => {
 
 const updateCompany = async (req, res) => {
     const { id } = req.params;
+    await ensureCompanyFeIdLimitColumn(pool);
     const credentialsLocked =
         req.body.dte_credentials_locked === '1' ||
         req.body.dte_credentials_locked === true ||
         req.body.dte_credentials_locked === 'true';
 
-    const validColumns = [
-        'nit', 'nrc', 'razon_social', 'nombre_comercial', 'codigo_actividad', 
-        'direccion', 'departamento', 'municipio', 'distrito', 'correo', 'telefono', 
-        'tipo_persona', 'tipo_contribuyente', 'api_user', 'api_password', 
-        'ambiente', 'logo_url', 'certificate_path', 'certificate_password', 
-        'clave_privada', 'certificate_crt_path', 'dte_active'
-    ];
-    
     const data = {};
     Object.keys(req.body).forEach(key => {
-        if (validColumns.includes(key)) {
+        if (COMPANY_VALID_COLUMNS.includes(key)) {
             let val = req.body[key];
             if (SENSITIVE_COMPANY_FIELDS.includes(key)) {
-                if (credentialsLocked) return;
-                if (!val || String(val).trim() === '') return;
+                if (credentialsLocked || !val || String(val).trim() === '') return;
             }
-            if ((key === 'nit' || key === 'nrc') && typeof val === 'string') {
-                val = val.trim();
-            }
+            if ((key === 'nit' || key === 'nrc') && typeof val === 'string') val = val.trim();
             data[key] = val === '' ? null : val;
         }
     });
+    if (Object.prototype.hasOwnProperty.call(data, 'dte_fe_id_limit')) {
+        const parsedLimit = parseFeIdLimitInput(data.dte_fe_id_limit);
+        if (parsedLimit === null) return res.status(400).json({ message: 'El límite de identificación en Factura (01) debe ser un monto válido mayor o igual a 0.' });
+        data.dte_fe_id_limit = parsedLimit;
+    }
 
     if (data.nit) {
         const nitRegex = /^\d{4}-\d{6}-\d{3}-\d{1}$/;

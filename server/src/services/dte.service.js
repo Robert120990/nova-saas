@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const { resolveFeIdLimit } = require('../utils/dteFeLimit');
 
 /**
  * Servicio para conectar con la API interna de DTE (dte-api).
@@ -41,7 +42,8 @@ class DteService {
             // Guardia: cliente seleccionado debe tener dirección completa (Hacienda rechaza 096)
             if (payload.header.customer_id && payload.header.dte_type !== '11' && payload.header.dte_type !== '14') {
                 const totalSale = parseFloat(payload.header.total_pagar || payload.header.total || 0);
-                const isFacturaMinor = payload.header.dte_type === '01' && totalSale < 200;
+                const feIdLimit = resolveFeIdLimit(company);
+                const isFacturaMinor = payload.header.dte_type === '01' && totalSale < feIdLimit;
 
                 if (!isFacturaMinor) {
                     const addressError = await this.validateCustomerAddress(

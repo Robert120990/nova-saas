@@ -22,7 +22,7 @@ REGLAS DE MULTI-TENENCIA:
 - id, nit, nrc, razon_social, nombre_comercial, actividad_economica, codigo_actividad
 - direccion, departamento, municipio, correo, telefono
 - tipo_contribuyente ENUM('Persona Natural','Persona Juridica')
-- ambiente ENUM('test','produccion'), dte_active BOOLEAN
+- ambiente ENUM('test','produccion'), dte_active BOOLEAN, dte_fe_id_limit DECIMAL(12,2) DEFAULT 25000.00 (monto mínimo en Factura 01 para exigir identificación del cliente)
 - certificado_digital TEXT, clave_privada TEXT, api_user, api_password
 - logo_url, created_at, updated_at
 

@@ -7,7 +7,9 @@ import { Plus, Edit, Trash2, Building2, Layers, FlaskConical } from 'lucide-reac
 import { toast } from 'sonner';
 import { useConfirm } from '../context/ConfirmContext';
 import { CompanyDteTestModal, CompanyFormModal } from '../components/companies';
+import Money from '../components/ui/Money';
 import { unwrapList } from '../utils/apiUtils';
+import { resolveFeIdLimit } from '../utils/dteFeLimit';
 
 const Companies = () => {
     const navigate = useNavigate();
@@ -49,7 +51,8 @@ const Companies = () => {
             return axios.post('/api/companies', formData);
         },
         onSuccess: () => {
-            queryClient.invalidateQueries(['companies']);
+            queryClient.invalidateQueries({ queryKey: ['companies'] });
+            queryClient.invalidateQueries({ queryKey: ['company'] });
             setIsModalOpen(false);
             setSelectedCompany(null);
             toast.success(selectedCompany ? 'Empresa actualizada' : 'Empresa creada');
@@ -169,6 +172,11 @@ const Companies = () => {
                                 <div className="text-[9px] text-indigo-600 mt-1 uppercase font-black tracking-wider">
                                     {company.tipo_persona_nombre}
                                 </div>
+                                {Boolean(company.dte_active) && (
+                                    <div className="text-[10px] text-slate-500 mt-1 font-semibold">
+                                        Límite FE (01): <Money value={resolveFeIdLimit(company)} className="font-bold text-slate-700" />
+                                    </div>
+                                )}
                             </td>
                             <td className="px-6 py-4 flex gap-1">
                                 <button

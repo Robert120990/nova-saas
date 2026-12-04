@@ -6,11 +6,14 @@ import { toast } from 'sonner';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { unwrapList } from '../../utils/apiUtils';
 import { validateDocumentNumber, formatDocumentNumber, formatNRC } from '../../utils/svfeValidators';
+import { useAuth } from '../../context/AuthContext';
+import { resolveFeIdLimit, formatFeIdLimit } from '../../utils/dteFeLimit';
 
 const inputCls = 'w-full text-[13px] font-medium px-3 py-2 rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none';
 const labelCls = 'block text-[11px] font-bold text-slate-500 uppercase mb-1';
 
 export default function EditarClienteDteModal({ isOpen, onClose, sale, onSaved }) {
+    const { user } = useAuth();
     const queryClient = useQueryClient();
     const [loading, setLoading] = useState(false);
     const [submitting, setSubmitting] = useState(false);
@@ -19,6 +22,13 @@ export default function EditarClienteDteModal({ isOpen, onClose, sale, onSaved }
         nit: '', nrc: '', codigo_actividad: '', departamento: '06', municipio: '14',
         distrito: '', direccion: '', telefono: '', correo: ''
     });
+
+    const { data: currentCompany } = useQuery({
+        queryKey: ['company', user?.company_id],
+        queryFn: async () => unwrapList(await axios.get('/api/companies')).find(c => String(c.id) === String(user?.company_id)),
+        enabled: isOpen && Boolean(user?.company_id)
+    });
+    const feIdLimit = resolveFeIdLimit(currentCompany);
 
     const { data: departments = [] } = useQuery({
         queryKey: ['catalogs', 'departments'],
@@ -125,9 +135,9 @@ export default function EditarClienteDteModal({ isOpen, onClose, sale, onSaved }
             if (!nitCheck.isValid) return toast.error(`Para CCF se requiere NIT válido: ${nitCheck.error || 'requerido'}`);
             const cleanNrc = String(formData.nrc || '').replace(/\D/g, '');
             if (!cleanNrc || /^0+$/.test(cleanNrc)) return toast.error('Para Crédito Fiscal se requiere NRC válido');
-        } else if (sale?.tipo_documento === '01' && parseFloat(sale?.total_pagar || 0) >= 200) {
+        } else if (sale?.tipo_documento === '01' && parseFloat(sale?.total_pagar || 0) >= feIdLimit) {
             if (!formData.numero_documento?.trim() && !formData.nit?.trim()) {
-                return toast.error('Facturas mayores o iguales a $200.00 requieren DUI o NIT del cliente');
+                return toast.error(`Facturas mayores o iguales a ${formatFeIdLimit(feIdLimit)} requieren DUI o NIT del cliente`);
             }
         }
         const correoTrimmed = (formData.correo || '').trim();

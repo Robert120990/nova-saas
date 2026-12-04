@@ -41,6 +41,13 @@ const companyBaseShape = {
     certificate_password: emptyToNull.nullable().optional(),
     clave_privada: emptyToNull.nullable().optional(),
     dte_active: z.coerce.number().optional().or(z.boolean()),
+    dte_fe_id_limit: z.preprocess(
+        val => (val === '' || val === null || val === undefined ? undefined : val),
+        z.coerce.number({ error: 'El límite de identificación debe ser un número válido' })
+            .min(0, 'El límite de identificación debe ser mayor o igual a 0')
+            .max(999999999.99, 'El límite de identificación excede el máximo permitido')
+            .optional()
+    ),
     remove_logo: emptyToNull.nullable().optional()
 };
 

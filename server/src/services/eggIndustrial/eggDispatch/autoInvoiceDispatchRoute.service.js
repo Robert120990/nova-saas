@@ -1,5 +1,6 @@
 const { eggStock, emitSavedSale, pool, dteService, mailerService, resolveEggCatalogProduct, eggReturnableService, safeNum, safeInt, getPresentationWeightLbs } = require('../../../controllers/eggDispatch/shared');
 const { validateDocumentNumber } = require('../../../utils/svfeValidators');
+const { resolveFeIdLimit } = require('../../../utils/dteFeLimit');
 
 const autoInvoiceDispatchRoute = async (req) => {
     const responseHeaders = {};
@@ -177,7 +178,8 @@ const autoInvoiceDispatchRoute = async (req) => {
                     const rawPrice = safeNum(it.price_per_lb ?? it.price ?? 0, 0);
                     return sum + (rawQty * rawPrice);
                 }, 0);
-                const isFacturaMinor = dteType === '01' && stopEstimatedTotal < 200;
+                const feIdLimit = resolveFeIdLimit(company);
+                const isFacturaMinor = dteType === '01' && stopEstimatedTotal < feIdLimit;
                 if (dteType !== '11' && !isFacturaMinor) {
                     const addressError = await dteService.validateCustomerAddress(stop.customer_id, stop.customer_branch_id || null);
                     if (addressError) {

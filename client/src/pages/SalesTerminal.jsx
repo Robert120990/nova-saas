@@ -41,6 +41,7 @@ import Money, { MoneyInput } from '../components/ui/Money';
 import { useDirtyTracker } from '../hooks/useDirtyTracker';
 import { validateDocumentNumber, isValidDocumentNumber, formatNRC } from '../utils/svfeValidators';
 import { unwrapList } from '../utils/apiUtils';
+import { resolveFeIdLimit, formatFeIdLimit } from '../utils/dteFeLimit';
 
 import ItemDiscountDialog from '../components/pos/ItemDiscountDialog';
 import GeneralDiscountDialog from '../components/pos/GeneralDiscountDialog';
@@ -418,9 +419,10 @@ const SalesTerminal = () => {
     // Queries
     const { data: currentCompany } = useQuery({
         queryKey: ['company', user?.company_id],
-        queryFn: async () => (await axios.get(`/api/companies`)).data.find(c => c.id == user?.company_id),
+        queryFn: async () => unwrapList(await axios.get('/api/companies')).find(c => String(c.id) === String(user?.company_id)),
         enabled: !!user?.company_id
     });
+    const feIdLimit = resolveFeIdLimit(currentCompany);
 
     const { data: taxSettings } = useQuery({
         queryKey: ['tax-settings'],
@@ -1187,8 +1189,8 @@ const SalesTerminal = () => {
             const cust = option || customersCache[parseInt(value)];
             if (cust) {
                 const missing = getMissingLocationFields(cust);
-                // Solo alertar si no es Factura (01) o si la venta es >= $200
-                if (missing.length > 0 && (tipoDte !== '01' || (totals?.total || 0) >= 200)) {
+                // Solo alertar si no es Factura (01) o si la venta es >= límite configurado por empresa
+                if (missing.length > 0 && (tipoDte !== '01' || (totals?.total || 0) >= feIdLimit)) {
                     toast.warning(`El cliente "${cust.nombre}" no tiene ${missing.join(', ')}. Complételos para facturar.`);
                 }
             }
@@ -1612,23 +1614,23 @@ const SalesTerminal = () => {
             if (!customer.distrito) missing.push('Distrito');
             if (!customer.direccion) missing.push('Dirección');
         } else if (tipoDte === '01') { // Factura
-            const isOver200 = (totals?.total || 0) >= 200;
+            const isOverLimit = (totals?.total || 0) >= feIdLimit;
             const rawDoc = customer.numero_documento || customer.nit;
             const cleanDoc = String(rawDoc || '').replace(/[-\s]/g, '');
             const hasDoc = cleanDoc.length > 0;
             const docVal = hasDoc ? validateDocumentNumber(cleanDoc, customer.tipo_documento) : null;
             const hasValidDoc = docVal && docVal.isValid;
 
-            if (isOver200) {
+            if (isOverLimit) {
                 if (!hasDoc) {
-                    missing.push('DUI o NIT (obligatorio para ventas ≥ $200.00)');
+                    missing.push(`DUI o NIT (obligatorio para ventas ≥ ${formatFeIdLimit(feIdLimit)})`);
                 } else if (!hasValidDoc) {
                     missing.push(`DUI/NIT inválido: ${docVal.error}`);
                 }
             }
 
-            // Para Factura (01), la dirección solo es obligatoria por normativa si la venta es >= $200
-            if (isOver200) {
+            // Para Factura (01), la dirección solo es obligatoria si la venta >= límite configurado por empresa
+            if (isOverLimit) {
                 if (!customer.departamento) missing.push('Departamento');
                 if (!customer.municipio) missing.push('Municipio');
                 if (!customer.distrito) missing.push('Distrito');
@@ -2006,8 +2008,8 @@ const SalesTerminal = () => {
 
         // 2. Validaciones adicionales de negocio
         if (tipoDte === '01') { // Factura
-            if (totals.total >= 200 && !customerId && !manualCustomerName) {
-                return toast.error('Facturas mayores o iguales a $200.00 requieren identificación del cliente');
+            if (totals.total >= feIdLimit && !customerId && !manualCustomerName) {
+                return toast.error(`Facturas mayores o iguales a ${formatFeIdLimit(feIdLimit)} requieren identificación del cliente`);
             }
         }
 
@@ -2070,7 +2072,7 @@ const SalesTerminal = () => {
 
 
 
-        if (tipoDte === '01' && (totals.total || 0) < 200 && selectedCustomerData?.id) {
+        if (tipoDte === '01' && (totals.total || 0) < feIdLimit && selectedCustomerData?.id) {
             const rawDoc = selectedCustomerData.numero_documento || selectedCustomerData.nit;
             const cleanDoc = String(rawDoc || '').replace(/[-\s]/g, '');
             if (cleanDoc.length > 0 && !isValidDocumentNumber(cleanDoc, selectedCustomerData.tipo_documento)) {
@@ -3340,7 +3342,7 @@ const SalesTerminal = () => {
                                             </span>
                                         </div>
                                     </div>
-                                    {selectedCustomerMissing.length > 0 && (tipoDte !== '01' || (totals?.total || 0) >= 200) && (
+                                    {selectedCustomerMissing.length > 0 && (tipoDte !== '01' || (totals?.total || 0) >= feIdLimit) && (
                                         <div className="mt-2 px-3 py-2 bg-amber-50 rounded-xl border border-amber-200 flex items-center justify-between gap-2 animate-in fade-in zoom-in-95 duration-200">
                                             <span className="text-[10px] font-bold text-amber-700">
                                                 Faltan: {selectedCustomerMissing.join(', ')} — obligatorio para facturar
