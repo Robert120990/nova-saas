@@ -151,6 +151,8 @@ const SalesTerminal = () => {
         const draft = getValidStoredDraft();
         return Boolean(draft?.applyPercepcion);
     });
+    const userDisabledRetencionRef = useRef(false);
+    const userDisabledPercepcionRef = useRef(false);
     const [sellerId, setSellerId] = useState(() => {
         const draft = getValidStoredDraft();
         if (draft) {
@@ -1903,6 +1905,8 @@ const SalesTerminal = () => {
         setCustomerExemptOverride(null);
         setApplyRetencion(false);
         setApplyPercepcion(false);
+        userDisabledRetencionRef.current = false;
+        userDisabledPercepcionRef.current = false;
         setManualCustomerName('');
         setLinkedDocs([]);
         setPayments([]);
@@ -1928,6 +1932,8 @@ const SalesTerminal = () => {
         setCustomerExemptOverride(null);
         setApplyRetencion(false);
         setApplyPercepcion(false);
+        userDisabledRetencionRef.current = false;
+        userDisabledPercepcionRef.current = false;
         setManualCustomerName('');
         setLinkedDocs([]);
         setPayments([]);
@@ -2123,6 +2129,7 @@ const SalesTerminal = () => {
                 total_iva: totals.iva,
                 total_retencion: totals.retencion,
                 total_percepcion: totals.percepcion,
+                retencion_manual_disabled: Boolean(totals.canApplyRetencion && !applyRetencion),
                 total_nosujetas: totals.noSujeto,
                 total_exento: totals.exento,
                 total_gravado: totals.gravadoNeto,
@@ -2234,6 +2241,7 @@ const SalesTerminal = () => {
     // Totals Calculation
     const totals = useMemo(() => {
         let gravadoBruto = 0; // Precio con IVA incluido
+        let nonFuelGravadoBruto = 0; // Base gravada con IVA excluyendo combustibles (combustible no genera percepción)
         let exento = 0;
         let noSujeto = 0;
         let fovial = 0;
@@ -2277,6 +2285,9 @@ const SalesTerminal = () => {
                 }
             } else if (tipoDte === '11') {
                 gravadoBruto += subtotal;
+                if (!(item.tipo_combustible > 0)) {
+                    nonFuelGravadoBruto += subtotal;
+                }
             } else {
                 // FOVIAL/COTRANS only for non-Remission notes
                 if (item.tipo_combustible > 0 && tipoDte !== '04') {
@@ -2287,6 +2298,7 @@ const SalesTerminal = () => {
                     gravadoBruto += (subtotal - itemFovial - itemCotrans);
                 } else {
                     gravadoBruto += subtotal;
+                    nonFuelGravadoBruto += subtotal;
                 }
             }
         });
@@ -2296,6 +2308,7 @@ const SalesTerminal = () => {
 
         let iva = 0;
         let gravadoNeto = 0;
+        let nonFuelGravadoNeto = 0;
         let viewGravadas = 0;
         let viewIva = 0;
         let subtotalGeneral = 0;
@@ -2304,11 +2317,14 @@ const SalesTerminal = () => {
             const gravadoFinalConIva = Math.max(0, gravadoBruto - safeGeneralDiscount);
             iva = gravadoFinalConIva - (gravadoFinalConIva / (1 + ivaRate));
             gravadoNeto = gravadoFinalConIva - iva;
+            const nonFuelConIva = Math.max(0, nonFuelGravadoBruto - safeGeneralDiscount);
+            nonFuelGravadoNeto = nonFuelConIva / (1 + ivaRate);
             viewGravadas = gravadoFinalConIva;
             viewIva = 0;
             subtotalGeneral = gravadoFinalConIva + exento + noSujeto + fovial + cotrans;
         } else if (tipoDte === '11') {
             gravadoNeto = Math.max(0, gravadoBruto - safeGeneralDiscount);
+            nonFuelGravadoNeto = Math.max(0, nonFuelGravadoBruto - safeGeneralDiscount);
             iva = 0;
             viewGravadas = gravadoNeto;
             viewIva = 0;
@@ -2318,13 +2334,14 @@ const SalesTerminal = () => {
             const gravadoNetoAntes = gravadoBruto / (1 + ivaRate);
             const netGeneralDisc = safeGeneralDiscount / (1 + ivaRate);
             gravadoNeto = Math.max(0, gravadoNetoAntes - netGeneralDisc);
+            nonFuelGravadoNeto = Math.max(0, (nonFuelGravadoBruto / (1 + ivaRate)) - netGeneralDisc);
             iva = gravadoNeto * ivaRate;
             viewGravadas = gravadoNeto;
             viewIva = iva;
             subtotalGeneral = gravadoNeto + iva + exento + noSujeto + fovial + cotrans;
         }
         
-        // Retención y Percepción (cálculo manual por botón solo cuando cumple elegibilidad y monto >= $100)
+        // Retención y Percepción (auto-activación al cumplir requisitos; combustible no genera percepción)
         const nosAgenteRetencion = isCompanyGranContribuyente(currentCompany);
         const clienteGC = isCustomerGranContribuyente(selectedCustomerData);
 
@@ -2345,14 +2362,16 @@ const SalesTerminal = () => {
         const isRetDocType = tipoDte === '03' || tipoDte === '01' || tipoDte === '05' || tipoDte === '06';
         const isPercDocType = tipoDte === '03' || tipoDte === '05' || tipoDte === '06';
         const meetsMinGravado = gravadoNeto >= 100;
+        const meetsMinNonFuelForPerc = nonFuelGravadoNeto >= 100;
+        const hasOnlyFuel = gravadoNeto > 0 && nonFuelGravadoNeto <= 0;
 
         const canApplyRetencion = isRetDocType && (
             (meetsMinGravado && !nosAgenteRetencion && clienteGC) ||
             (origHadRetencion && gravadoNeto > 0)
         );
         const canApplyPercepcion = isPercDocType && (
-            (meetsMinGravado && nosAgenteRetencion && !clienteGC) ||
-            (origHadPercepcion && gravadoNeto > 0)
+            (meetsMinNonFuelForPerc && nosAgenteRetencion && !clienteGC) ||
+            (origHadPercepcion && nonFuelGravadoNeto > 0)
         );
 
         const retencionDisabledReason = !isRetDocType
@@ -2371,12 +2390,14 @@ const SalesTerminal = () => {
                 ? 'Requiere que tu empresa sea Gran Contribuyente'
                 : clienteGC
                     ? 'No aplica percepción a cliente Gran Contribuyente'
-                    : !meetsMinGravado
-                        ? 'Requiere monto gravado neto ≥ $100.00'
-                        : '';
+                    : hasOnlyFuel
+                        ? 'Combustible no genera percepción'
+                        : !meetsMinNonFuelForPerc
+                            ? 'Requiere ≥ $100.00 gravado (sin combustible)'
+                            : '';
 
         const retencion = (applyRetencion && canApplyRetencion) ? gravadoNeto * retencionRate : 0;
-        const percepcion = (applyPercepcion && canApplyPercepcion) ? gravadoNeto * percepcionRate : 0;
+        const percepcion = (applyPercepcion && canApplyPercepcion) ? nonFuelGravadoNeto * percepcionRate : 0;
 
         const totalFinal = subtotalGeneral - retencion + percepcion;
 
@@ -2413,22 +2434,37 @@ const SalesTerminal = () => {
         };
     }, [cart, generalDiscount, currentCompany, selectedCustomerData, tipoDte, taxSettings, linkedDocs, referencingSale, customerExemptOverride, applyRetencion, applyPercepcion]);
 
-    // Desactivar automáticamente si se pierde la elegibilidad (ej. cambia monto gravado < $100)
+    // Auto-activar retención/percepción al cumplir requisitos (respetando desactivación manual) y desactivar si pierde elegibilidad
     useEffect(() => {
-        if (applyRetencion && !totals.canApplyRetencion) {
-            setApplyRetencion(false);
+        if (totals.canApplyRetencion) {
+            if (!applyRetencion && !userDisabledRetencionRef.current) {
+                setApplyRetencion(true);
+                setApplyPercepcion(false);
+            }
+        } else {
+            if (applyRetencion) setApplyRetencion(false);
+            userDisabledRetencionRef.current = false;
         }
-        if (applyPercepcion && !totals.canApplyPercepcion) {
-            setApplyPercepcion(false);
+
+        if (totals.canApplyPercepcion) {
+            if (!applyPercepcion && !userDisabledPercepcionRef.current) {
+                setApplyPercepcion(true);
+                setApplyRetencion(false);
+            }
+        } else {
+            if (applyPercepcion) setApplyPercepcion(false);
+            userDisabledPercepcionRef.current = false;
         }
     }, [applyRetencion, applyPercepcion, totals.canApplyRetencion, totals.canApplyPercepcion]);
 
-    // Al cambiar de cliente o tipo de DTE, restablecer ambos toggles en $0.00
+    // Al cambiar de cliente o tipo de DTE, restablecer overrides manuales para reevaluar elegibilidad
     const prevTaxTargetRef = useRef({ customerId, tipoDte });
     useEffect(() => {
         const prev = prevTaxTargetRef.current;
         if (prev.customerId !== customerId || prev.tipoDte !== tipoDte) {
             prevTaxTargetRef.current = { customerId, tipoDte };
+            userDisabledRetencionRef.current = false;
+            userDisabledPercepcionRef.current = false;
             setApplyRetencion(false);
             setApplyPercepcion(false);
         }
@@ -2437,6 +2473,7 @@ const SalesTerminal = () => {
     const handleToggleRetencion = () => {
         if (!totals.canApplyRetencion) return;
         const next = !applyRetencion;
+        userDisabledRetencionRef.current = !next;
         setApplyRetencion(next);
         if (next) {
             setApplyPercepcion(false);
@@ -2449,6 +2486,7 @@ const SalesTerminal = () => {
     const handleTogglePercepcion = () => {
         if (!totals.canApplyPercepcion) return;
         const next = !applyPercepcion;
+        userDisabledPercepcionRef.current = !next;
         setApplyPercepcion(next);
         if (next) {
             setApplyRetencion(false);
@@ -2842,6 +2880,8 @@ const SalesTerminal = () => {
         setManualCustomerName('');
         setApplyRetencion(false);
         setApplyPercepcion(false);
+        userDisabledRetencionRef.current = false;
+        userDisabledPercepcionRef.current = false;
         setLinkedDocs([]);
         setPayments([]);
         setEntregado('');

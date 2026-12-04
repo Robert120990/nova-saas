@@ -22,7 +22,7 @@ const TaxToggleButton = ({
         ? activeClasses
         : isEligible
             ? `bg-white/10 text-slate-100 border-white/20 ${eligibleHoverClasses}`
-            : 'bg-white/5 text-slate-500 border-white/5 cursor-not-allowed opacity-60';
+            : 'bg-white/5 text-slate-400 border-white/10 opacity-75 cursor-not-allowed';
 
     const badgeText = isActive && isEligible
         ? 'Activa'
@@ -34,7 +34,7 @@ const TaxToggleButton = ({
         ? badgeActiveClasses
         : isEligible
             ? 'bg-white/15 text-slate-200'
-            : 'bg-white/5 text-slate-500';
+            : 'bg-white/10 text-slate-400';
 
     return (
         <button
@@ -42,10 +42,10 @@ const TaxToggleButton = ({
             disabled={!isEligible}
             onClick={onToggle}
             title={isEligible ? (isActive ? activeTitle : inactiveTitle) : disabledReason}
-            className={`w-full rounded-xl px-2.5 py-2 border text-left transition-all flex flex-col gap-1 ${stateClasses}`}
+            className={`w-full rounded-xl px-2 py-1.5 border text-left transition-all flex flex-col gap-1 ${stateClasses}`}
         >
             <div className="flex items-center justify-between gap-1">
-                <span className="text-[10px] font-black uppercase tracking-wider truncate">
+                <span className="text-[9.5px] font-black uppercase tracking-tight truncate">
                     {label}
                 </span>
                 <span className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase shrink-0 ${badgeClasses}`}>

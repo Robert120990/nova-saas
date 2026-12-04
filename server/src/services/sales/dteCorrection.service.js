@@ -127,6 +127,7 @@ function recalculateSaleDraft({
     let dteTotalNoSuj = 0;
     let dteTotalExenta = 0;
     let dteTotalGravadaNet = 0;
+    let dteTotalNonFuelGravadaNet = 0;
     let dteTotalIva = 0;
     let dteTotalExpectedInclusive = 0;
     let totalFovial = 0;
@@ -141,6 +142,7 @@ function recalculateSaleDraft({
 
         const fovial = round2(extractTaxVal(tributosArr, 'D1'));
         const cotrans = round2(extractTaxVal(tributosArr, 'C8'));
+        const isFuelItem = (parseInt(rawItem.tipo_combustible, 10) || 0) > 0 || fovial > 0 || cotrans > 0;
         totalFovial = round2(totalFovial + fovial);
         totalCotrans = round2(totalCotrans + cotrans);
 
@@ -183,12 +185,14 @@ function recalculateSaleDraft({
             dbExenta = 0;
             const ivaItem = round6((dbGravada * ivaPct) / (100 + ivaPct));
             dteTotalGravadaNet = round2(dteTotalGravadaNet + dbGravada);
+            if (!isFuelItem) dteTotalNonFuelGravadaNet = round2(dteTotalNonFuelGravadaNet + dbGravada);
             dteTotalIva = round6(dteTotalIva + ivaItem);
             dteTotalExpectedInclusive = round2(dteTotalExpectedInclusive + dbGravada + fovial + cotrans);
         } else if (type === '11') {
             dbGravada = round2(lineInclusive);
             dbExenta = 0;
             dteTotalGravadaNet = round2(dteTotalGravadaNet + dbGravada);
+            if (!isFuelItem) dteTotalNonFuelGravadaNet = round2(dteTotalNonFuelGravadaNet + dbGravada);
             dteTotalExpectedInclusive = round2(dteTotalExpectedInclusive + dbGravada);
         } else {
             // CCF (03), NC (05), ND (06), NR (04): precio_unitario DB incluye IVA + FOVIAL + COTRANS
@@ -201,6 +205,7 @@ function recalculateSaleDraft({
             dbGravada = round2(baseConIva);
             dbExenta = 0;
             dteTotalGravadaNet = round2(dteTotalGravadaNet + dteVentaGrav);
+            if (!isFuelItem) dteTotalNonFuelGravadaNet = round2(dteTotalNonFuelGravadaNet + dteVentaGrav);
             dteTotalIva = round2(dteTotalIva + dteIva);
             dteTotalExpectedInclusive = round2(dteTotalExpectedInclusive + dteVentaGrav + dteIva + fovial + cotrans);
 
@@ -287,6 +292,9 @@ function recalculateSaleDraft({
     const gravadoNetoHeader = type === '01'
         ? round2(Math.max(0, (dteTotalGravadaNet - descuGravada) - finalIva))
         : round2(Math.max(0, dteTotalGravadaNet - descuGravada));
+    const nonFuelGravadoNetoHeader = type === '01'
+        ? round2(Math.max(0, (dteTotalNonFuelGravadaNet - descuGravada) / divisor))
+        : round2(Math.max(0, dteTotalNonFuelGravadaNet - descuGravada));
 
     let retencion = round2(Math.max(0, parseFloat(header.iva_retenido || 0)));
     let percepcion = round2(Math.max(0, parseFloat(header.iva_percibido || 0)));
@@ -295,7 +303,8 @@ function recalculateSaleDraft({
         const nosAgente = isCompanyGranContribuyente(company);
         const custGC = isCustomerGranContribuyente(customer);
         const calcRet = (!nosAgente && custGC && gravadoNetoHeader >= 100) ? round2(gravadoNetoHeader * retRate) : 0;
-        const calcPerc = (['03', '05', '06'].includes(type) && nosAgente && !custGC && gravadoNetoHeader >= 100) ? round2(gravadoNetoHeader * percRate) : 0;
+        // Combustible no genera percepción al venderse
+        const calcPerc = (['03', '05', '06'].includes(type) && nosAgente && !custGC && nonFuelGravadoNetoHeader >= 100) ? round2(nonFuelGravadoNetoHeader * percRate) : 0;
         if (Math.abs(calcRet - retencion) >= 0.01) {
             adjustments.push(`Retención 1% recalculada de $${retencion.toFixed(2)} a $${calcRet.toFixed(2)}.`);
         }
@@ -310,8 +319,8 @@ function recalculateSaleDraft({
             adjustments.push(`Retención 1% ($${retencion.toFixed(2)}) limpiada a $0.00 porque no hay monto gravado sujeto.`);
             retencion = 0;
         }
-        if ((gravadoNetoHeader <= 0 || !['03', '05', '06'].includes(type)) && percepcion > 0) {
-            adjustments.push(`Percepción 1% ($${percepcion.toFixed(2)}) limpiada a $0.00 porque no aplica al documento/monto.`);
+        if ((nonFuelGravadoNetoHeader <= 0 || !['03', '05', '06'].includes(type)) && percepcion > 0) {
+            adjustments.push(`Percepción 1% ($${percepcion.toFixed(2)}) limpiada a $0.00 porque no aplica al documento/monto o corresponde a combustible.`);
             percepcion = 0;
         }
     }

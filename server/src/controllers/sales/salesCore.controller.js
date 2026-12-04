@@ -378,7 +378,8 @@ const createSale = async (req, res) => {
         // Si el cliente es Gran Contribuyente, la empresa emisora no lo es y el gravado neto >= $100,
         // garantiza que no se pierda la retención por caché desactualizado o diferencias de mayúsculas en POS.
         const incomingRet = parseFloat(header.total_retencion || header.iva_retenido || 0);
-        if (['01', '03'].includes(String(header.dte_type || '')) && customerRow && !(incomingRet > 0)) {
+        const manualRetDisabled = Boolean(header.retencion_manual_disabled);
+        if (['01', '03'].includes(String(header.dte_type || '')) && customerRow && !(incomingRet > 0) && !manualRetDisabled) {
             const gravadoNetoHeader = parseFloat(header.total_gravado || 0);
             const [taxCfgRows] = await connection.query(
                 'SELECT retencion_rate FROM tax_configurations WHERE company_id = ? LIMIT 1',

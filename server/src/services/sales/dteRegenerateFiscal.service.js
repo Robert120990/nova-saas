@@ -224,18 +224,25 @@ function recalculateSaleWithCurrentCustomer({
     }
 
     let gravadoBruto = 0;
+    let nonFuelGravadoBruto = 0;
     let exentoTotal = 0;
     let fovialTotal = 0;
     let cotransTotal = 0;
 
     for (const it of recalcItems) {
-        gravadoBruto += parseFloat(it.venta_gravada || 0);
+        const itGrav = parseFloat(it.venta_gravada || 0);
+        const itFovial = extractTaxVal(it.tributos, 'D1');
+        const itCotrans = extractTaxVal(it.tributos, 'C8');
+        const isFuelItem = (parseInt(it.tipo_combustible, 10) || 0) > 0 || itFovial > 0 || itCotrans > 0;
+        gravadoBruto += itGrav;
+        if (!isFuelItem) nonFuelGravadoBruto += itGrav;
         exentoTotal += parseFloat(it.venta_exenta || 0);
-        fovialTotal += extractTaxVal(it.tributos, 'D1');
-        cotransTotal += extractTaxVal(it.tributos, 'C8');
+        fovialTotal += itFovial;
+        cotransTotal += itCotrans;
     }
 
     gravadoBruto = round2(gravadoBruto);
+    nonFuelGravadoBruto = round2(nonFuelGravadoBruto);
     exentoTotal = round2(exentoTotal);
     fovialTotal = round2(fovialTotal);
     cotransTotal = round2(cotransTotal);
@@ -245,6 +252,7 @@ function recalculateSaleWithCurrentCustomer({
     const safeGenDisc = Math.min(origGenDiscount, Math.max(0, gravadoBruto));
 
     let gravadoNeto = 0;
+    let nonFuelGravadoNeto = 0;
     let ivaTotal = 0;
     let subtotalGeneral = 0;
 
@@ -253,26 +261,30 @@ function recalculateSaleWithCurrentCustomer({
         const netoSinIva = gravadoFinalConIva / (1 + ivaRate);
         ivaTotal = round2(gravadoFinalConIva - netoSinIva);
         gravadoNeto = round2(gravadoFinalConIva - ivaTotal);
+        nonFuelGravadoNeto = round2(Math.max(0, nonFuelGravadoBruto - safeGenDisc) / (1 + ivaRate));
         subtotalGeneral = round2(gravadoFinalConIva + exentoTotal + noSujetoTotal + fovialTotal + cotransTotal);
     } else if (dteType === '11') {
         gravadoNeto = round2(Math.max(0, gravadoBruto - safeGenDisc));
+        nonFuelGravadoNeto = round2(Math.max(0, nonFuelGravadoBruto - safeGenDisc));
         ivaTotal = 0;
         subtotalGeneral = round2(gravadoNeto + exentoTotal + noSujetoTotal + fovialTotal + cotransTotal);
     } else {
         const netoAntes = gravadoBruto / (1 + ivaRate);
         const netGenDisc = safeGenDisc / (1 + ivaRate);
         gravadoNeto = round2(Math.max(0, netoAntes - netGenDisc));
+        nonFuelGravadoNeto = round2(Math.max(0, (nonFuelGravadoBruto / (1 + ivaRate)) - netGenDisc));
         ivaTotal = round2(gravadoNeto * ivaRate);
         subtotalGeneral = round2(gravadoNeto + ivaTotal + exentoTotal + noSujetoTotal + fovialTotal + cotransTotal);
     }
 
     let retencion = 0;
     let percepcion = 0;
-    if (['01', '03', '05', '06'].includes(dteType) && gravadoNeto >= 100) {
-        if (!nosAgenteRetencion && currentGC) {
+    if (['01', '03', '05', '06'].includes(dteType)) {
+        if (!nosAgenteRetencion && currentGC && gravadoNeto >= 100) {
             retencion = round2(gravadoNeto * retRate);
-        } else if (['03', '05', '06'].includes(dteType) && nosAgenteRetencion && !currentGC) {
-            percepcion = round2(gravadoNeto * percRate);
+        } else if (['03', '05', '06'].includes(dteType) && nosAgenteRetencion && !currentGC && nonFuelGravadoNeto >= 100) {
+            // Combustible no genera percepción al venderse
+            percepcion = round2(nonFuelGravadoNeto * percRate);
         }
     }
 
