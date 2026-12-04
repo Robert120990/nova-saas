@@ -94,7 +94,7 @@ const getCustomers = async (req, res) => {
 };
 
 const validColumns = [
-    'company_id', 'tipo_persona', 'tipo_contribuyente', 'nombre', 'nombre_comercial', 
+    'company_id', 'tipo_persona', 'nombre', 'nombre_comercial', 
     'tipo_documento', 'numero_documento', 'nit', 'nrc', 
     'codigo_actividad', 'condicion_fiscal', 'pais', 'departamento', 
     'municipio', 'distrito', 'direccion', 'telefono', 'correo', 

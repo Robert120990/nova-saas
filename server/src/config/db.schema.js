@@ -89,7 +89,7 @@ REGLAS DE MULTI-TENENCIA:
 - tipo_documento, numero_documento, nit, nrc
 - actividad_economica, codigo_actividad
 - direccion, departamento, municipio, pais (defecto '222'=El Salvador)
-- telefono, correo, tipo_contribuyente
+- telefono, correo
 - condicion_fiscal ENUM('contribuyente','gran contribuyente','exento IVA','exento impuestos','sujeto excluido')
 - exento_iva, aplica_fovial, aplica_cotrans
 - es_credito BOOLEAN, es_anticipado BOOLEAN

@@ -59,7 +59,7 @@ const createSale = async (req, res) => {
         let customerRow = null;
         if (header.customer_id) {
             const [custRows] = await connection.query(
-                'SELECT id, nombre, nit, numero_documento, nrc, tipo_documento, condicion_fiscal, tipo_contribuyente, exento_iva, departamento, municipio, distrito, direccion FROM customers WHERE id = ? AND company_id = ?',
+                'SELECT id, nombre, nit, numero_documento, nrc, tipo_documento, condicion_fiscal, exento_iva, departamento, municipio, distrito, direccion FROM customers WHERE id = ? AND company_id = ?',
                 [header.customer_id, req.company_id]
             );
             customerRow = custRows[0] || null;
