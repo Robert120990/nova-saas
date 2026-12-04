@@ -16,6 +16,8 @@ const FuelPrices = () => {
     const { user } = useAuth();
     const queryClient = useQueryClient();
     const [editablePrices, setEditablePrices] = useState({});
+    const editablePricesRef = useRef(editablePrices);
+    editablePricesRef.current = editablePrices;
     const initialPrices = useRef({});
     const userBranchId = user?.branch_id;
 
@@ -31,9 +33,14 @@ const FuelPrices = () => {
 
     useDirtyTracker('precios', fuelProducts && JSON.stringify(editablePrices) !== JSON.stringify(initialPrices.current));
 
-    // Synchronize query data with local state
+    // Synchronize query data with local state without overwriting unsaved edits
     React.useEffect(() => {
         if (fuelProducts) {
+            const hasLocalEdits =
+                Object.keys(initialPrices.current).length > 0 &&
+                JSON.stringify(editablePricesRef.current) !== JSON.stringify(initialPrices.current);
+            if (hasLocalEdits) return;
+
             const prices = {};
             fuelProducts.forEach(p => {
                 prices[p.id] = p.precio_unitario;
@@ -46,6 +53,7 @@ const FuelPrices = () => {
     const updatePricesMutation = useMutation({
         mutationFn: (pricesArray) => axios.patch('/api/products/fuel/prices', { branch_id: userBranchId, prices: pricesArray }),
         onSuccess: () => {
+            initialPrices.current = {};
             queryClient.invalidateQueries(['fuel-products']);
             toast.success('Precios actualizados correctamente');
         },

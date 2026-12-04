@@ -5,6 +5,7 @@ import { AlertTriangle, Play, StopCircle, Clock } from 'lucide-react';
 import { toast } from 'sonner';
 import Modal from '../components/ui/Modal';
 import Table from '../components/ui/Table';
+import { useTabActive } from '../context/TabActivityContext';
 import { formatDateTime } from '../utils/dateUtils';
 
 const CONTINGENCY_TYPES = {
@@ -17,6 +18,7 @@ const CONTINGENCY_TYPES = {
 
 const Contingency = () => {
     const queryClient = useQueryClient();
+    const { isActive: isTabActive } = useTabActive();
     const [isStartModalOpen, setIsStartModalOpen] = useState(false);
     const [isStopConfirmOpen, setIsStopConfirmOpen] = useState(false);
     const [motivo, setMotivo] = useState('');
@@ -25,7 +27,7 @@ const Contingency = () => {
     const { data: status, refetch } = useQuery({
         queryKey: ['contingency', 'status'],
         queryFn: async () => (await axios.get('/api/contingency/status')).data,
-        refetchInterval: 30000,
+        refetchInterval: isTabActive ? 30000 : false,
     });
 
     const startMutation = useMutation({

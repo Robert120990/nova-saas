@@ -10,12 +10,14 @@ import Money from '../../components/ui/Money';
 import PdfViewerModal from '../../components/ui/PdfViewerModal';
 import { useConfirm } from '../../context/ConfirmContext';
 import { useAuth } from '../../context/AuthContext';
+import { useTabActive } from '../../context/TabActivityContext';
 import { formatDate } from '../../utils/dateUtils';
 import { unwrapList } from '../../utils/apiUtils';
 import { ContratoLaboralModal, ContratosFiltersBar, ESTADOS_CONTRATO } from '../../components/rh/contratos';
 
 const ContratosLaborales = () => {
     const { user } = useAuth();
+    const { isActive: isTabActive } = useTabActive();
     const queryClient = useQueryClient();
     const confirm = useConfirm();
     const [searchParams] = useSearchParams();
@@ -34,6 +36,7 @@ const ContratosLaborales = () => {
     const [pdfViewer, setPdfViewer] = useState({ isOpen: false, url: null, isLoading: false, error: null, item: null });
 
     useEffect(() => {
+        if (!isTabActive) return;
         const empId = searchParams.get('empleado_id');
         const isNuevo = searchParams.get('nuevo') === '1';
         if (empId) {
@@ -52,7 +55,7 @@ const ContratosLaborales = () => {
                 console.error('Error fetching employee from params:', err);
             });
         }
-    }, [searchParams]);
+    }, [isTabActive, searchParams]);
 
     useEffect(() => {
         const timer = setTimeout(() => {

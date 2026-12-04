@@ -51,7 +51,8 @@ const userCreateSchema = z.object({
     role_id: z.coerce.number().optional(),
     branches: z.array(branchItemSchema).optional(),
     allowed_ips: z.any().optional(),
-    allow_concurrent_sessions: allowConcurrentFlag
+    allow_concurrent_sessions: allowConcurrentFlag,
+    enable_workspace_tabs: allowConcurrentFlag
 }).passthrough();
 
 const userUpdateSchema = z.object({
@@ -82,7 +83,8 @@ const userUpdateSchema = z.object({
     role_id: z.coerce.number().optional(),
     branches: z.array(branchItemSchema).optional(),
     allowed_ips: z.any().optional(),
-    allow_concurrent_sessions: allowConcurrentFlag
+    allow_concurrent_sessions: allowConcurrentFlag,
+    enable_workspace_tabs: allowConcurrentFlag
 }).passthrough();
 
 const userProfileSchema = z.object({
@@ -95,7 +97,8 @@ const userProfileSchema = z.object({
     password: z.string().optional().refine(val => {
         if (!val || val.trim() === '') return true;
         return val.length >= 4;
-    }, { message: 'La contraseña debe tener al menos 4 caracteres' })
+    }, { message: 'La contraseña debe tener al menos 4 caracteres' }),
+    enable_workspace_tabs: allowConcurrentFlag
 }).passthrough();
 
 

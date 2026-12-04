@@ -5,6 +5,7 @@ import { Zap, X, Search, RefreshCw, Loader2, CheckCircle2, Clock, AlertCircle, A
 import { unwrapList } from '../../utils/apiUtils';
 import { formatDate } from '../../utils/dateUtils';
 import GasFusionAgentModal from './GasFusionAgentModal';
+import { useTabActive } from '../../context/TabActivityContext';
 
 const GasFusionPeriodsModal = ({
     isOpen,
@@ -13,6 +14,7 @@ const GasFusionPeriodsModal = ({
     loading = false,
     branchId = null
 }) => {
+    const { isActive: isTabActive } = useTabActive();
     const [statusFilter, setStatusFilter] = useState('cerrado');
     const [searchTerm, setSearchTerm] = useState('');
     const [limit, setLimit] = useState(3);
@@ -41,8 +43,8 @@ const GasFusionPeriodsModal = ({
         queryFn: async () => (!branchId ? null : (await axios.get('/api/gas-station/fusion/agent-status', {
             params: { branch_id: branchId }
         })).data),
-        enabled: isOpen && Boolean(branchId),
-        refetchInterval: isOpen ? 6000 : false
+        enabled: isOpen && isTabActive && Boolean(branchId),
+        refetchInterval: isOpen && isTabActive ? 6000 : false
     });
 
     const periodsList = useMemo(() => {

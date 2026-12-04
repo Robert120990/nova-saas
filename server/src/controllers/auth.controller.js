@@ -189,6 +189,7 @@ const login = async (req, res) => {
                 permissions: parsePermissions(company.permissions),
                 default_dashboard: company.default_dashboard || 'general',
                 enabled_modules: parseModules(company.enabled_modules, company.razon_social, company.id),
+                enable_workspace_tabs: Boolean(user.enable_workspace_tabs),
                 company_id: company.id,
                 branch_id: branch.id,
                 company_name: company.razon_social,
@@ -380,6 +381,7 @@ const selectContext = async (req, res) => {
             permissions: parsePermissions(empData.permissions),
             default_dashboard: empData.default_dashboard || 'general',
             enabled_modules: parseModules(empData.enabled_modules, empData.razon_social, company_id),
+            enable_workspace_tabs: Boolean(user.enable_workspace_tabs),
             company_id,
             branch_id,
             company_name: empData.razon_social,
@@ -491,7 +493,16 @@ const heartbeat = async (req, res) => {
             );
         }
 
-        res.json({ ok: true, forceLogout: false });
+        const [uPref] = await pool.query(
+            'SELECT enable_workspace_tabs FROM users WHERE id = ? LIMIT 1',
+            [req.user.id]
+        );
+
+        res.json({
+            ok: true,
+            forceLogout: false,
+            enable_workspace_tabs: Boolean(uPref[0]?.enable_workspace_tabs)
+        });
     } catch (error) {
         console.error('Heartbeat error:', error);
         res.status(500).json({ message: 'Error en heartbeat' });

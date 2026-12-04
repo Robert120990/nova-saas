@@ -21,6 +21,7 @@ import Table from '../components/ui/Table';
 import Pagination from '../components/ui/Pagination';
 import ProductSearchModal from '../components/products/ProductSearchModal';
 import { useAuth } from '../context/AuthContext';
+import { useTabActive } from '../context/TabActivityContext';
 import Money from '../components/ui/Money';
 import PdfViewerModal from '../components/ui/PdfViewerModal';
 import KardexOriginModal from '../components/inventory/KardexOriginModal';
@@ -28,6 +29,7 @@ import { exportJsonToExcel } from '../utils/excelExport';
 
 const Kardex = () => {
     const { user } = useAuth();
+    const { isActive: isTabActive } = useTabActive();
 
     const [branchId, setBranchId] = useState(user?.branch_id ? String(user.branch_id) : '');
     const [productId, setProductId] = useState('');
@@ -82,6 +84,7 @@ const Kardex = () => {
 
     // Keyboard Shortcuts
     React.useEffect(() => {
+        if (!isTabActive) return undefined;
         const handleKeyDown = (e) => {
             if (e.key === 'F3') {
                 e.preventDefault();
@@ -90,7 +93,7 @@ const Kardex = () => {
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, []);
+    }, [isTabActive]);
 
     const handleBarcodeSubmit = async (e) => {
         if (e.key === 'Enter') {

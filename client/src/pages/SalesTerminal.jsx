@@ -37,6 +37,7 @@ import {
 } from '../utils/localPrintAgent';
 import { buildTicketHtml } from '../utils/ticketBuilder';
 import { useAuth } from '../context/AuthContext';
+import { useTabActive } from '../context/TabActivityContext';
 import Money, { MoneyInput } from '../components/ui/Money';
 import { useDirtyTracker } from '../hooks/useDirtyTracker';
 import { validateDocumentNumber, isValidDocumentNumber, formatNRC } from '../utils/svfeValidators';
@@ -59,6 +60,7 @@ import PosRemisionesModal from '../components/pos/PosRemisionesModal';
 import PosComidaVistaModal from '../components/pos/PosComidaVistaModal';
 import PosPrinterStatusBadge from '../components/pos/PosPrinterStatusBadge';
 import PosPrinterConfigModal from '../components/pos/PosPrinterConfigModal';
+import PosTaxRetentionControls from '../components/pos/PosTaxRetentionControls';
 
 import { isPromoApplicableNow, computePromotionDiscount } from '../utils/posCalculations';
 
@@ -69,6 +71,7 @@ const SalesTerminal = () => {
     const navigate = useNavigate();
     const queryClient = useQueryClient();
     const { user } = useAuth();
+    const { isActive: isTabActive } = useTabActive();
     const [activeView, setActiveView] = useState('pos'); // 'pos' o 'pago'
     
     // Claves de persistencia de borrador y sesión de vendedor por usuario, empresa y sucursal
@@ -140,6 +143,14 @@ const SalesTerminal = () => {
         return draft?.customerFleetId || '';
     });
     const [customerExemptOverride, setCustomerExemptOverride] = useState(null);
+    const [applyRetencion, setApplyRetencion] = useState(() => {
+        const draft = getValidStoredDraft();
+        return Boolean(draft?.applyRetencion);
+    });
+    const [applyPercepcion, setApplyPercepcion] = useState(() => {
+        const draft = getValidStoredDraft();
+        return Boolean(draft?.applyPercepcion);
+    });
     const [sellerId, setSellerId] = useState(() => {
         const draft = getValidStoredDraft();
         if (draft) {
@@ -187,12 +198,13 @@ const SalesTerminal = () => {
     }, []);
 
     useEffect(() => {
+        if (!isTabActive) return undefined;
         refreshPrintAgentStatus();
         const timer = setInterval(() => {
             refreshPrintAgentStatus();
         }, 30000);
         return () => clearInterval(timer);
-    }, [refreshPrintAgentStatus]);
+    }, [isTabActive, refreshPrintAgentStatus]);
 
     const handleToggleLocalAutoPrint = (enabled) => {
         setLocalAutoPrint(enabled);
@@ -385,6 +397,8 @@ const SalesTerminal = () => {
                     nrData,
                     generalDiscount,
                     generalDiscountPercentage,
+                    applyRetencion,
+                    applyPercepcion,
                     payments,
                     entregado,
                     savedAt: Date.now()
@@ -397,7 +411,7 @@ const SalesTerminal = () => {
             // Si el carrito está vacío, no existe borrador a retener
             localStorage.removeItem(DRAFT_KEY);
         }
-    }, [cart, customerId, customerBranchId, customerFleetId, manualCustomerName, sellerId, tipoDte, condicionPago, linkedDocs, referencingSale, fexData, nrData, generalDiscount, generalDiscountPercentage, payments, entregado, DRAFT_KEY, user?.id, user?.company_id]);
+    }, [cart, customerId, customerBranchId, customerFleetId, manualCustomerName, sellerId, tipoDte, condicionPago, linkedDocs, referencingSale, fexData, nrData, generalDiscount, generalDiscountPercentage, applyRetencion, applyPercepcion, payments, entregado, DRAFT_KEY, user?.id, user?.company_id]);
 
     // Notificar al montar si se recuperó un borrador previo válido
     useEffect(() => {
@@ -433,7 +447,7 @@ const SalesTerminal = () => {
     const { data: contingencyData } = useQuery({
         queryKey: ['contingency', 'status'],
         queryFn: async () => (await axios.get('/api/contingency/status')).data,
-        refetchInterval: 5000,
+        refetchInterval: isTabActive ? 5000 : false,
     });
     const activeContingency = (contingencyData?.history || []).find(c => c.estado === 'OPEN');
 
@@ -1368,6 +1382,7 @@ const SalesTerminal = () => {
 
     // Keyboard Shortcuts
     useEffect(() => {
+        if (!isTabActive) return undefined;
         const handleKeyDown = (e) => {
             if (hasEggLots && e.altKey && e.shiftKey && (e.key === 'l' || e.key === 'L')) {
                 e.preventDefault();
@@ -1457,7 +1472,7 @@ const SalesTerminal = () => {
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [cart.length, customerId, isProductModalOpen, isComidaVistaModalOpen, isAuthModalOpen, isSuccessModalOpen, isFuelModalOpen, tipoDte, navigate, activeView, saleResult, linkedDocs.length, posAllowsDiscounts, canApplyGeneralDiscount, hasItemDiscounts, hasEggLots]);
+    }, [isTabActive, cart.length, customerId, isProductModalOpen, isComidaVistaModalOpen, isAuthModalOpen, isSuccessModalOpen, isFuelModalOpen, tipoDte, navigate, activeView, saleResult, linkedDocs.length, posAllowsDiscounts, canApplyGeneralDiscount, hasItemDiscounts, hasEggLots]);
 
     // Detect if any modal or overlay dialog is active to prevent stealing focus
     const isAnyModalOpen = Boolean(
@@ -1886,6 +1901,8 @@ const SalesTerminal = () => {
         setCustomerBranchId('');
         setCustomerFleetId('');
         setCustomerExemptOverride(null);
+        setApplyRetencion(false);
+        setApplyPercepcion(false);
         setManualCustomerName('');
         setLinkedDocs([]);
         setPayments([]);
@@ -1909,6 +1926,8 @@ const SalesTerminal = () => {
         setCustomerBranchId('');
         setCustomerFleetId('');
         setCustomerExemptOverride(null);
+        setApplyRetencion(false);
+        setApplyPercepcion(false);
         setManualCustomerName('');
         setLinkedDocs([]);
         setPayments([]);
@@ -2305,14 +2324,14 @@ const SalesTerminal = () => {
             subtotalGeneral = gravadoNeto + iva + exento + noSujeto + fovial + cotrans;
         }
         
-        // Retención y Percepción
-        let retencion = 0;
-        let percepcion = 0;
+        // Retención y Percepción (cálculo manual por botón solo cuando cumple elegibilidad y monto >= $100)
         const nosAgenteRetencion = isCompanyGranContribuyente(currentCompany);
         const clienteGC = isCustomerGranContribuyente(selectedCustomerData);
-        
-        const retencionRate = parseFloat(taxSettings?.retencion_rate || 1) / 100;
-        const percepcionRate = parseFloat(taxSettings?.percepcion_rate || 1) / 100;
+
+        const retencionRatePercent = parseFloat(taxSettings?.retencion_rate || 1);
+        const percepcionRatePercent = parseFloat(taxSettings?.percepcion_rate || 1);
+        const retencionRate = retencionRatePercent / 100;
+        const percepcionRate = percepcionRatePercent / 100;
 
         const origHadRetencion = (tipoDte === '05' || tipoDte === '06') && (
             parseFloat(referencingSale?.iva_retenido || 0) > 0 ||
@@ -2323,15 +2342,41 @@ const SalesTerminal = () => {
             linkedDocs.some(d => parseFloat(d.orig_iva_percibido || 0) > 0)
         );
 
-        if ((tipoDte === '03' || tipoDte === '01' || tipoDte === '05' || tipoDte === '06') && (gravadoNeto >= 100 || origHadRetencion || origHadPercepcion)) {
-            if ((!nosAgenteRetencion && clienteGC) || origHadRetencion) {
-                // Nosotros no somos GC, pero el Cliente SÍ lo es -> Ellos nos retienen el 1% de nuestra venta
-                retencion = gravadoNeto * retencionRate;
-            } else if (((tipoDte === '03' || tipoDte === '05' || tipoDte === '06') && nosAgenteRetencion && !clienteGC) || origHadPercepcion) {
-                // Nosotros somos GC, y el Cliente NO lo es -> Nosotros les percibimos el 1% adicional
-                percepcion = gravadoNeto * percepcionRate;
-            }
-        }
+        const isRetDocType = tipoDte === '03' || tipoDte === '01' || tipoDte === '05' || tipoDte === '06';
+        const isPercDocType = tipoDte === '03' || tipoDte === '05' || tipoDte === '06';
+        const meetsMinGravado = gravadoNeto >= 100;
+
+        const canApplyRetencion = isRetDocType && (
+            (meetsMinGravado && !nosAgenteRetencion && clienteGC) ||
+            (origHadRetencion && gravadoNeto > 0)
+        );
+        const canApplyPercepcion = isPercDocType && (
+            (meetsMinGravado && nosAgenteRetencion && !clienteGC) ||
+            (origHadPercepcion && gravadoNeto > 0)
+        );
+
+        const retencionDisabledReason = !isRetDocType
+            ? 'No aplica para este tipo de documento'
+            : nosAgenteRetencion
+                ? 'Tu empresa es Gran Contribuyente (no te retienen)'
+                : !clienteGC
+                    ? 'Requiere cliente Gran Contribuyente'
+                    : !meetsMinGravado
+                        ? 'Requiere monto gravado neto ≥ $100.00'
+                        : '';
+
+        const percepcionDisabledReason = !isPercDocType
+            ? 'Solo aplica en CCF, Nota de Crédito o Nota de Débito'
+            : !nosAgenteRetencion
+                ? 'Requiere que tu empresa sea Gran Contribuyente'
+                : clienteGC
+                    ? 'No aplica percepción a cliente Gran Contribuyente'
+                    : !meetsMinGravado
+                        ? 'Requiere monto gravado neto ≥ $100.00'
+                        : '';
+
+        const retencion = (applyRetencion && canApplyRetencion) ? gravadoNeto * retencionRate : 0;
+        const percepcion = (applyPercepcion && canApplyPercepcion) ? gravadoNeto * percepcionRate : 0;
 
         const totalFinal = subtotalGeneral - retencion + percepcion;
 
@@ -2351,6 +2396,12 @@ const SalesTerminal = () => {
             cotrans,
             retencion,
             percepcion,
+            canApplyRetencion,
+            canApplyPercepcion,
+            retencionDisabledReason,
+            percepcionDisabledReason,
+            retencionRatePercent,
+            percepcionRatePercent,
             totalItemDiscounts,
             safeGeneralDiscount,
             totalDescuentos: totalItemDiscounts + safeGeneralDiscount,
@@ -2360,7 +2411,52 @@ const SalesTerminal = () => {
             totalSujetoRetencion,
             totalIVAretenido
         };
-    }, [cart, generalDiscount, currentCompany, selectedCustomerData, tipoDte, taxSettings, linkedDocs, referencingSale, customerExemptOverride]);
+    }, [cart, generalDiscount, currentCompany, selectedCustomerData, tipoDte, taxSettings, linkedDocs, referencingSale, customerExemptOverride, applyRetencion, applyPercepcion]);
+
+    // Desactivar automáticamente si se pierde la elegibilidad (ej. cambia monto gravado < $100)
+    useEffect(() => {
+        if (applyRetencion && !totals.canApplyRetencion) {
+            setApplyRetencion(false);
+        }
+        if (applyPercepcion && !totals.canApplyPercepcion) {
+            setApplyPercepcion(false);
+        }
+    }, [applyRetencion, applyPercepcion, totals.canApplyRetencion, totals.canApplyPercepcion]);
+
+    // Al cambiar de cliente o tipo de DTE, restablecer ambos toggles en $0.00
+    const prevTaxTargetRef = useRef({ customerId, tipoDte });
+    useEffect(() => {
+        const prev = prevTaxTargetRef.current;
+        if (prev.customerId !== customerId || prev.tipoDte !== tipoDte) {
+            prevTaxTargetRef.current = { customerId, tipoDte };
+            setApplyRetencion(false);
+            setApplyPercepcion(false);
+        }
+    }, [customerId, tipoDte]);
+
+    const handleToggleRetencion = () => {
+        if (!totals.canApplyRetencion) return;
+        const next = !applyRetencion;
+        setApplyRetencion(next);
+        if (next) {
+            setApplyPercepcion(false);
+            toast.info(`Retención (${totals.retencionRatePercent}%) activada`);
+        } else {
+            toast.info('Retención desactivada');
+        }
+    };
+
+    const handleTogglePercepcion = () => {
+        if (!totals.canApplyPercepcion) return;
+        const next = !applyPercepcion;
+        setApplyPercepcion(next);
+        if (next) {
+            setApplyRetencion(false);
+            toast.info(`Percepción (${totals.percepcionRatePercent}%) activada`);
+        } else {
+            toast.info('Percepción desactivada');
+        }
+    };
 
     const addToCart = (itemData, isCombo = false) => {
         const itemName = itemData.nombre || itemData.name;
@@ -2744,6 +2840,8 @@ const SalesTerminal = () => {
         setCustomerBranchId('');
         setCustomerFleetId('');
         setManualCustomerName('');
+        setApplyRetencion(false);
+        setApplyPercepcion(false);
         setLinkedDocs([]);
         setPayments([]);
         setEntregado('');
@@ -3968,6 +4066,22 @@ const SalesTerminal = () => {
                                 <div className="text-4xl font-black mb-3 tracking-tighter">
                                     <Money value={tipoDte === '07' ? totals.totalIVAretenido : totals.total} />
                                 </div>
+
+                                <PosTaxRetentionControls
+                                    tipoDte={tipoDte}
+                                    retencionRate={totals.retencionRatePercent}
+                                    percepcionRate={totals.percepcionRatePercent}
+                                    retencionAmount={totals.retencion}
+                                    percepcionAmount={totals.percepcion}
+                                    applyRetencion={applyRetencion}
+                                    applyPercepcion={applyPercepcion}
+                                    canApplyRetencion={totals.canApplyRetencion}
+                                    canApplyPercepcion={totals.canApplyPercepcion}
+                                    retencionDisabledReason={totals.retencionDisabledReason}
+                                    percepcionDisabledReason={totals.percepcionDisabledReason}
+                                    onToggleRetencion={handleToggleRetencion}
+                                    onTogglePercepcion={handleTogglePercepcion}
+                                />
                                 
                                 {canApplyGeneralDiscount && cart.length > 0 && tipoDte !== '07' && tipoDte !== '05' && (
                                     <button
@@ -4059,9 +4173,9 @@ const SalesTerminal = () => {
                                 </div>
                                 <div className="flex justify-between border-b border-slate-100 pb-0.5 font-black text-indigo-600"><span>Subtotal s/Impuestos</span><span>${totals.subtotal.toFixed(2)}</span></div>
                                 <div className="flex justify-between items-center border-b border-slate-100 pb-0.5 text-slate-700">
-                                    <span>RETENCIÓN -${totals.retencion.toFixed(2)}</span>
+                                    <span>RETENCIÓN <Money value={-totals.retencion} /></span>
                                     <span className="opacity-40 font-normal">|</span>
-                                    <span>PERCEPCIÓN +${totals.percepcion.toFixed(2)}</span>
+                                    <span>PERCEPCIÓN +<Money value={totals.percepcion} /></span>
                                 </div>
                                 <div className={`flex justify-between border-b border-slate-100 pb-0.5 items-center ${totals.totalItemDiscounts > 0 ? 'text-rose-600 font-bold' : 'text-slate-400'}`}>
                                     <span className="flex items-center gap-1"><Tag size={10} /> Desc. Ítems</span>

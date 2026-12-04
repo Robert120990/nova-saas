@@ -3,8 +3,10 @@ import { useQuery } from '@tanstack/react-query';
 import axios from 'axios';
 import { TrendingUp } from 'lucide-react';
 import Money from '../ui/Money';
+import { useTabActive } from '../../context/TabActivityContext';
 
 export default function CategorySalesChart() {
+    const { isActive: isTabActive } = useTabActive();
     const [branchId, setBranchId] = useState('');
     const [startDate, setStartDate] = useState(() => { const d = new Date(); d.setDate(1); return d.toISOString().split('T')[0]; });
     const [endDate, setEndDate] = useState(() => new Date().toISOString().split('T')[0]);
@@ -19,7 +21,7 @@ export default function CategorySalesChart() {
         staleTime: 60000,
         gcTime: 300000,
         refetchOnWindowFocus: false,
-        refetchInterval: 60000
+        refetchInterval: isTabActive ? 60000 : false
     });
 
     const { data: branches = [] } = useQuery({

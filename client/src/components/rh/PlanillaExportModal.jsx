@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import axios from 'axios';
 import { toast } from 'sonner';
+import { useTabActive } from '../../context/TabActivityContext';
 import { 
     X, 
     FileText, 
@@ -24,6 +25,7 @@ const MONTH_NAMES = [
 ];
 
 const PlanillaExportModal = ({ isOpen, onClose, periodo, onConfirm }) => {
+    const { isActive: isTabActive } = useTabActive();
     const [formato, setFormato] = useState('resumen'); // 'resumen' | 'detallado'
     const [formatoBancario, setFormatoBancario] = useState('ambos'); // 'csv' | 'txt' | 'ambos'
     const [allBranchesSelected, setAllBranchesSelected] = useState(true);
@@ -93,7 +95,7 @@ const PlanillaExportModal = ({ isOpen, onClose, periodo, onConfirm }) => {
 
     // Close on Escape key
     useEffect(() => {
-        if (!isOpen) return;
+        if (!isOpen || !isTabActive) return;
         const handleKeyDown = (e) => {
             if (e.key === 'Escape') {
                 e.preventDefault();
@@ -102,7 +104,7 @@ const PlanillaExportModal = ({ isOpen, onClose, periodo, onConfirm }) => {
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isOpen, onClose]);
+    }, [isOpen, isTabActive, onClose]);
 
     // Toggle branch selection
     const handleToggleBranch = (id) => {

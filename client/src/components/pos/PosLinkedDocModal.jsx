@@ -9,6 +9,7 @@ import {
 import Money from '../ui/Money';
 import Pagination from '../ui/Pagination';
 import { formatDate, getTodayString } from '../../utils/dateUtils';
+import { useTabActive } from '../../context/TabActivityContext';
 
 /**
  * PosLinkedDocModal Component
@@ -29,6 +30,7 @@ const PosLinkedDocModal = ({
     setGeneralDiscount,
     setGeneralDiscountPercentage
 }) => {
+    const { isActive: isTabActive } = useTabActive();
     const [activeTab, setActiveTab] = useState('customer'); // 'customer' | 'manual'
     const [searchTerm, setSearchTerm] = useState('');
     const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -81,13 +83,13 @@ const PosLinkedDocModal = ({
 
     // Escape key listener to close modal
     useEffect(() => {
-        if (!isOpen) return;
+        if (!isOpen || !isTabActive) return;
         const handleKeyDown = (e) => {
             if (e.key === 'Escape') onClose();
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isOpen, onClose]);
+    }, [isOpen, isTabActive, onClose]);
 
     // Server-side query for customer sales with pagination, server search, and type filter
     const {

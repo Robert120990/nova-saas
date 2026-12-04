@@ -4,6 +4,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { toast } from 'sonner';
+import { useTabActive } from '../../../context/TabActivityContext';
 
 
 import { getIndustrialPresentationWeightLbs } from '../../../constants/eggIndustrialCatalogs';
@@ -26,6 +27,7 @@ const _PRESENTATIONS = [
     'bolsa 20LB'
 ];
 export default function useEggDispatchModel() {
+    const { isActive: isTabActive } = useTabActive();
     const [searchParams, setSearchParams] = useSearchParams();
 
     // Pestaña activa: 'calendario' | 'rutas' | 'flota' | 'motorista'
@@ -275,8 +277,9 @@ export default function useEggDispatchModel() {
 
     // Sincronizar parámetro URL
     useEffect(() => {
+        if (!isTabActive) return;
         setSearchParams({ tab: activeTab });
-    }, [activeTab]);
+    }, [isTabActive, activeTab, setSearchParams]);
 
     // Carga inicial
     useEffect(() => {

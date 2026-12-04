@@ -5,12 +5,14 @@ import { getDefaultPresentationForProduct, resolvePresentations } from '../../..
 import { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../../context/AuthContext';
+import { useTabActive } from '../../../context/TabActivityContext';
 import { toast } from 'sonner';
 import axios from 'axios';
 
 
 export default function useProductionModel() {
     const { user } = useAuth();
+    const { isActive: isTabActive } = useTabActive();
     const navigate = useNavigate();
     const location = useLocation();
     const companyId = user?.company_id || 1;
@@ -1153,6 +1155,7 @@ export default function useProductionModel() {
 
     // Handle calendar navigation
     useEffect(() => {
+        if (!isTabActive) return;
         if (location.state?.openNewBatchModal || location.state?.scheduledProduction || location.state?.scheduledProductionId) {
             setIsNewBatchModalOpen(true);
             if (location.state?.scheduledProduction) {
@@ -1167,7 +1170,7 @@ export default function useProductionModel() {
                 }
             }
         }
-    }, [location.state, scheduledProductions]);
+    }, [isTabActive, location.state, scheduledProductions]);
 
     const handleCreateCoproductBatch = (parentBatch) => {
         if (!parentBatch) return;

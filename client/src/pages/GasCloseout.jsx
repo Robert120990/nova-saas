@@ -9,6 +9,7 @@ import {
 import { toast } from 'sonner';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useTabActive } from '../context/TabActivityContext';
 import { useConfirm } from '../context/ConfirmContext';
 // SearchableSelect moved to modal components
 import { downloadCloseoutPdf } from '../utils/closeoutPdf';
@@ -64,8 +65,16 @@ const GasCloseout = () => {
     const navigate = useNavigate();
     const [searchParams, setSearchParams] = useSearchParams();
     const { user } = useAuth();
+    const { isActive: isTabActive } = useTabActive();
     const confirm = useConfirm();
-    const editId = searchParams.get('editId');
+    const liveEditId = searchParams.get('editId');
+    const [tabEditId, setTabEditId] = useState(liveEditId);
+    useEffect(() => {
+        if (isTabActive) {
+            setTabEditId(liveEditId);
+        }
+    }, [isTabActive, liveEditId]);
+    const editId = tabEditId;
     const isSuperAdmin = user?.role === 'SuperAdmin' || user?.role?.toLowerCase() === 'superadmin';
 
     const toDateStr = (v) => {
@@ -204,6 +213,7 @@ const GasCloseout = () => {
     };
 
     useEffect(() => {
+        if (!isTabActive) return undefined;
         const handler = (e) => {
             if (e.ctrlKey && e.altKey && e.key?.toLowerCase() === 'a') {
                 e.preventDefault();
@@ -234,9 +244,10 @@ const GasCloseout = () => {
         };
         window.addEventListener('keydown', handler);
         return () => window.removeEventListener('keydown', handler);
-    }, [isSuperAdmin]);
+    }, [isTabActive, isSuperAdmin]);
 
     useEffect(() => {
+        if (!isTabActive) return undefined;
         const onModalEscape = (e) => {
             if (e.key === 'Escape') {
                 const openKey = ['gastos', 'remesas', 'cupones', 'descuentos', 'adelantos', 'tarjetas', 'creditos', 'vales', 'anticipos', 'trupput']
@@ -264,7 +275,7 @@ const GasCloseout = () => {
         };
         window.addEventListener('keydown', onModalEscape);
         return () => window.removeEventListener('keydown', onModalEscape);
-    }, [showGastosModal, showRemesasModal, showCuponesModal, showDescuentosModal, showAdelantosModal, showTarjetasModal, showChequesModal, showCreditosModal, showValesModal, showAnticiposModal, showTrupputModal, gastos, remesas, cupones, descuentos, adelantos, tarjetas, cheques, creditos, vales, anticiposDesp, trupputDesp, estado, closeoutId]);
+    }, [isTabActive, showGastosModal, showRemesasModal, showCuponesModal, showDescuentosModal, showAdelantosModal, showTarjetasModal, showChequesModal, showCreditosModal, showValesModal, showAnticiposModal, showTrupputModal, gastos, remesas, cupones, descuentos, adelantos, tarjetas, cheques, creditos, vales, anticiposDesp, trupputDesp, estado, closeoutId]);
 
     const handleEstadoBadgeClick = async () => {
         if (!isSuperAdmin || estado !== 'reabierto') return;
@@ -327,19 +338,20 @@ const GasCloseout = () => {
             });
             return res.data;
         },
-        enabled: !editId && !deletedCloseoutModal && !!user?.branch_id,
+        enabled: isTabActive && !editId && !deletedCloseoutModal && !!user?.branch_id,
         staleTime: 3000,
         refetchOnWindowFocus: false,
     });
 
     useEffect(() => {
+        if (!isTabActive) return;
         if (!editId && openCloseoutsData?.data?.length > 0) {
             const openCloseout = openCloseoutsData.data.find(c => c.estado === 'abierto');
             if (openCloseout?.id) {
                 setSearchParams({ editId: String(openCloseout.id) }, { replace: true });
             }
         }
-    }, [editId, openCloseoutsData, setSearchParams]);
+    }, [isTabActive, editId, openCloseoutsData, setSearchParams]);
 
     const activeModalsRef = useRef({});
     activeModalsRef.current = {

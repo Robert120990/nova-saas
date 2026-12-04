@@ -82,23 +82,30 @@ const AddPayment = () => {
         enabled: activeTab === 'historial' && Boolean(selectedCustomerId),
     });
 
-    // Sincronización de documentos pendientes
+    // Sincronización de documentos pendientes (preservando abonos digitados si hay refetch en segundo plano)
     useEffect(() => {
-        if (loadSuccess && Array.isArray(pendingDocs)) {
-            const currentIds = docRows.map(r => r.sale_id ? `s_${r.sale_id}` : `g_${r.gas_credito_id || r.id}`).sort().join(',');
+        if (!loadSuccess || !Array.isArray(pendingDocs)) return;
+        setDocRows((prev) => {
+            const currentIds = prev.map(r => r.sale_id ? `s_${r.sale_id}` : `g_${r.gas_credito_id || r.id}`).sort().join(',');
             const nextIds = pendingDocs.map(r => r.sale_id ? `s_${r.sale_id}` : `g_${r.gas_credito_id || r.id}`).sort().join(',');
-            if (currentIds !== nextIds || docRows.length === 0) {
-                setDocRows(pendingDocs.map(d => ({
-                    ...d,
-                    id: d.sale_id ? `s_${d.sale_id}` : `g_${d.gas_credito_id}`,
-                    sale_id: d.sale_id || null,
-                    gas_credito_id: d.gas_credito_id || null,
-                    abono: '',
-                    originalSaldo: d.saldo_pendiente
-                })));
+            if (currentIds === nextIds && prev.length > 0) return prev;
+
+            const prevMap = new Map(prev.map(r => [r.id, r]));
+            if (prev.length === 0) {
                 setMontoManual('');
             }
-        }
+            return pendingDocs.map(d => {
+                const rowId = d.sale_id ? `s_${d.sale_id}` : `g_${d.gas_credito_id}`;
+                return {
+                    ...d,
+                    id: rowId,
+                    sale_id: d.sale_id || null,
+                    gas_credito_id: d.gas_credito_id || null,
+                    abono: prevMap.get(rowId)?.abono || '',
+                    originalSaldo: d.saldo_pendiente
+                };
+            });
+        });
     }, [pendingDocs, loadSuccess]);
 
     useEffect(() => {

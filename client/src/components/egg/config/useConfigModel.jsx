@@ -2,6 +2,7 @@ import { unwrapList } from '../../../utils/apiUtils';
 import { useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../../context/AuthContext';
+import { useTabActive } from '../../../context/TabActivityContext';
 import { toast } from 'sonner';
 import axios from 'axios';
 import {
@@ -138,6 +139,7 @@ const createMappingForm = () => {
 };
 export default function useConfigModel() {
     const { user } = useAuth();
+    const { isActive: isTabActive } = useTabActive();
     const companyId = user?.company_id || 1;
 
     // Tabs
@@ -150,11 +152,12 @@ export default function useConfigModel() {
     );
 
     useEffect(() => {
+        if (!isTabActive) return;
         const tab = searchParams.get('tab');
         if (tab && ['costs', 'lot-prefixes', 'products', 'code-mappings'].includes(tab)) {
             setActiveTab(tab);
         }
-    }, [searchParams]);
+    }, [isTabActive, searchParams]);
 
     const handleTabChange = (newTab) => {
         setActiveTab(newTab);

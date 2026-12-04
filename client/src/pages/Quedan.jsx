@@ -10,6 +10,7 @@ import Table from '../components/ui/Table';
 import Pagination from '../components/ui/Pagination';
 import Modal from '../components/ui/Modal';
 import { useAuth } from '../context/AuthContext';
+import { useTabActive } from '../context/TabActivityContext';
 import { useConfirm } from '../context/ConfirmContext';
 import Money from '../components/ui/Money';
 import { useDirtyTracker } from '../hooks/useDirtyTracker';
@@ -21,6 +22,7 @@ const today = () => getTodayString();
 
 const Quedan = () => {
     const { user } = useAuth();
+    const { isActive: isTabActive } = useTabActive();
     const queryClient = useQueryClient();
     const confirm = useConfirm();
 
@@ -82,7 +84,7 @@ const Quedan = () => {
             return res.data;
         },
         enabled: quedans.length > 0 && quedans.some(c => c.status === 'SOLICITADO' || c.status === 'ENTREGADO'),
-        refetchInterval: 30000,
+        refetchInterval: isTabActive ? 30000 : false,
     });
 
     const [creditProvidersCache, setCreditProvidersCache] = useState({});

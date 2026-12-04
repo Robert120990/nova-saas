@@ -15,12 +15,14 @@ import {
 import PdfViewerModal from '../components/ui/PdfViewerModal';
 import ProductSearchModal from '../components/products/ProductSearchModal';
 import { useAuth } from '../context/AuthContext';
+import { useTabActive } from '../context/TabActivityContext';
 import { useDirtyTracker } from '../hooks/useDirtyTracker';
 import { formatDateDMY } from '../utils/dateUtils';
 import { unwrapList } from '../utils/apiUtils';
 
 const InventoryAdjustments = () => {
     const { user } = useAuth();
+    const { isActive: isTabActive } = useTabActive();
     const queryClient = useQueryClient();
     const confirm = useConfirm();
     const [activeTab, setActiveTab] = useState('historial');
@@ -107,6 +109,7 @@ const InventoryAdjustments = () => {
     }, [motivos, tipo, motivoId]);
 
     useEffect(() => {
+        if (!isTabActive) return undefined;
         const handleKeyDown = (e) => {
             if (e.key === 'F3') {
                 e.preventDefault();
@@ -121,7 +124,7 @@ const InventoryAdjustments = () => {
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [branchId, activeTab]);
+    }, [isTabActive, branchId, activeTab]);
 
     const resetForm = () => {
         setBranchId(getDefaultBranchId());

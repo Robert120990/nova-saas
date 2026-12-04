@@ -30,6 +30,7 @@ const Navbar = ({ onToggleMobileMenu }) => {
             email: user?.email || '',
             username: user?.username || '',
             password: '',
+            enable_workspace_tabs: Boolean(user?.enable_workspace_tabs),
         });
         setShowPassword(false);
         setShowProfile(true);
@@ -40,13 +41,36 @@ const Navbar = ({ onToggleMobileMenu }) => {
         if (!profileForm.nombre || !profileForm.username) {
             return toast.error('El nombre y usuario son requeridos');
         }
+        if (Boolean(user?.enable_workspace_tabs) && !profileForm.enable_workspace_tabs) {
+            const confirmed = await confirmAction(null, {
+                title: '¿Desactivar modo multipestaña?',
+                message: 'Tienes pestañas con cambios sin guardar. Al desactivar la navegación por pestañas se cerrarán las pestañas en segundo plano y esos cambios se perderán.',
+                confirmLabel: 'Descartar y desactivar',
+                cancelLabel: 'Cancelar'
+            });
+            if (!confirmed) return;
+        }
+        const identityChanged =
+            profileForm.nombre !== (user?.nombre || '') ||
+            profileForm.email !== (user?.email || '') ||
+            profileForm.username !== (user?.username || '') ||
+            Boolean(profileForm.password && profileForm.password.trim() !== '');
+
         setSaving(true);
         try {
-            const { data } = await axios.put('/api/users/me', profileForm);
-            await updateUser(data);
+            const { data } = await axios.put('/api/users/me', {
+                ...profileForm,
+                enable_workspace_tabs: profileForm.enable_workspace_tabs ? 1 : 0,
+            });
+            await updateUser({
+                ...data,
+                enable_workspace_tabs: Boolean(data?.enable_workspace_tabs ?? profileForm.enable_workspace_tabs),
+            });
             toast.success('Perfil actualizado correctamente');
             setShowProfile(false);
-            window.location.reload(); // Bruteforce sync
+            if (identityChanged) {
+                window.location.reload(); // Bruteforce sync solo si cambió identidad/credenciales
+            }
         } catch (err) {
             toast.error(err.response?.data?.message || 'Error al actualizar perfil');
         } finally {
@@ -275,7 +299,7 @@ const Navbar = ({ onToggleMobileMenu }) => {
             </div>
 
             {showProfile && (
-                <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+                <div role="dialog" aria-modal="true" data-global-dialog="true" className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
                     <div className="w-full max-w-md bg-[#0f172a] border border-slate-700/50 rounded-2xl shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200">
                         <div className="flex items-center justify-between px-6 py-5 border-b border-slate-800 bg-[#1e293b]/30">
                             <div>
@@ -308,6 +332,24 @@ const Navbar = ({ onToggleMobileMenu }) => {
                                         {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                                     </button>
                                 </div>
+                            </div>
+                            <div className="p-3 bg-indigo-500/10 border border-indigo-500/30 rounded-xl">
+                                <label className="flex items-start gap-3 cursor-pointer select-none">
+                                    <input
+                                        type="checkbox"
+                                        checked={Boolean(profileForm.enable_workspace_tabs)}
+                                        onChange={e => setProfileForm(p => ({ ...p, enable_workspace_tabs: e.target.checked }))}
+                                        className="mt-0.5 w-4 h-4 rounded accent-indigo-500 cursor-pointer shrink-0"
+                                    />
+                                    <div className="space-y-0.5">
+                                        <span className="block text-xs font-bold text-indigo-200">
+                                            Navegación por pestañas (Escritorio)
+                                        </span>
+                                        <span className="block text-[11px] text-slate-400">
+                                            Mantén varios módulos abiertos en la barra superior con atajos Alt+1..9, Alt+Q y Alt+W.
+                                        </span>
+                                    </div>
+                                </label>
                             </div>
                             <div className="flex justify-end gap-3 pt-2">
                                 <button type="button" onClick={() => setShowProfile(false)} className="px-5 py-2 bg-slate-800 hover:bg-slate-700 text-white font-bold rounded-xl text-sm transition-colors">

@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { toast } from 'sonner';
 import { getDeviceId } from '../utils/deviceId';
+import { clearAllDirty } from '../store/dirtyState';
 
 const apiUrl = import.meta.env.VITE_API_URL || '';
 if (apiUrl) {
@@ -73,6 +74,7 @@ export const AuthProvider = ({ children }) => {
             }));
         } catch { /* ignore storage errors */ }
 
+        clearAllDirty();
         setUser(null);
         localStorage.removeItem('user');
         localStorage.removeItem('token');
@@ -87,6 +89,7 @@ export const AuthProvider = ({ children }) => {
 
     const logout = () => {
         isLoggingOutRef.current = true;
+        clearAllDirty();
         try { sessionStorage.removeItem(LOGOUT_NOTICE_KEY); } catch { /* ignore */ }
         axios.post('/api/auth/logout').catch(() => {});
         setUser(null);
@@ -142,6 +145,11 @@ export const AuthProvider = ({ children }) => {
                         reason: data.reason || 'expired',
                         message: data.message
                     });
+                } else if (
+                    typeof data.enable_workspace_tabs === 'boolean' &&
+                    Boolean(user?.enable_workspace_tabs) !== data.enable_workspace_tabs
+                ) {
+                    updateUser({ enable_workspace_tabs: data.enable_workspace_tabs });
                 }
             } catch (error) {
                 if (error.response?.status === 401 && error.response?.data?.sessionTerminated) {

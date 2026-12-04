@@ -1,9 +1,10 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { toast } from 'sonner';
 import { Search, Users, Save, Printer, Loader2, UserCheck, Sparkles } from 'lucide-react';
 import { useAuth } from '../../../context/AuthContext';
+import { useTabActive } from '../../../context/TabActivityContext';
 import Modal from '../../ui/Modal';
 import EmployeeSearchModal from '../EmployeeSearchModal';
 import ContratoTrabajadorSection from './ContratoTrabajadorSection';
@@ -24,6 +25,7 @@ const ContratoLaboralModal = ({
     zIndex = 'z-50'
 }) => {
     const { user } = useAuth();
+    const { isActive: isTabActive } = useTabActive();
     const queryClient = useQueryClient();
     const [isEmpModalOpen, setIsEmpModalOpen] = useState(false);
     const [codigoInput, setCodigoInput] = useState('');
@@ -38,8 +40,10 @@ const ContratoLaboralModal = ({
     });
 
     const [form, setForm] = useState(() => buildInitialContratoForm(null, {}));
+    const patronoAppliedRef = useRef(false);
 
     useEffect(() => {
+        patronoAppliedRef.current = false;
         if (!isOpen) return;
         if (selectedContrato) {
             setForm(buildInitialContratoForm(selectedContrato, patronoDefaults || {}));
@@ -69,10 +73,11 @@ const ContratoLaboralModal = ({
     }, [isOpen, selectedContrato, initialEmployee]);
 
     useEffect(() => {
-        if (!isOpen || !patronoDefaults) return;
+        if (!isOpen || !patronoDefaults || patronoAppliedRef.current) return;
         const hasSavedPatrono = Boolean(selectedContrato?.patrono_nombre && String(selectedContrato.patrono_nombre).trim());
         if (selectedContrato && hasSavedPatrono) return;
 
+        patronoAppliedRef.current = true;
         setForm((prev) => ({
             ...prev,
             patrono_nombre: patronoDefaults.patrono_nombre ?? '',
@@ -90,7 +95,7 @@ const ContratoLaboralModal = ({
 
     // Global F3 shortcut to open Employee Search Modal
     useEffect(() => {
-        if (!isOpen) return;
+        if (!isOpen || !isTabActive) return;
         const handleKeyDown = (e) => {
             if (e.key === 'F3') {
                 e.preventDefault();
@@ -99,7 +104,7 @@ const ContratoLaboralModal = ({
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isOpen]);
+    }, [isOpen, isTabActive]);
 
     const handleSelectEmployee = (emp) => {
         setSelectedEmpInfo(emp);

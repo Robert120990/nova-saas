@@ -182,15 +182,25 @@ const AddProviderPayment = () => {
         enabled: activeTab === 'historial' && !!selectedProviderId,
     });
 
-    // Reset loop protection
+    // Reset loop protection (preservando abonos digitados si hay refetch en segundo plano)
     useEffect(() => {
-        if (loadSuccess && Array.isArray(pendingDocs)) {
-            const currentIds = docRows.map(r => r.purchase_id || r.id).sort().join(',');
+        if (!loadSuccess || !Array.isArray(pendingDocs)) return;
+        setDocRows((prev) => {
+            const currentIds = prev.map(r => r.purchase_id || r.id).sort().join(',');
             const nextIds = pendingDocs.map(r => r.purchase_id || r.id).sort().join(',');
-            if (currentIds !== nextIds || docRows.length === 0) {
-                 setDocRows(pendingDocs.map(d => ({ ...d, id: d.purchase_id || d.id, abono: '', originalSaldo: d.saldo_pendiente })));
-            }
-        }
+            if (currentIds === nextIds && prev.length > 0) return prev;
+
+            const prevMap = new Map(prev.map(r => [r.id, r]));
+            return pendingDocs.map(d => {
+                const rowId = d.purchase_id || d.id;
+                return {
+                    ...d,
+                    id: rowId,
+                    abono: prevMap.get(rowId)?.abono || '',
+                    originalSaldo: d.saldo_pendiente
+                };
+            });
+        });
     }, [pendingDocs, loadSuccess]);
 
     useEffect(() => {

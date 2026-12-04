@@ -16,6 +16,7 @@ import {
     Layers,
     ArrowRight
 } from 'lucide-react';
+import { useTabActive } from '../context/TabActivityContext';
 
 const SHORTCUTS = [
     // --- TRUCOS OCULTOS ---
@@ -348,6 +349,62 @@ const SHORTCUTS = [
         description: 'Control total por teclado de los desplegables avanzados de clientes, proveedores y catálogos.',
         instructions: 'Enter o Espacio para abrir el desplegable, Flechas Arriba/Abajo para desplazarse, Enter para confirmar la opción y Escape o Tab para cerrar.',
         tags: ['global', 'desplegable', 'select', 'flechas', 'teclado']
+    },
+    {
+        id: 'global-workspace-tabs-numbers',
+        keys: ['Alt', '1..9'],
+        category: 'global',
+        isSecret: false,
+        badgeType: 'fast',
+        badgeLabel: '🗂️ Pestañas',
+        title: 'Salto Directo a Pestaña (1–8 y Última con 9)',
+        module: 'Navegación por Pestañas (por usuario)',
+        path: 'En cualquier pantalla (Escritorio)',
+        description: 'Cambia instantáneamente a la pestaña 1 hasta la 8 usando Alt izquierdo + fila numérica superior, o Alt + 9 para ir a la última pestaña abierta.',
+        instructions: 'Mantén presionado Alt izquierdo por un instante para ver el número de cada pestaña en la barra superior. No interfiere con AltGr ni con el teclado numérico.',
+        tags: ['pestañas', 'tabs', 'alt 1', 'alt 2', 'alt 9', 'multitarea', 'navegacion']
+    },
+    {
+        id: 'global-workspace-tabs-mru',
+        keys: ['Alt', 'Q'],
+        category: 'global',
+        isSecret: false,
+        badgeType: 'fast',
+        badgeLabel: '🗂️ Pestañas',
+        title: 'Alternar Última Pestaña Usada (Estilo Alt+Tab)',
+        module: 'Navegación por Pestañas (por usuario)',
+        path: 'En cualquier pantalla (Escritorio)',
+        description: 'Alterna de ida y vuelta entre la pestaña actual y la pestaña anterior más reciente (también funciona con Alt + tecla encima de Tab).',
+        instructions: 'Usa Alt izquierdo + Q (sin Ctrl/AltGr) para saltar rápidamente entre dos pantallas de trabajo como Compras y Kardex o Partidas y Libro Mayor.',
+        tags: ['pestañas', 'tabs', 'alt q', 'alt tab', 'ultima', 'alternar', 'mru']
+    },
+    {
+        id: 'global-workspace-tabs-adjacent',
+        keys: ['Alt', 'RePág / AvPág'],
+        category: 'global',
+        isSecret: false,
+        badgeType: 'nav',
+        badgeLabel: '🗂️ Pestañas',
+        title: 'Desplazarse a Pestaña Anterior o Siguiente',
+        module: 'Navegación por Pestañas (por usuario)',
+        path: 'En cualquier pantalla (Escritorio)',
+        description: 'Recorre secuencialmente las pestañas abiertas hacia la izquierda o derecha sin interferir con el historial del navegador.',
+        instructions: 'Presiona Alt + RePág (PageUp) o Alt + AvPág (PageDown). Fuera de campos de texto también funciona Alt + Shift + Flecha Izquierda/Derecha.',
+        tags: ['pestañas', 'tabs', 'pageup', 'pagedown', 'anterior', 'siguiente']
+    },
+    {
+        id: 'global-workspace-tabs-close-reload',
+        keys: ['Alt', 'W / R'],
+        category: 'global',
+        isSecret: false,
+        badgeType: 'action',
+        badgeLabel: '🗂️ Pestañas',
+        title: 'Cerrar (Alt+W) o Recargar (Alt+R) Pestaña Activa',
+        module: 'Navegación por Pestañas (por usuario)',
+        path: 'En cualquier pantalla (Escritorio)',
+        description: 'Alt + W cierra la pestaña activa (solicitando confirmación si tiene cambios sin guardar) y Alt + R recarga limpiamente solo esa pestaña.',
+        instructions: 'También puedes cerrar cualquier pestaña con clic central (rueda del ratón) o acceder a Fijar/Recargar/Cerrar otras con clic derecho sobre la pestaña.',
+        tags: ['pestañas', 'tabs', 'alt w', 'alt r', 'cerrar', 'recargar', 'fijar']
     }
 ];
 
@@ -362,6 +419,7 @@ const CATEGORIES = [
 ];
 
 const KeyboardShortcuts = () => {
+    const { isActive: isTabActive } = useTabActive();
     const [selectedCategory, setSelectedCategory] = useState('all');
     const [searchQuery, setSearchQuery] = useState('');
     const [lastKeyPressed, setLastKeyPressed] = useState(null);
@@ -369,6 +427,7 @@ const KeyboardShortcuts = () => {
 
     // Interactive key listener to test shortcuts live on the page
     useEffect(() => {
+        if (!isTabActive) return undefined;
         const handleKeyDown = (e) => {
             // Ignore when user is actively typing in the search input
             if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') {
@@ -422,7 +481,7 @@ const KeyboardShortcuts = () => {
 
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, []);
+    }, [isTabActive]);
 
     // Filtered items
     const filteredShortcuts = useMemo(() => {

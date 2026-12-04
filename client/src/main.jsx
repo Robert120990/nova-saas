@@ -7,6 +7,7 @@ import { initSentry } from './config/sentry'
 import ErrorBoundary from './components/ui/ErrorBoundary'
 import { UpdateProvider } from './context/UpdateContext'
 import { setupAxiosRetry } from './utils/resilientAxios'
+import { isAnyDirty } from './store/dirtyState'
 
 // Initialize Sentry error tracking
 initSentry();
@@ -42,6 +43,17 @@ let swRegistration = null;
 
 // Capturar errores de carga de chunks dinámicos en despliegues
 window.addEventListener('vite:preloadError', (event) => {
+    if (isAnyDirty()) {
+        event.preventDefault();
+        console.warn('Vite preload error con formularios sin guardar; solicitando actualización manual al usuario...', event);
+        if (typeof window.__notifyAppUpdate === 'function') {
+            window.__notifyAppUpdate({
+                version: 'Nueva versión',
+                commit: 'chunk_mismatch'
+            });
+        }
+        return;
+    }
     console.warn('Vite preload error (chunk no encontrado tras despliegue), recargando página...', event);
     window.location.reload();
 });

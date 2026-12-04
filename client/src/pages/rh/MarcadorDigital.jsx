@@ -8,6 +8,7 @@ import {
     FileText, Sliders, Lock, UserPlus, CalendarX, Layers
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useTabActive } from '../../context/TabActivityContext';
 import { getTodayString, normalizeDateRangeInput } from '../../utils/dateUtils';
 import { unwrapList } from '../../utils/apiUtils';
 import {
@@ -27,6 +28,7 @@ import {
 
 const MarcadorDigital = () => {
     const { user } = useAuth();
+    const { isActive: isTabActive } = useTabActive();
     const companyId = user?.company_id || null;
     const isAndelsa = companyId === 9 || (typeof user?.company_name === 'string' && user.company_name.toUpperCase().includes('ANDELSA'));
     const hasBiometricModule = Array.isArray(user?.enabled_modules)
@@ -67,7 +69,7 @@ const MarcadorDigital = () => {
         queryKey: ['rh-biometric-devices', companyId],
         queryFn: async () => unwrapList(await axios.get('/api/rh/biometric/devices')),
         enabled: hasBiometricModule,
-        refetchInterval: 15000
+        refetchInterval: isTabActive ? 15000 : false
     });
 
     const devices = Array.isArray(rawDevices) ? rawDevices : [];
@@ -89,7 +91,7 @@ const MarcadorDigital = () => {
         queryKey: ['rh-biometric-daily-radar', companyId, today, '', 'todos'],
         queryFn: async () => (await axios.get('/api/rh/biometric/absences/daily-radar', { params: { date: today } })).data || {},
         enabled: hasBiometricModule,
-        refetchInterval: 30000
+        refetchInterval: isTabActive ? 30000 : false
     });
 
     const alertCount = Number(radarToday?.summary?.sin_justificar || 0) + Number(radarToday?.summary?.pendientes_autorizar || 0);
@@ -116,7 +118,7 @@ const MarcadorDigital = () => {
             return res.data || {};
         },
         enabled: hasBiometricModule && mainTab === 'marcaciones',
-        refetchInterval: 20000
+        refetchInterval: isTabActive ? 20000 : false
     });
 
     const logs = Array.isArray(responseData?.data) ? responseData.data : [];

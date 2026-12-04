@@ -576,20 +576,20 @@ exports.getCloseoutDetailPDF = async (req, res) => {
                     LEFT JOIN gas_station_despachadores d ON r.despachador_id = d.id
                     LEFT JOIN gas_station_closeout_despachadores cd ON cd.closeout_id = r.closeout_id AND cd.despachador_id = r.despachador_id
                     WHERE g.company_id = ? AND g.fecha_turno BETWEEN ? AND ? ${branchFilter}
-                    ORDER BY g.fecha_turno, g.numero_turno, r.id
+                    ORDER BY TRIM(cliente) ASC, g.fecha_turno ASC, g.numero_turno ASC, r.id ASC
                 `;
                 params = [companyId, start_date, end_date, ...branchParams];
                 columns = [
-                    { label: 'Turno', w: 35, accessor: 'numero_turno', align: 'center' },
-                    { label: 'Fecha', w: 60, accessor: 'fecha_turno', format: 'date', align: 'center' },
-                    { label: 'Documento', w: 55, accessor: 'documento' },
-                    { label: 'Cliente', w: 115, accessor: 'cliente' },
-                    { label: 'Producto', w: 75, accessor: 'producto' },
-                    { label: 'Despachador', w: 75, accessor: 'despachador' },
-                    { label: 'Placa', w: 47, accessor: 'placa' },
-                    { label: 'Cantidad', w: 30, accessor: 'cantidad', format: 'qty', align: 'right' },
-                    { label: 'Precio', w: 30, accessor: 'precio', format: 'money', noTotal: true, align: 'right' },
-                    { label: 'Total', w: 30, accessor: 'monto', format: 'money', align: 'right' }
+                    { label: 'Turno', w: 30, accessor: 'numero_turno', align: 'center' },
+                    { label: 'Fecha', w: 52, accessor: 'fecha_turno', format: 'date', align: 'center' },
+                    { label: 'Documento', w: 48, accessor: 'documento' },
+                    { label: 'Cliente', w: 98, accessor: 'cliente' },
+                    { label: 'Producto', w: 70, accessor: 'producto' },
+                    { label: 'Despachador', w: 62, accessor: 'despachador' },
+                    { label: 'Placa', w: 40, accessor: 'placa' },
+                    { label: 'Cantidad', w: 44, accessor: 'cantidad', format: 'qty', align: 'right' },
+                    { label: 'Precio', w: 44, accessor: 'precio', format: 'money', noTotal: true, align: 'right' },
+                    { label: 'Total', w: 64, accessor: 'monto', format: 'money', align: 'right' }
                 ];
                 break;
             }
@@ -667,14 +667,14 @@ exports.getCloseoutDetailPDF = async (req, res) => {
                 g.subtotal += parseFloat(r.monto || 0);
             });
             groups = Array.from(groupMap.values());
-        } else if (tipo_reporte === 'creditos') {
+        } else if (tipo_reporte === 'creditos' || tipo_reporte === 'anticipos_desp') {
             const groupMap = new Map();
             rows.forEach(r => {
                 const key = (r.cliente && r.cliente !== '—') ? r.cliente.trim() : 'SIN CLIENTE';
                 if (!groupMap.has(key)) {
                     groupMap.set(key, {
                         label: key,
-                        groupTitle: `CLIENTE: ${key}`,
+                        groupTitle: `CLIENTE: ${key.toUpperCase()}`,
                         rows: [],
                         subtotal: 0,
                         subtotalCantidad: 0
@@ -685,7 +685,7 @@ exports.getCloseoutDetailPDF = async (req, res) => {
                 g.subtotal += parseFloat(r.monto || 0);
                 g.subtotalCantidad += parseFloat(r.cantidad || 0);
             });
-            groups = Array.from(groupMap.values());
+            groups = groupMap.size > 0 ? Array.from(groupMap.values()) : null;
         }
 
         const reportData = {
@@ -744,7 +744,7 @@ exports.getCloseoutDetailPDF = async (req, res) => {
             };
 
             let excelData = rows.map(mapRow);
-            if (groups) {
+            if (groups && groups.length > 0) {
                 excelData = [];
                 groups.forEach(g => {
                     const headerRow = emptyRow();
@@ -1289,9 +1289,9 @@ exports.getLubricantsComparisonReport = async (req, res) => {
             }
 
             const hasActivity = (
-                Math.abs(cierreIni) > 0.001 || Math.abs(cierreRec) > 0.001 || 
+                Math.abs(cierreIni) > 0.001 || Math.abs(cierreRec) > 0.001 ||
                 Math.abs(cierreVta) > 0.001 || Math.abs(cierreFin) > 0.001 ||
-                Math.abs(invIni) > 0.001 || Math.abs(invEnt) > 0.001 || 
+                Math.abs(invIni) > 0.001 || Math.abs(invEnt) > 0.001 ||
                 Math.abs(invSal) > 0.001 || Math.abs(invFin) > 0.001
             );
 
@@ -1473,8 +1473,8 @@ exports.getLubricantsComparisonReport = async (req, res) => {
             });
 
             return excelService.sendExcelResponse(
-                res, 
-                buffer, 
+                res,
+                buffer,
                 `Auditoria_Lubricantes_${start_date}_al_${end_date}.xlsx`
             );
         }
@@ -1584,11 +1584,11 @@ exports.getLubricantsComparisonReport = async (req, res) => {
 
         // Renderizar encabezado inicial
         let curY = reportPdfHelper.renderHeader(
-            doc, 
-            company, 
-            'REPORTE DE AUDITORÍA DE LUBRICANTES', 
-            periodText, 
-            'landscape', 
+            doc,
+            company,
+            'REPORTE DE AUDITORÍA DE LUBRICANTES',
+            periodText,
+            'landscape',
             branchSubtitle
         );
 
@@ -1603,11 +1603,11 @@ exports.getLubricantsComparisonReport = async (req, res) => {
             if (curY + rowH > pageLimitY) {
                 doc.addPage();
                 curY = reportPdfHelper.renderHeader(
-                    doc, 
-                    company, 
-                    'REPORTE DE AUDITORÍA DE LUBRICANTES', 
-                    periodText, 
-                    'landscape', 
+                    doc,
+                    company,
+                    'REPORTE DE AUDITORÍA DE LUBRICANTES',
+                    periodText,
+                    'landscape',
                     branchSubtitle
                 );
                 drawTableHeader(curY);
@@ -1679,11 +1679,11 @@ exports.getLubricantsComparisonReport = async (req, res) => {
         if (curY + 16 > pageLimitY) {
             doc.addPage();
             curY = reportPdfHelper.renderHeader(
-                doc, 
-                company, 
-                'REPORTE DE AUDITORÍA DE LUBRICANTES', 
-                periodText, 
-                'landscape', 
+                doc,
+                company,
+                'REPORTE DE AUDITORÍA DE LUBRICANTES',
+                periodText,
+                'landscape',
                 branchSubtitle
             );
             drawTableHeader(curY);
@@ -1726,11 +1726,11 @@ exports.getLubricantsComparisonReport = async (req, res) => {
         if (curY + summaryCardH > pageLimitY) {
             doc.addPage();
             curY = reportPdfHelper.renderHeader(
-                doc, 
-                company, 
-                'REPORTE DE AUDITORÍA DE LUBRICANTES', 
-                periodText, 
-                'landscape', 
+                doc,
+                company,
+                'REPORTE DE AUDITORÍA DE LUBRICANTES',
+                periodText,
+                'landscape',
                 branchSubtitle
             );
             curY += 10;
@@ -1742,9 +1742,9 @@ exports.getLubricantsComparisonReport = async (req, res) => {
         // Barra de título del cuadro resumen
         doc.roundedRect(startX, curY, totalW, 16, 5).fill('#1e293b');
         doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#ffffff').text(
-            'CUADRO RESUMEN CONSOLIDADO - AUDITORÍA DE LUBRICANTES (PISTA VS KÁRDEX)', 
-            startX + 10, 
-            curY + 4.5, 
+            'CUADRO RESUMEN CONSOLIDADO - AUDITORÍA DE LUBRICANTES (PISTA VS KÁRDEX)',
+            startX + 10,
+            curY + 4.5,
             { width: totalW - 20, align: 'left' }
         );
 
@@ -1812,4 +1812,4 @@ exports.getLubricantsComparisonReport = async (req, res) => {
         console.error('Error en getLubricantsComparisonReport:', error);
         res.status(500).json({ message: 'Error al generar reporte de auditoría de lubricantes', error: error.message });
     }
-};
+};

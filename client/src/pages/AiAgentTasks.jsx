@@ -2,6 +2,7 @@ import { useState, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { unwrapList } from '../utils/apiUtils';
+import { useTabActive } from '../context/TabActivityContext';
 import { toast } from 'sonner';
 import { formatDateTime } from '../utils/dateUtils';
 import Table from '../components/ui/Table';
@@ -25,6 +26,7 @@ import {
 
 const AiAgentTasks = () => {
     const queryClient = useQueryClient();
+    const { isActive: isTabActive } = useTabActive();
 
     const [search, setSearch] = useState('');
     const [status, setStatus] = useState('todos');
@@ -54,6 +56,7 @@ const AiAgentTasks = () => {
             return res.data;
         },
         refetchInterval: (query) => {
+            if (!isTabActive) return false;
             const items = query.state.data?.data || [];
             const hasActive = items.some(t => ['analizando', 'en_proceso', 'pendiente'].includes(t.status) && t.execution_mode !== 'agent_prompt');
             return hasActive ? 3000 : false;

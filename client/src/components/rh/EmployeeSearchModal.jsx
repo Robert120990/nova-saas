@@ -4,6 +4,7 @@ import axios from 'axios';
 import { Search, X, Users, Briefcase, Building2, ChevronRight, Loader2 } from 'lucide-react';
 import Money from '../ui/Money';
 import { useAuth } from '../../context/AuthContext';
+import { useTabActive } from '../../context/TabActivityContext';
 import { unwrapList } from '../../utils/apiUtils';
 
 const getInitials = (nombres = '', apellidos = '') => {
@@ -26,6 +27,7 @@ const getAvatarColor = (id = 0) => {
 
 const EmployeeSearchModal = ({ isOpen, onClose, onSelect, showSalary = true }) => {
     const { user } = useAuth();
+    const { isActive: isTabActive } = useTabActive();
     const [search, setSearch] = useState('');
     const [debouncedSearch, setDebouncedSearch] = useState('');
     const [selectedDepto, setSelectedDepto] = useState('todos');
@@ -110,7 +112,7 @@ const EmployeeSearchModal = ({ isOpen, onClose, onSelect, showSalary = true }) =
 
     // Keyboard navigation
     useEffect(() => {
-        if (!isOpen) return;
+        if (!isOpen || !isTabActive) return;
 
         const handleKeyDown = (e) => {
             if (e.key === 'ArrowDown') {
@@ -132,7 +134,7 @@ const EmployeeSearchModal = ({ isOpen, onClose, onSelect, showSalary = true }) =
 
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isOpen, filteredEmployees, selectedIndex, onSelect, onClose]);
+    }, [isOpen, isTabActive, filteredEmployees, selectedIndex, onSelect, onClose]);
 
     if (!isOpen) return null;
 

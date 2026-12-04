@@ -33,6 +33,7 @@ import { exportJsonToExcel } from '../utils/excelExport';
 import SearchableSelect from '../components/ui/SearchableSelect';
 import Pagination from '../components/ui/Pagination';
 import { useAuth } from '../context/AuthContext';
+import { useTabActive } from '../context/TabActivityContext';
 import { useConfirm } from '../context/ConfirmContext';
 import Money from '../components/ui/Money';
 import { useDirtyTracker } from '../hooks/useDirtyTracker';
@@ -354,6 +355,7 @@ const getStoredF07Classification = (companyId) => {
 
 const Expenses = () => {
     const { user } = useAuth();
+    const { isActive: isTabActive } = useTabActive();
     const queryClient = useQueryClient();
     const confirm = useConfirm();
 
@@ -957,6 +959,7 @@ const Expenses = () => {
 
     // Atajo global de teclado F10 cuando el formulario esté abierto
     useEffect(() => {
+        if (!isTabActive) return undefined;
         const handleGlobalKeyDown = (e) => {
             if (e.key === 'F10') {
                 e.preventDefault();
@@ -968,7 +971,7 @@ const Expenses = () => {
         };
         window.addEventListener('keydown', handleGlobalKeyDown);
         return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-    }, [isFormOpen]);
+    }, [isTabActive, isFormOpen]);
 
     const resetForm = () => {
         setNumeroDoc('');

@@ -4,6 +4,7 @@ import { FileText, Download, Printer, ExternalLink, X, Loader2, RefreshCw, Recei
 import { toast } from 'sonner';
 import { extractPdfPageCount } from '../../utils/pdfPagination';
 import PdfPageNavigator from '../ui/PdfPageNavigator';
+import { useTabActive } from '../../context/TabActivityContext';
 
 const MONTH_NAMES = [
     '', 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
@@ -11,6 +12,7 @@ const MONTH_NAMES = [
 ];
 
 const PlanillaReportModal = ({ isOpen, onClose, periodo }) => {
+    const { isActive: isTabActive, isInsideWorkspaceTabs } = useTabActive();
     const [pdfUrl, setPdfUrl] = useState(null);
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState(null);
@@ -152,9 +154,10 @@ const PlanillaReportModal = ({ isOpen, onClose, periodo }) => {
 
     // Navegación por teclado (Flechas Izquierda/Derecha, RePág/AvPág)
     useEffect(() => {
-        if (!isOpen || !pdfUrl || totalPages <= 1) return;
+        if (!isOpen || !isTabActive || !pdfUrl || totalPages <= 1) return;
 
         const handleKeyboardNav = (e) => {
+            if (e.altKey || e.ctrlKey || e.metaKey) return;
             const tag = e.target?.tagName?.toLowerCase();
             if (tag === 'input' || tag === 'textarea' || e.target?.isContentEditable) return;
 
@@ -169,7 +172,7 @@ const PlanillaReportModal = ({ isOpen, onClose, periodo }) => {
 
         window.addEventListener('keydown', handleKeyboardNav);
         return () => window.removeEventListener('keydown', handleKeyboardNav);
-    }, [isOpen, pdfUrl, totalPages]);
+    }, [isOpen, isTabActive, pdfUrl, totalPages]);
 
     // Sincronizar página en iframe de forma efectiva
     useEffect(() => {
@@ -185,7 +188,7 @@ const PlanillaReportModal = ({ isOpen, onClose, periodo }) => {
 
     // Close on ESC
     useEffect(() => {
-        if (!isOpen) return;
+        if (!isOpen || !isTabActive) return;
         const handleKeyDown = (e) => {
             if (e.key === 'Escape') {
                 e.preventDefault();
@@ -196,7 +199,7 @@ const PlanillaReportModal = ({ isOpen, onClose, periodo }) => {
         };
         window.addEventListener('keydown', handleKeyDown, true);
         return () => window.removeEventListener('keydown', handleKeyDown, true);
-    }, [isOpen, onClose]);
+    }, [isOpen, isTabActive, onClose]);
 
     const handleDownload = () => {
         if (!pdfUrl) return;
@@ -229,7 +232,7 @@ const PlanillaReportModal = ({ isOpen, onClose, periodo }) => {
             onClick={onClose}
         >
             <div
-                className="bg-white rounded-3xl w-full max-w-6xl h-[92vh] max-h-[92vh] shadow-2xl flex flex-col border border-slate-200 overflow-hidden animate-in zoom-in-95 duration-150"
+                className={`bg-white rounded-3xl w-full max-w-6xl ${isInsideWorkspaceTabs ? 'h-full max-h-full' : 'h-[92vh] max-h-[92vh]'} shadow-2xl flex flex-col border border-slate-200 overflow-hidden animate-in zoom-in-95 duration-150`}
                 onClick={e => e.stopPropagation()}
             >
                 {/* Header */}

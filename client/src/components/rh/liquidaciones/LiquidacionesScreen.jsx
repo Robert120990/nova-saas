@@ -12,6 +12,7 @@ import { toast } from 'sonner';
 import { Plus, Edit, Trash2, Search } from 'lucide-react';
 import Money from '../../ui/Money';
 import { useDirtyTracker } from '../../../hooks/useDirtyTracker';
+import { useTabActive } from '../../../context/TabActivityContext';
 import { useFormDraft } from '../../../hooks/useFormDraft';
 import EmployeeSearchModal from '../../rh/EmployeeSearchModal';
 
@@ -38,6 +39,7 @@ import ConfirmarInactivarModal from './ConfirmarInactivarModal';
 const LiquidacionesScreen = ({ companyId }) => {
     const queryClient = useQueryClient();
     const confirm = useConfirm();
+    const { isActive: isTabActive } = useTabActive();
     const headers = { 'x-company-id': companyId };
     const [loadingEmployee, setLoadingEmployee] = useState(false);
     const [employeeError, setEmployeeError] = useState('');
@@ -175,12 +177,13 @@ const LiquidacionesScreen = ({ companyId }) => {
 
     // F3 shortcut
     useEffect(() => {
+        if (!isTabActive) return undefined;
         const handleKeyDown = (e) => {
             if (e.key === 'F3') { e.preventDefault(); if (isModalOpen && !savingRef.current && !loadingEmployee) setIsEmpModalOpen(true); }
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isModalOpen]);
+    }, [isTabActive, isModalOpen]);
 
 
     const { data: response = { data: [], total: 0, totalPages: 0 }, isLoading } = useQuery({

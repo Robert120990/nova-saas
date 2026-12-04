@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import axios from 'axios';
 import { useAuth } from '../../context/AuthContext';
+import { useTabActive } from '../../context/TabActivityContext';
 import Money from '../ui/Money';
 import { 
     Factory, 
@@ -16,6 +17,7 @@ import {
 
 export default function DashboardAndelsa() {
     const { user } = useAuth();
+    const { isActive: isTabActive } = useTabActive();
     const [dispatchFilter, setDispatchFilter] = useState('all'); // 'all' | 'today' | 'tomorrow'
     const [calendarTab, setCalendarTab] = useState('prep'); // 'prep' | 'calendar'
     const [forceKey, setForceKey] = useState(0);
@@ -32,7 +34,7 @@ export default function DashboardAndelsa() {
         staleTime: 60000,
         gcTime: 300000,
         refetchOnWindowFocus: false,
-        refetchInterval: 60000
+        refetchInterval: isTabActive ? 60000 : false
     });
 
     const { 

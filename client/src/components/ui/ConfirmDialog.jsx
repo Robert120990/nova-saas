@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { AlertTriangle, Trash2, HelpCircle, CheckCircle } from 'lucide-react';
+import { useTabActive } from '../../context/TabActivityContext';
 
 const VARIANTS = {
     danger: {
@@ -47,6 +48,7 @@ const ConfirmDialog = ({
     onClose,
 }) => {
     const confirmRef = useRef(null);
+    const { isActive: isTabActive } = useTabActive();
     const config = VARIANTS[variant] || VARIANTS.danger;
     const Icon = config.icon;
 
@@ -56,7 +58,7 @@ const ConfirmDialog = ({
     const finalCancelLabel = cancelLabel || cancelText || 'Cancelar';
 
     useEffect(() => {
-        if (!isOpen) return;
+        if (!isOpen || !isTabActive) return;
 
         // Focus confirm button on open
         const timer = setTimeout(() => {
@@ -74,13 +76,17 @@ const ConfirmDialog = ({
             clearTimeout(timer);
             document.removeEventListener('keydown', handleKeyDown);
         };
-    }, [isOpen, onConfirm, handleCancel]);
+    }, [isOpen, isTabActive, onConfirm, handleCancel]);
 
     if (!isOpen) return null;
 
     return (
         <div
-            className="fixed inset-0 z-[9999] flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-hidden={!isTabActive}
+            data-global-dialog={isTabActive ? 'true' : undefined}
+            className={`fixed inset-0 z-[9999] ${isTabActive ? 'flex' : 'hidden'} items-center justify-center p-4`}
             style={{ backgroundColor: 'rgba(15, 23, 42, 0.6)', backdropFilter: 'blur(4px)' }}
             onClick={handleCancel}
         >

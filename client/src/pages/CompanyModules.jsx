@@ -21,6 +21,7 @@ import {
     RefreshCw
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useTabActive } from '../context/TabActivityContext';
 
 const MODULE_ICONS = {
     sales: Receipt,
@@ -37,6 +38,7 @@ const MODULE_ICONS = {
 
 export default function CompanyModules() {
     const { user, updateUser } = useAuth();
+    const { isActive: isTabActive } = useTabActive();
     const [searchParams] = useSearchParams();
     const queryClient = useQueryClient();
     
@@ -47,11 +49,12 @@ export default function CompanyModules() {
     const [searchQuery, setSearchQuery] = useState('');
 
     useEffect(() => {
+        if (!isTabActive) return;
         const param = searchParams.get('company_id');
         if (param) {
             setSelectedCompanyId(parseInt(param, 10));
         }
-    }, [searchParams]);
+    }, [isTabActive, searchParams]);
 
     // Obtener la matriz de módulos y empresas
     const { data: matrixData = { available_modules: [], companies: [] }, isLoading } = useQuery({

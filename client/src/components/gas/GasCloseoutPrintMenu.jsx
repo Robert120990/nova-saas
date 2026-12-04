@@ -3,6 +3,7 @@ import { Printer, ChevronDown, FileText, Files, Loader2 } from 'lucide-react';
 import axios from 'axios';
 import { toast } from 'sonner';
 import { downloadCloseoutPdf, printCloseoutAnnex } from '../../utils/closeoutPdf';
+import { useTabActive } from '../../context/TabActivityContext';
 
 const ANNEX_OPTIONS = [
     { key: 'remesas', label: 'Remesas' },
@@ -25,6 +26,7 @@ const GasCloseoutPrintMenu = ({
     compact = false,
     className = ''
 }) => {
+    const { isActive: isTabActive } = useTabActive();
     const [isOpen, setIsOpen] = useState(false);
     const [loadingKey, setLoadingKey] = useState(null);
     const menuRef = useRef(null);
@@ -32,6 +34,10 @@ const GasCloseoutPrintMenu = ({
     const isCerrado = estado === 'cerrado';
 
     useEffect(() => {
+        if (!isTabActive && isOpen) {
+            setIsOpen(false);
+            return undefined;
+        }
         const handleClickOutside = (e) => {
             if (menuRef.current && !menuRef.current.contains(e.target)) {
                 setIsOpen(false);
@@ -44,7 +50,7 @@ const GasCloseoutPrintMenu = ({
             }
         };
 
-        if (isOpen) {
+        if (isOpen && isTabActive) {
             document.addEventListener('mousedown', handleClickOutside);
             document.addEventListener('keydown', handleEscape);
         }
@@ -52,7 +58,7 @@ const GasCloseoutPrintMenu = ({
             document.removeEventListener('mousedown', handleClickOutside);
             document.removeEventListener('keydown', handleEscape);
         };
-    }, [isOpen]);
+    }, [isOpen, isTabActive]);
 
     const handlePrintSummary = async () => {
         setIsOpen(false);

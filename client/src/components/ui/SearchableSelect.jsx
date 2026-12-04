@@ -4,6 +4,7 @@ import { Search, ChevronDown, Check, X, Loader2 } from 'lucide-react';
 import { matchScore } from '../../utils/fuzzySearch';
 import { analyzeFieldMatch, isNitFocusedSearch } from '../../utils/textHighlight';
 import HighlightedText from './HighlightedText';
+import { useTabActive } from '../../context/TabActivityContext';
 
 /**
  * Super Defensive SearchableSelect
@@ -43,8 +44,15 @@ const SearchableSelect = forwardRef(({
     onPressEnter = null,
     className = ''
 }, ref) => {
+    const { isActive: isTabActive } = useTabActive();
     const canClear = Boolean(isClearable || allowClear);
     const [isOpen, setIsOpen] = useState(false);
+
+    useEffect(() => {
+        if (!isTabActive && isOpen) {
+            setIsOpen(false);
+        }
+    }, [isTabActive, isOpen]);
     const [search, setSearch] = useState('');
     const [focusIdx, setFocusIdx] = useState(-1);
     const [isMobileViewport, setIsMobileViewport] = useState(() => (typeof window !== 'undefined' ? window.innerWidth < 640 : false));
@@ -754,7 +762,7 @@ const SearchableSelect = forwardRef(({
                 </div>
             </div>
 
-            {typeof document !== 'undefined' && dropdownPanel && createPortal(dropdownPanel, document.body)}
+            {typeof document !== 'undefined' && isTabActive && dropdownPanel && createPortal(dropdownPanel, document.body)}
 
             <input type="hidden" name={name} value={rawValue || ''} />
         </div>

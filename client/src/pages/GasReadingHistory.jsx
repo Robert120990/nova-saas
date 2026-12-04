@@ -8,6 +8,7 @@ import { History, Eye, Lock, Unlock, Search, Pencil, Trash2, Loader2, AlertTrian
 import { toast } from 'sonner';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useTabActive } from '../context/TabActivityContext';
 import { downloadCloseoutPdf } from '../utils/closeoutPdf';
 import { GasCloseoutPrintMenu, GasReopenRequestModal } from '../components/gas';
 import Money from '../components/ui/Money';
@@ -16,6 +17,7 @@ const GasReadingHistory = () => {
     const queryClient = useQueryClient();
     const navigate = useNavigate();
     const { user } = useAuth();
+    const { isActive: isTabActive } = useTabActive();
     const [searchTerm, setSearchTerm] = useState('');
     const [page, setPage] = useState(1);
     const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -41,7 +43,7 @@ const GasReadingHistory = () => {
     const { data: response = { data: [], total: 0, totalPages: 0 }, isLoading } = useQuery({
         queryKey: ['gas-closeouts', debouncedSearch, page, user?.branch_id],
         queryFn: async () => (await axios.get('/api/gas-station/closeouts', { params: { search: debouncedSearch, page, branch_id: user?.branch_id } })).data,
-        refetchInterval: 4000
+        refetchInterval: isTabActive ? 4000 : false
     });
 
     const deleteMutation = useMutation({

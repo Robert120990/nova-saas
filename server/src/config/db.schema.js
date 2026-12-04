@@ -50,7 +50,7 @@ REGLAS DE MULTI-TENENCIA:
 
 ### users (Usuarios del sistema)
 - id, company_id, role_id, username, password (hash), nombre, email
-- telefono, allowed_ips JSON, allow_concurrent_sessions TINYINT(1) DEFAULT 0
+- telefono, allowed_ips JSON, allow_concurrent_sessions TINYINT(1) DEFAULT 0, enable_workspace_tabs TINYINT(1) DEFAULT 0
 - status ENUM('activo','inactivo'), created_at
 - UNIQUE(company_id, username)
 

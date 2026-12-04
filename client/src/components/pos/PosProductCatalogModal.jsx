@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import Money from '../ui/Money';
 import Pagination from '../ui/Pagination';
+import { useTabActive } from '../../context/TabActivityContext';
 
 /**
  * PosProductCatalogModal Component
@@ -143,8 +144,9 @@ const PosProductCatalogModal = ({
         addToCart
     ]);
 
+    const { isActive: isTabActive } = useTabActive();
     useEffect(() => {
-        if (!isOpen) return;
+        if (!isOpen || !isTabActive) return;
         const handleKeyDown = (e) => {
             if (e.key === 'Escape') {
                 e.preventDefault();
@@ -177,7 +179,7 @@ const PosProductCatalogModal = ({
         };
         window.addEventListener('keydown', handleKeyDown, true);
         return () => window.removeEventListener('keydown', handleKeyDown, true);
-    }, [isOpen, onClose, orderedEntries.length, handleTriggerEnter]);
+    }, [isOpen, isTabActive, onClose, orderedEntries.length, handleTriggerEnter]);
 
     if (!isOpen) return null;
 

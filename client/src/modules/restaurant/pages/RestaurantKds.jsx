@@ -4,6 +4,7 @@ import axios from 'axios';
 import { UtensilsCrossed, Volume2, VolumeX, Ban, RefreshCw, CheckCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '../../../context/AuthContext';
+import { useTabActive } from '../../../context/TabActivityContext';
 import { unwrapList } from '../../../utils/apiUtils';
 import useRestaurantSocket from '../hooks/useRestaurantSocket';
 import RestaurantKdsCard from '../components/RestaurantKdsCard';
@@ -11,6 +12,7 @@ import RestaurantUnavailableProductsModal from '../components/modals/RestaurantU
 
 export default function RestaurantKds() {
     const { user } = useAuth();
+    const { isActive: isTabActive } = useTabActive();
     const queryClient = useQueryClient();
     const [selectedStation, setSelectedStation] = useState('all');
     const [soundEnabled, setSoundEnabled] = useState(true);
@@ -73,7 +75,7 @@ export default function RestaurantKds() {
             const res = await axios.get(url, { params: { branch_id: branchId } });
             return res.data?.data || [];
         },
-        refetchInterval: 10000 // Refresco de seguridad cada 10s
+        refetchInterval: isTabActive ? 10000 : false // Refresco de seguridad cada 10s
     });
 
     const { data: unavailableProducts = [] } = useQuery({

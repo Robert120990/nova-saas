@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { exportAoaToExcel } from '../utils/excelExport';
 import { useAuth } from '../context/AuthContext';
+import { useTabActive } from '../context/TabActivityContext';
 import { useConfirm } from '../context/ConfirmContext';
 import Table from '../components/ui/Table';
 import Pagination from '../components/ui/Pagination';
@@ -40,6 +41,7 @@ import useWebSocket from '../hooks/useWebSocket';
 
 const PhysicalInventory = () => {
     const { user } = useAuth();
+    const { isActive: isTabActive } = useTabActive();
     const queryClient = useQueryClient();
     const confirm = useConfirm();
     const [activeTab, setActiveTab] = useState('nuevo');
@@ -237,6 +239,7 @@ const PhysicalInventory = () => {
 
     // F3 Keyboard Shortcut
     useEffect(() => {
+        if (!isTabActive) return undefined;
         const handleKeyDown = (e) => {
             if (e.key === 'F3') {
                 e.preventDefault();
@@ -246,7 +249,7 @@ const PhysicalInventory = () => {
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [branchId, activeTab]);
+    }, [isTabActive, branchId, activeTab]);
 
     // WebSocket para tiempo real
     const refreshInventoryItems = async (invId) => {

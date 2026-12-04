@@ -6,6 +6,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { useDirtyTracker } from '../../../hooks/useDirtyTracker';
+import { useTabActive } from '../../../context/TabActivityContext';
 import Table from '../../ui/Table';
 import Pagination from '../../ui/Pagination';
 import { useConfirm } from '../../../context/ConfirmContext';
@@ -33,6 +34,7 @@ import VacacionesModal from './VacacionesModal';
 import VacacionesElegiblesModal from './VacacionesElegiblesModal';
 
 const VacacionesScreen = ({ companyId }) => {
+    const { isActive: isTabActive } = useTabActive();
     const queryClient = useQueryClient();
     const confirm = useConfirm();
     const headers = { 'x-company-id': companyId };
@@ -101,6 +103,7 @@ const VacacionesScreen = ({ companyId }) => {
 
     // F3 shortcut
     useEffect(() => {
+        if (!isTabActive) return undefined;
         const handleKeyDown = (e) => {
             if (e.key === 'F3') {
                 e.preventDefault();
@@ -111,7 +114,7 @@ const VacacionesScreen = ({ companyId }) => {
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isModalOpen]);
+    }, [isTabActive, isModalOpen]);
 
     const { data: response = { data: [], total: 0, totalPages: 0 }, isLoading } = useQuery({
         queryKey: ['rh-planilla-vacaciones', companyId, debouncedSearch, page, filterAño, filterMes],

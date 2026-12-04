@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import axios from 'axios';
 import { useAuth } from '../../context/AuthContext';
+import { useTabActive } from '../../context/TabActivityContext';
 import Money from '../ui/Money';
 import CategorySalesChart from './CategorySalesChart';
 import { 
@@ -24,6 +25,7 @@ import StatCard from './StatCard';
 
 export default function DashboardGeneral() {
     const { user } = useAuth();
+    const { isActive: isTabActive } = useTabActive();
     const [forceKey, setForceKey] = useState(0);
 
     const { data: stats, isLoading, isFetching } = useQuery({
@@ -38,7 +40,7 @@ export default function DashboardGeneral() {
         staleTime: 60000,
         gcTime: 300000,
         refetchOnWindowFocus: false,
-        refetchInterval: 60000
+        refetchInterval: isTabActive ? 60000 : false
     });
 
     if (isLoading) {

@@ -18,6 +18,7 @@ import {
 import { toast } from 'sonner';
 import Money from '../ui/Money';
 import { getComidaColor } from '../comidaVista/comidaVistaColors';
+import { useTabActive } from '../../context/TabActivityContext';
 
 const VIEW_MODE_STORAGE_KEY = 'sipe_comida_vista_view_mode';
 const GRID_SIZE_STORAGE_KEY = 'sipe_comida_vista_grid_size';
@@ -78,6 +79,7 @@ const PosComidaVistaModal = ({
     getCustomerAgreedPrice,
     previewMode = false
 }) => {
+    const { isActive: isTabActive } = useTabActive();
     const [activeSectionId, setActiveSectionId] = useState('all');
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedQuantities, setSelectedQuantities] = useState({});
@@ -287,7 +289,7 @@ const PosComidaVistaModal = ({
     }, [isOpen, isLoading, data, sections]);
 
     useEffect(() => {
-        if (!isOpen) return;
+        if (!isOpen || !isTabActive) return;
         const onKey = (e) => {
             if (e.key === 'Escape') {
                 e.preventDefault();
