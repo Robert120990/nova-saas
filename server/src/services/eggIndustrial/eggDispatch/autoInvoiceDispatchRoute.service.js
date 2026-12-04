@@ -1,6 +1,7 @@
 const { eggStock, emitSavedSale, pool, dteService, mailerService, resolveEggCatalogProduct, eggReturnableService, safeNum, safeInt, getPresentationWeightLbs } = require('../../../controllers/eggDispatch/shared');
 const { validateDocumentNumber } = require('../../../utils/svfeValidators');
 const { resolveFeIdLimit } = require('../../../utils/dteFeLimit');
+const { calculateIvaRetention } = require('../../../utils/fiscalTaxHelper');
 
 const autoInvoiceDispatchRoute = async (req) => {
     const responseHeaders = {};
@@ -454,13 +455,19 @@ const autoInvoiceDispatchRoute = async (req) => {
             const finalTotalIva = safeNum(totalIva, 0);
             const finalTotalExento = safeNum(totalExento, 0);
             const finalTotalNoSujeto = safeNum(totalNoSujeto, 0);
-            let retencion = 0;
-            let percepcion = 0;
-            if (company.tipo_contribuyente !== 'Grande' && customer.condicion_fiscal === 'gran contribuyente' && dteType === '03') {
-                if (finalTotalGravado >= 100) {
-                    retencion = Math.round(finalTotalGravado * 0.01 * 100) / 100;
-                }
-            }
+            const [taxCfgRows] = await connection.query(
+                'SELECT retencion_rate FROM tax_configurations WHERE company_id = ? LIMIT 1',
+                [company_id]
+            );
+            const retencionRate = (parseFloat(taxCfgRows[0]?.retencion_rate) || 1) / 100;
+            const retencion = calculateIvaRetention({
+                dteType,
+                gravadoNeto: finalTotalGravado,
+                company,
+                customer,
+                retencionRate
+            });
+            const percepcion = 0;
             const finalRetencion = safeNum(retencion, 0);
             const finalPercepcion = safeNum(percepcion, 0);
 

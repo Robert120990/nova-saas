@@ -42,6 +42,7 @@ import { useDirtyTracker } from '../hooks/useDirtyTracker';
 import { validateDocumentNumber, isValidDocumentNumber, formatNRC } from '../utils/svfeValidators';
 import { unwrapList } from '../utils/apiUtils';
 import { resolveFeIdLimit, formatFeIdLimit } from '../utils/dteFeLimit';
+import { isCompanyGranContribuyente, isCustomerGranContribuyente } from '../utils/fiscalTaxHelper';
 
 import ItemDiscountDialog from '../components/pos/ItemDiscountDialog';
 import GeneralDiscountDialog from '../components/pos/GeneralDiscountDialog';
@@ -2307,8 +2308,8 @@ const SalesTerminal = () => {
         // Retención y Percepción
         let retencion = 0;
         let percepcion = 0;
-        const nosAgenteRetencion = currentCompany?.tipo_contribuyente === 'Grande';
-        const clienteGC = selectedCustomerData?.condicion_fiscal === 'gran contribuyente';
+        const nosAgenteRetencion = isCompanyGranContribuyente(currentCompany);
+        const clienteGC = isCustomerGranContribuyente(selectedCustomerData);
         
         const retencionRate = parseFloat(taxSettings?.retencion_rate || 1) / 100;
         const percepcionRate = parseFloat(taxSettings?.percepcion_rate || 1) / 100;
@@ -3299,7 +3300,7 @@ const SalesTerminal = () => {
                                             <span className="text-[8px] font-black text-indigo-400 uppercase tracking-tighter">Condición Fiscal</span>
                                             <div className="flex items-center gap-1.5 flex-wrap">
                                                 <span className="text-[10px] font-bold truncate uppercase" title={selectedCustomerData.condicion_fiscal || (selectedCustomerData.nrc ? 'contribuyente' : 'otro')}
-                                                    style={{ color: selectedCustomerData.condicion_fiscal === 'gran contribuyente' ? '#d97706' : '#334155' }}>
+                                                    style={{ color: isCustomerGranContribuyente(selectedCustomerData) ? '#d97706' : '#334155' }}>
                                                     {selectedCustomerData.condicion_fiscal === 'otro' 
                                                         ? 'CONSUMIDOR FINAL' 
                                                         : (selectedCustomerData.condicion_fiscal || (selectedCustomerData.nrc ? 'CONTRIBUYENTE' : 'CONSUMIDOR FINAL')).toUpperCase()}

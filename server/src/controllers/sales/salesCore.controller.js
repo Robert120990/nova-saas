@@ -25,6 +25,7 @@ const eggReturnableService = require('../../services/eggReturnableService');
 const { formatDeliveryDteJson } = require('../../utils/dteDeliveryHelper');
 const salesCreditNoteLinkService = require('../../services/salesCreditNoteLink.service');
 const { resolveFeIdLimit, formatFeIdLimit } = require('../../utils/dteFeLimit');
+const { calculateIvaRetention } = require('../../utils/fiscalTaxHelper');
 
 
 // --- CREACIÓN, CONSULTA Y ANULACIÓN DE VENTAS ---
@@ -58,7 +59,7 @@ const createSale = async (req, res) => {
         let customerRow = null;
         if (header.customer_id) {
             const [custRows] = await connection.query(
-                'SELECT id, nombre, nit, numero_documento, nrc, tipo_documento, departamento, municipio, distrito, direccion FROM customers WHERE id = ? AND company_id = ?',
+                'SELECT id, nombre, nit, numero_documento, nrc, tipo_documento, condicion_fiscal, tipo_contribuyente, exento_iva, departamento, municipio, distrito, direccion FROM customers WHERE id = ? AND company_id = ?',
                 [header.customer_id, req.company_id]
             );
             customerRow = custRows[0] || null;
@@ -370,6 +371,40 @@ const createSale = async (req, res) => {
                         }
                     }
                 }
+            }
+        }
+
+        // 0f. Respaldo en backend para Retención 1% IVA (Gran Contribuyente):
+        // Si el cliente es Gran Contribuyente, la empresa emisora no lo es y el gravado neto >= $100,
+        // garantiza que no se pierda la retención por caché desactualizado o diferencias de mayúsculas en POS.
+        const incomingRet = parseFloat(header.total_retencion || header.iva_retenido || 0);
+        if (['01', '03'].includes(String(header.dte_type || '')) && customerRow && !(incomingRet > 0)) {
+            const gravadoNetoHeader = parseFloat(header.total_gravado || 0);
+            const [taxCfgRows] = await connection.query(
+                'SELECT retencion_rate FROM tax_configurations WHERE company_id = ? LIMIT 1',
+                [req.company_id]
+            );
+            const retRate = (parseFloat(taxCfgRows[0]?.retencion_rate) || 1) / 100;
+            const autoRet = calculateIvaRetention({
+                dteType: header.dte_type,
+                gravadoNeto: gravadoNetoHeader,
+                company,
+                customer: customerRow,
+                retencionRate: retRate
+            });
+            if (autoRet > 0) {
+                const prevTotalPagar = parseFloat(header.total_pagar || 0);
+                const nextTotalPagar = Math.max(0, Math.round((prevTotalPagar - autoRet) * 100) / 100);
+                header.total_retencion = autoRet;
+                header.iva_retenido = autoRet;
+                header.total_pagar = nextTotalPagar;
+                if (Array.isArray(payments) && payments.length === 1) {
+                    const pMonto = parseFloat(payments[0].monto || 0);
+                    if (Math.abs(pMonto - prevTotalPagar) < 0.02) {
+                        payments[0].monto = nextTotalPagar;
+                    }
+                }
+                console.log(`[createSale] Retención 1% ($${autoRet.toFixed(2)}) aplicada automáticamente en backend para cliente GC #${customerRow.id} (${customerRow.nombre}).`);
             }
         }
 

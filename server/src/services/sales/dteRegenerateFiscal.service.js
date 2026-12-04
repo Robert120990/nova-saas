@@ -1,3 +1,5 @@
+const { isCompanyGranContribuyente, isCustomerGranContribuyente } = require('../../utils/fiscalTaxHelper');
+
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const round4 = (n) => Math.round((Number(n) || 0) * 10000) / 10000;
 const round6 = (n) => Math.round((Number(n) || 0) * 1000000) / 1000000;
@@ -57,10 +59,10 @@ function recalculateSaleWithCurrentCustomer({
     const addIvaFromExempt = options.addIvaFromExempt === true;
 
     const currentExento = isCustomerExemptFlag(customer);
-    const currentGC = String(customer?.condicion_fiscal || '').trim().toLowerCase() === 'gran contribuyente';
+    const currentGC = isCustomerGranContribuyente(customer);
     const currentAppliesFovial = customer ? (Number(customer.aplica_fovial) !== 0 && customer.aplica_fovial !== false) : true;
     const currentAppliesCotrans = customer ? (Number(customer.aplica_cotrans) !== 0 && customer.aplica_cotrans !== false) : true;
-    const nosAgenteRetencion = String(company?.tipo_contribuyente || '').trim().toLowerCase() === 'grande';
+    const nosAgenteRetencion = isCompanyGranContribuyente(company);
 
     let hasNonFuelGravToExempt = false;
     let hasNonFuelExemptToGrav = false;

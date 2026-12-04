@@ -3,6 +3,7 @@ const { validateDocumentNumber } = require('../utils/svfeValidators');
 const reportPdfHelper = require('../utils/reportPdfHelper');
 const excelService = require('../services/excel.service');
 const { buildCustomerSearchQuery } = require('../services/customerSearch.service');
+const { normalizeCondicionFiscal } = require('../utils/fiscalTaxHelper');
 
 const getCustomers = async (req, res) => {
     try {
@@ -167,6 +168,9 @@ const createCustomer = async (req, res) => {
 
     // Normalización de condición fiscal según NRC:
     // Sin NRC no es contribuyente de IVA; se normaliza a 'otro' (consumidor final)
+    if (data.condicion_fiscal) {
+        data.condicion_fiscal = normalizeCondicionFiscal(data.condicion_fiscal);
+    }
     if (!data.nrc && (!data.condicion_fiscal || data.condicion_fiscal === 'contribuyente')) {
         data.condicion_fiscal = 'otro';
     } else if (data.nrc && data.condicion_fiscal === 'otro') {
@@ -254,6 +258,9 @@ const updateCustomer = async (req, res) => {
     }
 
     // Normalización de condición fiscal según NRC:
+    if (data.condicion_fiscal) {
+        data.condicion_fiscal = normalizeCondicionFiscal(data.condicion_fiscal);
+    }
     if (data.nrc !== undefined || data.condicion_fiscal !== undefined) {
         if (!data.nrc && data.condicion_fiscal === 'contribuyente') {
             data.condicion_fiscal = 'otro';

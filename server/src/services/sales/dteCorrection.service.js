@@ -1,6 +1,7 @@
 const { getEffectiveProductId, getLubricantCategoryIds, isLubricantProduct } = require('../../controllers/sales/salesUtils');
 const { validateDocumentNumber } = require('../../utils/svfeValidators');
 const { resolveFeIdLimit, ensureCompanyFeIdLimitColumn } = require('../../utils/dteFeLimit');
+const { isCompanyGranContribuyente, isCustomerGranContribuyente } = require('../../utils/fiscalTaxHelper');
 
 const round2 = (n) => Number(Math.round((Number(n) || 0) + 'e+2') + 'e-2') || 0;
 const round4 = (n) => Number(Math.round((Number(n) || 0) + 'e+4') + 'e-4') || 0;
@@ -291,8 +292,8 @@ function recalculateSaleDraft({
     let percepcion = round2(Math.max(0, parseFloat(header.iva_percibido || 0)));
 
     if (recalcRetencionPercepcion && customer && ['01', '03', '05', '06'].includes(type)) {
-        const nosAgente = String(company?.tipo_contribuyente || '').trim().toLowerCase() === 'grande';
-        const custGC = String(customer?.condicion_fiscal || '').trim().toLowerCase() === 'gran contribuyente';
+        const nosAgente = isCompanyGranContribuyente(company);
+        const custGC = isCustomerGranContribuyente(customer);
         const calcRet = (!nosAgente && custGC && gravadoNetoHeader >= 100) ? round2(gravadoNetoHeader * retRate) : 0;
         const calcPerc = (['03', '05', '06'].includes(type) && nosAgente && !custGC && gravadoNetoHeader >= 100) ? round2(gravadoNetoHeader * percRate) : 0;
         if (Math.abs(calcRet - retencion) >= 0.01) {
