@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { verifyToken, checkPermission } = require('../middlewares/auth');
 const tenantMiddleware = require('../middlewares/tenant');
+const idempotencyMiddleware = require('../middlewares/idempotency.middleware');
 const upload = require('../config/upload');
 const multer = require('multer');
 const memoryUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
@@ -405,6 +406,7 @@ router.get('/print-agent/file/:filename', printAgentController.downloadFile);
 
 // Multi-tenant scoped routes
 router.use(tenantMiddleware);
+router.use(idempotencyMiddleware);
 router.use(require('../middlewares/audit'));
 
 // Purchase Period (Tenant scoped)

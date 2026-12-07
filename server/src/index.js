@@ -8,7 +8,6 @@ const { logger, httpLogger } = require('./utils/logger');
 const authRoutes = require('./routes/auth.routes');
 const integrationContractRoutes = require('./routes/integrationContract.routes');
 const apiRoutes = require('./routes/api.routes');
-const idempotencyMiddleware = require('./middlewares/idempotency.middleware');
 const { syncAllCrtCertificates } = require('./utils/certSync');
 
 const app = express();
@@ -156,7 +155,6 @@ app.get(['/health', '/api/health'], (req, res) => {
     });
 });
 
-app.use('/api', idempotencyMiddleware);
 app.use('/api', apiRoutes);
 
 // Serve client built files in production with strict cache headers for SPA/PWA

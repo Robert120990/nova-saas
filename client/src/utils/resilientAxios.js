@@ -46,6 +46,17 @@ export function setupAxiosRetry(axiosInstance = axios) {
                 return Promise.reject(error);
             }
 
+            // Never retry non-idempotent sale creation without an idempotency key header
+            const method = String(config.method || 'get').toUpperCase();
+            const hasIdempotencyKey = Boolean(
+                config.headers?.['x-idempotency-key'] ||
+                config.headers?.['X-Idempotency-Key'] ||
+                (typeof config.headers?.get === 'function' && config.headers.get('x-idempotency-key'))
+            );
+            if (method === 'POST' && url.includes('/api/sales') && !hasIdempotencyKey) {
+                return Promise.reject(error);
+            }
+
             config.__retryCount = config.__retryCount || 0;
 
             if (config.__retryCount >= MAX_RETRIES) {

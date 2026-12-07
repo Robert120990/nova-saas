@@ -67,6 +67,24 @@ import { isPromoApplicableNow, computePromotionDiscount } from '../utils/posCalc
 // Tipos de DTE que requieren seleccionar primero al cliente/contribuyente antes de agregar ítems
 const DTE_TYPES_FOCUS_CUSTOMER = new Set(['03', '05', '07', '11']);
 
+/**
+ * Generates an RFC-4122 v4 UUID for sale idempotency across HTTPS and plain HTTP origins.
+ */
+const generateSaleIdempotencyKey = () => {
+    if (typeof window !== 'undefined' && window.crypto?.randomUUID) {
+        return window.crypto.randomUUID();
+    }
+    if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+        const bytes = new Uint8Array(16);
+        window.crypto.getRandomValues(bytes);
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+        return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+    }
+    return `sale-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+};
+
 const SalesTerminal = () => {
     const navigate = useNavigate();
     const queryClient = useQueryClient();
@@ -343,6 +361,14 @@ const SalesTerminal = () => {
     latestCustomerIdRef.current = customerId;
     const latestCartLengthRef = useRef(cart.length);
     latestCartLengthRef.current = cart.length;
+    const isSubmittingSaleRef = useRef(false);
+    const saleIdempotencyKeyRef = useRef(null);
+    const isSuccessModalOpenRef = useRef(isSuccessModalOpen);
+    isSuccessModalOpenRef.current = isSuccessModalOpen;
+    const saleResultRef = useRef(saleResult);
+    saleResultRef.current = saleResult;
+    const activeViewRef = useRef(activeView);
+    activeViewRef.current = activeView;
 
     const schedulePosFocus = useCallback((target, delay = 50) => {
         if (posFocusTimerRef.current) {
@@ -1421,16 +1447,20 @@ const SalesTerminal = () => {
             }
             if (e.key === 'F10') {
                 e.preventDefault();
-                if (isSuccessModalOpen && saleResult) {
-                    handlePrintTicketRef.current(saleResult);
-                } else if (activeView === 'pago') {
+                if (e.repeat) return;
+                if (isSuccessModalOpenRef.current && saleResultRef.current) {
+                    handlePrintTicketRef.current(saleResultRef.current);
+                } else if (isSubmittingSaleRef.current) {
+                    return;
+                } else if (activeViewRef.current === 'pago') {
                     handleProcessSaleRef.current();
                 } else if (tipoDte === '07' ? linkedDocs.length > 0 : (tipoDte === '05' ? (cart.length > 0 && linkedDocs.length > 0) : cart.length > 0)) {
                     goToPaymentRef.current();
                 }
             }
-            if (e.key === 'Enter' && isSuccessModalOpen) {
+            if (e.key === 'Enter' && isSuccessModalOpenRef.current) {
                 e.preventDefault();
+                if (e.repeat) return;
                 handleCloseSuccessRef.current();
             }
             if (e.key === 'Escape' && isProductModalOpen) {
@@ -1762,7 +1792,11 @@ const SalesTerminal = () => {
         }
         if (cart.length === 0) return;
         if (validateCustomerData()) {
+            if (!isSubmittingSaleRef.current && !isSuccessModalOpenRef.current) {
+                saleIdempotencyKeyRef.current = null;
+            }
             setActiveView('pago');
+            activeViewRef.current = 'pago';
             // Sugerir pago total en efectivo por defecto (Solicitado por usuario para agilidad)
             setPayments([{ 
                 metodo_pago: '01', 
@@ -1800,8 +1834,12 @@ const SalesTerminal = () => {
 
     // Mutation
     const processSale = useMutation({
-        mutationFn: async (saleData) => {
-            return (await axios.post('/api/sales', saleData)).data;
+        mutationFn: async (input) => {
+            const saleData = input?.saleData || input;
+            const idempotencyKey = input?.idempotencyKey;
+            return (await axios.post('/api/sales', saleData, {
+                headers: idempotencyKey ? { 'x-idempotency-key': idempotencyKey } : undefined
+            })).data;
         },
         onSuccess: (data) => {
             const deliveredNum = parseFloat(entregado || 0);
@@ -1832,6 +1870,7 @@ const SalesTerminal = () => {
             };
 
             setLastPrintedSale(completedSale);
+            saleResultRef.current = completedSale;
 
             const shouldAutoPrint = Boolean(printAgentStatus?.online && localAutoPrint);
             if (shouldAutoPrint) {
@@ -1851,16 +1890,23 @@ const SalesTerminal = () => {
                             });
                         } else {
                             toast.error(`Venta guardada, pero falló la impresión directa: ${printRes?.error || 'Error de impresora'}`);
+                            saleResultRef.current = completedSale;
+                            isSuccessModalOpenRef.current = true;
+                            isSubmittingSaleRef.current = true;
                             setSaleResult(completedSale);
                             setIsSuccessModalOpen(true);
                         }
                     })
                     .catch((printErr) => {
                         toast.error(`Error imprimiendo ticket: ${printErr.message}`);
+                        saleResultRef.current = completedSale;
+                        isSuccessModalOpenRef.current = true;
+                        isSubmittingSaleRef.current = true;
                         setSaleResult(completedSale);
                         setIsSuccessModalOpen(true);
                     });
             } else {
+                isSuccessModalOpenRef.current = true;
                 toast.success('Venta procesada correctamente');
                 setSaleResult(completedSale);
                 setIsSuccessModalOpen(true);
@@ -1880,6 +1926,11 @@ const SalesTerminal = () => {
             queryClient.invalidateQueries({ queryKey: ['dashboard-dte-stats'] });
         },
         onError: (error) => {
+            isSubmittingSaleRef.current = false;
+            const status = error.response?.status;
+            if (status >= 400 && status < 500) {
+                saleIdempotencyKeyRef.current = null;
+            }
             const data = error.response?.data;
             const baseMsg = data?.error || data?.message || error.message;
             const details = data?.details;
@@ -1894,6 +1945,11 @@ const SalesTerminal = () => {
     });
 
     const handleCloseSuccess = () => {
+        isSubmittingSaleRef.current = false;
+        isSuccessModalOpenRef.current = false;
+        saleResultRef.current = null;
+        saleIdempotencyKeyRef.current = null;
+        activeViewRef.current = 'pos';
         setIsSuccessModalOpen(false);
         setSaleResult(null);
         setCart([]);
@@ -1923,6 +1979,11 @@ const SalesTerminal = () => {
     };
 
     const handleDiscardDraft = () => {
+        isSubmittingSaleRef.current = false;
+        isSuccessModalOpenRef.current = false;
+        saleResultRef.current = null;
+        saleIdempotencyKeyRef.current = null;
+        activeViewRef.current = 'pos';
         setCart([]);
         setGeneralDiscount(0);
         setGeneralDiscountPercentage(null);
@@ -1966,13 +2027,17 @@ const SalesTerminal = () => {
         });
 
         // 1. Prioridad maxima: Agente Local de Impresion Directa POS (127.0.0.1:18181)
-        const localRes = await printViaLocalAgent({
-            html: ticketHtml,
-            printerName: currentPos?.printer_name || undefined,
-            title: `Ticket ${sale?.dte?.numero_control || 'POS'}`
-        });
-        if (localRes?.success) {
-            return { success: true, mode: 'local-agent', printer: localRes.printer };
+        // Skip local agent request when offline for manual browser printing to avoid TCP RST latency
+        let localRes = null;
+        if (silentOnly || printAgentStatus?.online) {
+            localRes = await printViaLocalAgent({
+                html: ticketHtml,
+                printerName: currentPos?.printer_name || undefined,
+                title: `Ticket ${sale?.dte?.numero_control || 'POS'}`
+            });
+            if (localRes?.success) {
+                return { success: true, mode: 'local-agent', printer: localRes.printer };
+            }
         }
 
         // 2. Segundo intento: QZ Tray legado si el POS lo tiene configurado
@@ -2015,7 +2080,14 @@ const SalesTerminal = () => {
     };
 
     const handleProcessSale = () => {
-        if (processSale.isPending) return;
+        if (
+            isSubmittingSaleRef.current ||
+            processSale.isPending ||
+            isSuccessModalOpenRef.current ||
+            saleResultRef.current
+        ) {
+            return;
+        }
 
         // 1. Validaciones Básicas
         if (tipoDte !== '07' && cart.length === 0) {
@@ -2226,7 +2298,14 @@ const SalesTerminal = () => {
             })),
             linkedDocuments: (tipoDte === '01' || tipoDte === '03' || tipoDte === '04' || tipoDte === '05' || tipoDte === '07') ? linkedDocs : []
         };
-        processSale.mutate(saleData);
+        isSubmittingSaleRef.current = true;
+        if (!saleIdempotencyKeyRef.current) {
+            saleIdempotencyKeyRef.current = generateSaleIdempotencyKey();
+        }
+        processSale.mutate({
+            saleData,
+            idempotencyKey: saleIdempotencyKeyRef.current
+        });
     };
 
     const goToPaymentRef = useRef(goToPayment);
@@ -2870,6 +2949,11 @@ const SalesTerminal = () => {
     }, []);
 
     const handleCancelSale = () => {
+        isSubmittingSaleRef.current = false;
+        isSuccessModalOpenRef.current = false;
+        saleResultRef.current = null;
+        saleIdempotencyKeyRef.current = null;
+        activeViewRef.current = 'pos';
         // Limpiar completamente el carrito y datos de la venta actual
         setCart([]);
         setGeneralDiscount(0);
@@ -4191,7 +4275,18 @@ const SalesTerminal = () => {
                 <div className="flex-1 flex flex-col gap-2 bg-white rounded-[3rem] pt-4 pb-5 px-4 md:px-6 shadow-sm border border-slate-100 animate-in zoom-in-95 duration-300">
                     <div className="flex items-center justify-between mb-0">
                         <h2 className="text-2xl font-black text-slate-900 tracking-tight">Caja de Cobro</h2>
-                        <button onClick={() => setActiveView('pos')} className="bg-slate-100 p-4 rounded-2xl"><X size={24} className="text-slate-600" /></button>
+                        <button
+                            onClick={() => {
+                                if (!isSubmittingSaleRef.current) {
+                                    saleIdempotencyKeyRef.current = null;
+                                }
+                                setActiveView('pos');
+                                activeViewRef.current = 'pos';
+                            }}
+                            className="bg-slate-100 p-4 rounded-2xl"
+                        >
+                            <X size={24} className="text-slate-600" />
+                        </button>
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4 flex-1 min-h-0">
