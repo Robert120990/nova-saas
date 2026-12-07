@@ -1,5 +1,13 @@
 const pool = require('../config/db');
 const bcrypt = require('bcryptjs');
+const {
+    findMatchingSeller,
+    hasDuplicatePin,
+    invalidateCompanySellerPinCache,
+    checkLoginPosRateLimit,
+    recordLoginPosFailure,
+    clearLoginPosFailures
+} = require('../services/sellerPinAuth.service');
 
 const BCRYPT_HASH_REGEX = /^\$2[aby]\$\d{2}\$/;
 const ALLOWED_SELLER_FIELDS = [
@@ -24,13 +32,7 @@ const isDuplicatePin = async (companyId, branchId, rawPin, excludeSellerId = nul
         params.push(excludeSellerId);
     }
     const [rows] = await pool.query(sql, params);
-    for (const row of rows) {
-        if (!row.password) continue;
-        if (await bcrypt.compare(rawPin, row.password)) {
-            return true;
-        }
-    }
-    return false;
+    return hasDuplicatePin(rawPin, rows);
 };
 
 const buildSellerPayload = (body = {}) => {
@@ -120,6 +122,7 @@ const createSeller = async (req, res) => {
 
         payload.password = await bcrypt.hash(rawPin, 10);
         const [result] = await pool.query('INSERT INTO sellers SET ?', [payload]);
+        invalidateCompanySellerPinCache(req.company_id);
         const { password: _omitted, ...safePayload } = payload;
         res.status(201).json({ id: result.insertId, ...safePayload });
     } catch (error) {
@@ -159,6 +162,7 @@ const updateSeller = async (req, res) => {
         }
 
         await pool.query('UPDATE sellers SET ? WHERE id = ? AND company_id = ?', [payload, id, req.company_id]);
+        invalidateCompanySellerPinCache(req.company_id);
         res.json({ message: 'Vendedor actualizado' });
     } catch (error) {
         console.error('Error in updateSeller:', error);
@@ -170,6 +174,7 @@ const deleteSeller = async (req, res) => {
     const { id } = req.params;
     try {
         await pool.query('DELETE FROM sellers WHERE id = ? AND company_id = ?', [id, req.company_id]);
+        invalidateCompanySellerPinCache(req.company_id);
         res.json({ message: 'Vendedor eliminado' });
     } catch (error) {
         console.error('Error in deleteSeller:', error);
@@ -178,10 +183,20 @@ const deleteSeller = async (req, res) => {
 };
 
 const loginPos = async (req, res) => {
-    const { password } = req.body;
+    const rawPassword = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
 
-    if (!password) {
+    if (!rawPassword) {
         return res.status(400).json({ message: 'La contraseña es obligatoria' });
+    }
+
+    const forwarded = req.headers['x-forwarded-for'];
+    const clientIp = (typeof forwarded === 'string' ? forwarded.split(',')[0].trim() : '') || req.ip || 'unknown';
+    const rateLimit = checkLoginPosRateLimit(req.company_id, clientIp);
+    if (rateLimit.blocked) {
+        return res.status(429).json({
+            message: 'Demasiados intentos de PIN fallidos. Espere unos segundos e intente de nuevo.',
+            retryAfterSeconds: rateLimit.retryAfterSeconds
+        });
     }
 
     try {
@@ -194,40 +209,41 @@ const loginPos = async (req, res) => {
             ORDER BY CASE WHEN s.branch_id = ? THEN 0 ELSE 1 END, s.id ASC
         `, [req.company_id, req.branch_id || 0]);
 
-        for (const seller of sellers) {
-            const match = await bcrypt.compare(password, seller.password);
-            if (match) {
-                    // Obtener POS del turno activo del vendedor (ya no del campo pos_id del seller)
-                    let posId = seller.pos_id;
-                    let posName = seller.pos_name;
-                    const [activeShift] = await pool.query(
-                        `SELECT ps.pos_id, p.nombre as pos_name 
-                         FROM pos_shifts ps
-                         LEFT JOIN points_of_sale p ON ps.pos_id = p.id
-                         WHERE (ps.seller_id = ? OR EXISTS (
-                             SELECT 1 FROM pos_shift_sellers pss
-                             WHERE pss.shift_id = ps.id AND pss.seller_id = ?
-                         )) AND ps.company_id = ? AND ps.status = 'open'
-                         ORDER BY ps.start_time DESC LIMIT 1`,
-                        [seller.id, seller.id, req.company_id]
-                    );
-                    if (activeShift.length > 0) {
-                        posId = activeShift[0].pos_id;
-                        posName = activeShift[0].pos_name || posName;
-                    }
-                    return res.json({
-                        seller_id: seller.id,
-                        seller_name: seller.nombre,
-                        pos_id: posId,
-                        pos_name: posName,
-                    branch_id: seller.branch_id,
-                    branch_name: seller.branch_name,
-                    allow_price_edit: !!seller.allow_price_edit,
-                    omitir_digito_verificador: !!seller.omitir_digito_verificador
-                });
+        const seller = await findMatchingSeller(req.company_id, req.branch_id || 0, rawPassword, sellers);
+        if (seller) {
+            clearLoginPosFailures(req.company_id, clientIp);
+
+            // Obtener POS del turno activo del vendedor (ya no del campo pos_id del seller)
+            let posId = seller.pos_id;
+            let posName = seller.pos_name;
+            const [activeShift] = await pool.query(
+                `SELECT ps.pos_id, p.nombre as pos_name 
+                 FROM pos_shifts ps
+                 LEFT JOIN points_of_sale p ON ps.pos_id = p.id
+                 WHERE (ps.seller_id = ? OR EXISTS (
+                     SELECT 1 FROM pos_shift_sellers pss
+                     WHERE pss.shift_id = ps.id AND pss.seller_id = ?
+                 )) AND ps.company_id = ? AND ps.status = 'open'
+                 ORDER BY ps.start_time DESC LIMIT 1`,
+                [seller.id, seller.id, req.company_id]
+            );
+            if (activeShift.length > 0) {
+                posId = activeShift[0].pos_id;
+                posName = activeShift[0].pos_name || posName;
             }
+            return res.json({
+                seller_id: seller.id,
+                seller_name: seller.nombre,
+                pos_id: posId,
+                pos_name: posName,
+                branch_id: seller.branch_id,
+                branch_name: seller.branch_name,
+                allow_price_edit: !!seller.allow_price_edit,
+                omitir_digito_verificador: !!seller.omitir_digito_verificador
+            });
         }
 
+        recordLoginPosFailure(req.company_id, clientIp);
         res.status(401).json({ message: 'Contraseña incorrecta o vendedor inactivo' });
     } catch (error) {
         console.error('Error in loginPos:', error);
