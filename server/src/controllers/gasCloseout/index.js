@@ -10,5 +10,6 @@ module.exports = {
     ...require('./gasCheques.controller'),
     ...require('./gasStationOperations.controller'),
     ...require('./gasLubricantsAndPrint.controller'),
-    ...require('./gasReopenRequests.controller')
+    ...require('./gasReopenRequests.controller'),
+    ...require('./gasCreditoLink.controller')
 };

@@ -2377,6 +2377,19 @@ const GasCloseout = () => {
         setCreditos(prev => prev.filter(c => c.id !== id));
     };
 
+    const handleSyncCreditoRow = (updatedRow) => {
+        if (!updatedRow) return;
+        setCreditos(prev => {
+            const next = prev.map(c => Number(c.id) === Number(updatedRow.id) ? updatedRow : c);
+            if (!isSectionDirty('creditos') && modalSnapshotsRef.current) {
+                modalSnapshotsRef.current.creditos = JSON.stringify(next);
+            }
+            return next;
+        });
+        queryClient.invalidateQueries({ queryKey: ['gas-closeout-edit'] });
+        queryClient.invalidateQueries({ queryKey: ['gas-closeouts'] });
+    };
+
     const handleOpenVales = () => {
         setShowValesModal(true);
     };
@@ -3924,6 +3937,7 @@ const GasCloseout = () => {
                     creditosTotal={creditosTotal}
                     handleSaveSection={handleSaveSection}
                     isSaving={saveCreditosMutation.isPending}
+                    onSyncCreditoRow={handleSyncCreditoRow}
                 />
 
                 <GasValesModal

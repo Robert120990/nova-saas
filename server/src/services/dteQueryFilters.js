@@ -55,5 +55,19 @@ const dteLatestColSql = (alias, col) => `COALESCE(
     )
 )`;
 
-module.exports = { dteValidoExistsSql, dteLatestColSql };
+/**
+ * WHERE fragment: a closeout credit row (alias 'gcc' by default) should still count
+ * as an independent CxC charge because it has not been linked to an active valid DTE.
+ */
+const unlinkedGasCreditoSql = (alias = 'gcc') => `(
+    ${alias}.sale_id IS NULL
+    OR NOT EXISTS (
+        SELECT 1 FROM sales_headers sh_lnk
+        WHERE sh_lnk.id = ${alias}.sale_id
+          AND sh_lnk.estado != 'ANULADO'
+          AND ${dteValidoExistsSql('sh_lnk')}
+    )
+)`;
+
+module.exports = { dteValidoExistsSql, dteLatestColSql, unlinkedGasCreditoSql };
 

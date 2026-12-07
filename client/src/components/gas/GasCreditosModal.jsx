@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import axios from 'axios';
-import { CreditCard, X, Plus, Trash2, Save, Loader2 } from 'lucide-react';
+import { CreditCard, X, Plus, Trash2, Save, Loader2, Link2, Unlink, CheckCircle2 } from 'lucide-react';
+import { toast } from 'sonner';
 import SearchableSelect from '../ui/SearchableSelect';
 import Money, { MoneyInput } from '../ui/Money';
 import { unwrapList } from '../../utils/apiUtils';
+import GasCreditoLinkSaleModal from './GasCreditoLinkSaleModal';
 
 const GasCreditosModal = ({
     isOpen,
@@ -26,7 +28,8 @@ const GasCreditosModal = ({
     handleAddCreditoRow,
     creditosTotal = 0,
     handleSaveSection,
-    isSaving = false
+    isSaving = false,
+    onSyncCreditoRow
 }) => {
     const { data: fetchedLubricants = [] } = useQuery({
         queryKey: ['products-lubricants-modal', branchId, closeoutId],
@@ -50,6 +53,37 @@ const GasCreditosModal = ({
     }, [lubricantProducts, fetchedLubricants]);
 
     const [productType, setProductType] = useState('combustible');
+    const [linkingCredito, setLinkingCredito] = useState(null);
+    const [unlinkingId, setUnlinkingId] = useState(null);
+
+    const hasLinkedRows = useMemo(
+        () => (Array.isArray(creditos) ? creditos : []).some(c => Boolean(c.sale_id)),
+        [creditos]
+    );
+    const showDteColumn = Boolean(creditosAfectanCxc || hasLinkedRows);
+
+    const isPersistedRowId = (rowId) => {
+        if (!rowId || typeof rowId === 'string') return /^\d+$/.test(String(rowId || '')) && Number(rowId) < 1000000000000;
+        return Number.isInteger(rowId) && rowId > 0 && rowId < 1000000000000;
+    };
+
+    const handleUnlinkCredito = async (credito) => {
+        if (!closeoutId || !isPersistedRowId(credito?.id)) return;
+        setUnlinkingId(credito.id);
+        try {
+            const res = await axios.delete(
+                `/api/gas-station/closeouts/${closeoutId}/creditos/${credito.id}/link-sale`
+            );
+            toast.success(res.data?.message || 'Vínculo con DTE eliminado');
+            if (res.data?.credito) {
+                onSyncCreditoRow?.(res.data.credito);
+            }
+        } catch (error) {
+            toast.error(error.response?.data?.message || 'Error al desvincular DTE');
+        } finally {
+            setUnlinkingId(null);
+        }
+    };
 
     const handleToggleProductType = () => {
         if (estado === 'cerrado') return;
@@ -147,18 +181,24 @@ const GasCreditosModal = ({
                                             <th className="px-1.5 py-1 bg-slate-50 border-b border-slate-100 w-20 text-right">Monto</th>
                                             <th className="px-1.5 py-1 bg-slate-50 border-b border-slate-100 w-20">Placa</th>
                                             <th className="px-1.5 py-1 bg-slate-50 border-b border-slate-100 w-20">Kilometraje</th>
+                                            {showDteColumn && <th className="px-1.5 py-1 bg-slate-50 border-b border-slate-100 w-28">DTE</th>}
                                             {estado !== 'cerrado' && <th className="px-1.5 py-1 bg-slate-50 border-b border-slate-100 w-6"></th>}
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-slate-50 text-[11px]">
                                         {creditos.length === 0 && (
                                             <tr>
-                                                <td colSpan={estado !== 'cerrado' ? 12 : 11} className="px-2 py-3 text-center text-[10px] text-slate-400">
+                                                <td colSpan={11 + (showDteColumn ? 1 : 0) + (estado !== 'cerrado' ? 1 : 0)} className="px-2 py-3 text-center text-[10px] text-slate-400">
                                                     Sin registros de créditos
                                                 </td>
                                             </tr>
                                         )}
                                         {creditos.map((c, index) => {
+                                            const isLinkedToDte = Boolean(c.sale_id);
+                                            const persisted = isPersistedRowId(c.id);
+                                            const shortCtrl = c.linked_numero_control
+                                                ? String(c.linked_numero_control).slice(-8)
+                                                : `#${c.sale_id}`;
                                             return (
                                                 <tr key={c.id} className="hover:bg-slate-50 transition-colors">
                                                     <td className="px-1.5 py-1" data-label="Documento">
@@ -191,7 +231,7 @@ const GasCreditosModal = ({
                                                                 handleCreditoChange(c.id, 'cliente_id', e.target.value);
                                                                 handleCreditoChange(c.id, 'cliente_nombre', opt ? opt.nombre : '');
                                                             }}
-                                                            disabled={estado === 'cerrado'}
+                                                            disabled={estado === 'cerrado' || isLinkedToDte}
                                                             placeholder="Buscar cliente..."
                                                             valueKey="id"
                                                             labelKey="nombre"
@@ -288,8 +328,8 @@ const GasCreditosModal = ({
                                                                 next?.focus(); next?.select?.();
                                                             }
                                                         }}
-                                                        disabled={estado === 'cerrado'}
-                                                        className="w-full bg-white border border-slate-200 rounded text-[11px] py-0.5 px-1 outline-none focus:ring-2 focus:ring-indigo-500/20 text-right font-mono"
+                                                        disabled={estado === 'cerrado' || isLinkedToDte}
+                                                        className="w-full bg-white border border-slate-200 rounded text-[11px] py-0.5 px-1 outline-none focus:ring-2 focus:ring-indigo-500/20 text-right font-mono disabled:bg-slate-100"
                                                     />
                                                     </td>
                                                     <td className="px-1.5 py-1" data-label="Placa">
@@ -330,13 +370,61 @@ const GasCreditosModal = ({
                                                             className="w-full bg-white border border-slate-200 rounded text-[11px] py-0.5 px-1 outline-none focus:ring-2 focus:ring-indigo-500/20"
                                                         />
                                                     </td>
+                                                    {showDteColumn && (
+                                                        <td className="px-1.5 py-1 whitespace-nowrap" data-label="DTE">
+                                                            {isLinkedToDte ? (
+                                                                <div className="inline-flex items-center gap-1">
+                                                                    <span
+                                                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                                                        title={`Facturado en ${c.linked_numero_control || 'DTE #' + c.sale_id}. No se duplica en CxC.`}
+                                                                    >
+                                                                        <CheckCircle2 size={10} />
+                                                                        DTE {shortCtrl}
+                                                                    </span>
+                                                                    {estado !== 'cerrado' && persisted && (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => handleUnlinkCredito(c)}
+                                                                            disabled={unlinkingId === c.id}
+                                                                            className="p-0.5 text-slate-400 hover:text-rose-600 transition-colors"
+                                                                            title="Desvincular de DTE"
+                                                                        >
+                                                                            {unlinkingId === c.id ? <Loader2 size={11} className="animate-spin" /> : <Unlink size={11} />}
+                                                                        </button>
+                                                                    )}
+                                                                </div>
+                                                            ) : (
+                                                                <div className="inline-flex items-center gap-1">
+                                                                    <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                                                                        Pendiente
+                                                                    </span>
+                                                                    {estado !== 'cerrado' && persisted && c.cliente_id && (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => setLinkingCredito(c)}
+                                                                            className="p-0.5 text-indigo-500 hover:text-indigo-700 transition-colors"
+                                                                            title="Vincular manualmente a un DTE existente"
+                                                                        >
+                                                                            <Link2 size={11} />
+                                                                        </button>
+                                                                    )}
+                                                                </div>
+                                                            )}
+                                                        </td>
+                                                    )}
                                                     {estado !== 'cerrado' && (
                                                         <td className="px-1.5 py-1 text-center" data-label="">
                                                             <button
                                                                 type="button"
-                                                                onClick={() => handleRemoveCredito(c.id)}
-                                                                className="p-0.5 text-slate-600 hover:text-red-500 transition-colors"
-                                                                title="Eliminar"
+                                                                onClick={() => {
+                                                                    if (isLinkedToDte) {
+                                                                        toast.error('Desvincule el DTE antes de eliminar este crédito');
+                                                                        return;
+                                                                    }
+                                                                    handleRemoveCredito(c.id);
+                                                                }}
+                                                                className={`p-0.5 transition-colors ${isLinkedToDte ? 'text-slate-300 cursor-not-allowed' : 'text-slate-600 hover:text-red-500'}`}
+                                                                title={isLinkedToDte ? 'Desvincule el DTE primero' : 'Eliminar'}
                                                             >
                                                                 <Trash2 size={11} />
                                                             </button>
@@ -349,7 +437,7 @@ const GasCreditosModal = ({
                                     {estado !== 'cerrado' && (
                                         <tfoot className="bg-slate-50 border-t border-slate-100">
                                             <tr>
-                                                <td colSpan={12} className="px-2 py-1">
+                                                <td colSpan={12 + (showDteColumn ? 1 : 0)} className="px-2 py-1">
                                                     <div className="flex items-center justify-between">
                                                         <button
                                                             onClick={handleAddCreditoRow}
@@ -383,6 +471,17 @@ const GasCreditosModal = ({
                                 </table>
                             </div>
                         </div>
+                    <GasCreditoLinkSaleModal
+                        open={Boolean(linkingCredito)}
+                        onClose={() => setLinkingCredito(null)}
+                        closeoutId={closeoutId}
+                        credito={linkingCredito}
+                        onLinked={(resData) => {
+                            if (resData?.credito) {
+                                onSyncCreditoRow?.(resData.credito);
+                            }
+                        }}
+                    />
                     </div>
     );
 };

@@ -523,7 +523,8 @@ REGLAS DE MULTI-TENENCIA:
 - monto DECIMAL
 
 ### gas_station_closeout_creditos (Ventas a crédito en cierre)
-- id, closeout_id, documento, tipo_documento ENUM('CCF','FAC')
+- id, closeout_id, sale_id (FK -> sales_headers ON DELETE SET NULL), linked_at, linked_by, linked_rule
+- documento, tipo_documento ENUM('CCF','FAC')
 - cliente_id, cliente_nombre, producto_codigo, producto_descripcion
 - despachador_id, cantidad, precio, monto DECIMAL
 - placa, kilometraje

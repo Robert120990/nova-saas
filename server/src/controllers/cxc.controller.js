@@ -1,6 +1,6 @@
 const pool = require('../config/db');
 const mailer = require('../services/mailer.service');
-const { dteValidoExistsSql, dteLatestColSql } = require('../services/dteQueryFilters');
+const { dteValidoExistsSql, dteLatestColSql, unlinkedGasCreditoSql } = require('../services/dteQueryFilters');
 const { 
     generateStatementPDF, 
     generateAgingPDF,
@@ -71,6 +71,7 @@ const getCustomerStatement = async (req, res) => {
                 SELECT gcc.id FROM gas_station_closeout_creditos gcc
                 JOIN gas_station_closeouts c ON gcc.closeout_id = c.id
                 WHERE c.company_id = ? AND c.branch_id = ? AND gcc.cliente_id = ?
+                AND ${unlinkedGasCreditoSql('gcc')}
                 ${desdeFecha ? 'AND c.fecha_turno >= ?' : ''}
                 ${searchTerm ? 'AND (gcc.documento LIKE ? OR gcc.cliente_nombre LIKE ?)' : ''}
             `;
@@ -153,6 +154,7 @@ const getCustomerStatement = async (req, res) => {
                 JOIN gas_station_closeouts c ON gcc.closeout_id = c.id
                 LEFT JOIN customers cust ON gcc.cliente_id = cust.id
                 WHERE c.company_id = ? AND c.branch_id = ? AND gcc.cliente_id = ?
+                AND ${unlinkedGasCreditoSql('gcc')}
                 ${desdeFecha ? 'AND c.fecha_turno >= ?' : ''}
                 ${searchTerm ? 'AND (gcc.documento LIKE ? OR gcc.cliente_nombre LIKE ?)' : ''}
             `, [
@@ -272,6 +274,7 @@ const getPendingDocuments = async (req, res) => {
                 JOIN gas_station_closeouts c ON gcc.closeout_id = c.id
                 LEFT JOIN customer_payments p ON p.gas_credito_id = gcc.id
                 WHERE c.company_id = ? AND c.branch_id = ? AND gcc.cliente_id = ?
+                AND ${unlinkedGasCreditoSql('gcc')}
                 ${desdeFecha ? 'AND c.fecha_turno >= ?' : ''}
                 GROUP BY gcc.id, c.fecha_turno, gcc.tipo_documento, gcc.documento, c.numero_turno, c.id, gcc.monto
                 HAVING saldo_pendiente >= 0.01
@@ -825,6 +828,7 @@ const exportStatementPDF = async (req, res) => {
                 FROM gas_station_closeout_creditos gcc
                 JOIN gas_station_closeouts c ON gcc.closeout_id = c.id
                 WHERE c.company_id = ? AND c.branch_id = ? AND gcc.cliente_id = ?
+                AND ${unlinkedGasCreditoSql('gcc')}
                 ${desdeFecha ? 'AND c.fecha_turno >= ?' : ''}
             `, [
                 company_id, branch_id, customer_id,
@@ -1001,6 +1005,7 @@ const getAgingReport = async (req, res) => {
                 JOIN gas_station_closeouts c ON gcc.closeout_id = c.id
                 LEFT JOIN customer_payments p ON p.gas_credito_id = gcc.id
                 WHERE c.company_id = ? AND c.branch_id = ? AND gcc.cliente_id = ?
+                AND ${unlinkedGasCreditoSql('gcc')}
                 ${desdeFecha ? 'AND c.fecha_turno >= ?' : ''}
                 GROUP BY gcc.id, c.fecha_turno, gcc.tipo_documento, gcc.documento, gcc.monto
                 HAVING saldo_pendiente > 0.001
@@ -1088,6 +1093,7 @@ const exportAgingPDF = async (req, res) => {
                 FROM gas_station_closeout_creditos gcc
                 JOIN gas_station_closeouts c ON gcc.closeout_id = c.id
                 WHERE c.company_id = ? AND c.branch_id = ? AND gcc.cliente_id = ?
+                AND ${unlinkedGasCreditoSql('gcc')}
                 ${desdeFecha ? 'AND c.fecha_turno >= ?' : ''}
                 HAVING saldo_pendiente > 0.001 ORDER BY c.fecha_turno ASC
             `, [
@@ -1220,6 +1226,7 @@ const sendAgingEmail = async (req, res) => {
                 FROM gas_station_closeout_creditos gcc
                 JOIN gas_station_closeouts c ON gcc.closeout_id = c.id
                 WHERE c.company_id = ? AND c.branch_id = ? AND gcc.cliente_id = ?
+                AND ${unlinkedGasCreditoSql('gcc')}
                 ${desdeFecha ? 'AND c.fecha_turno >= ?' : ''}
                 HAVING saldo_pendiente > 0.001 ORDER BY c.fecha_turno ASC
             `, [
@@ -1303,6 +1310,7 @@ const getCustomerBalancesReport = async (req, res) => {
                     WHERE gcc.cliente_id = c.id
                     AND gsc.branch_id = ?
                     AND gsc.fecha_turno <= ?
+                    AND ${unlinkedGasCreditoSql('gcc')}
                     ${desdeFecha ? 'AND gsc.fecha_turno >= ?' : ''}
                 ), 0)
             `;
@@ -1478,6 +1486,7 @@ const exportPendingDocumentsDetailedPDF = async (req, res) => {
                 JOIN gas_station_closeouts c ON gcc.closeout_id = c.id
                 JOIN customers cust ON gcc.cliente_id = cust.id
                 WHERE c.company_id = ? AND c.branch_id = ?
+                AND ${unlinkedGasCreditoSql('gcc')}
                 ${desdeFecha ? 'AND c.fecha_turno >= ?' : ''}
                 AND c.fecha_turno <= ?
             `;

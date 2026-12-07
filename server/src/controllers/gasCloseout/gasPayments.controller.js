@@ -23,6 +23,8 @@ const {
     recalcularLubricantesPosteriores,
     logDeleteRow
 } = require('./gasCloseoutUtils');
+const { autoLinkCloseoutAfterSave } = require('../../services/gasCloseout/gasCreditoSaleLink.service');
+const { fetchEnrichedCloseoutCreditos } = require('./gasCreditoLink.controller');
 
 
 // --- REMESAS Y BOLETAS ---
@@ -460,14 +462,7 @@ exports.deleteTarjeta = async (req, res) => {
 exports.getCreditos = async (req, res) => {
     try {
         const { id } = req.params;
-        const [rows] = await pool.query(`
-            SELECT c.*, d.codigo as despachador_codigo, COALESCE(NULLIF(cd.nombre, ''), d.descripcion, '') as despachador_descripcion
-            FROM gas_station_closeout_creditos c
-            LEFT JOIN gas_station_despachadores d ON c.despachador_id = d.id
-            LEFT JOIN gas_station_closeout_despachadores cd ON cd.closeout_id = c.closeout_id AND cd.despachador_id = c.despachador_id
-            WHERE c.closeout_id = ?
-            ORDER BY c.id ASC
-        `, [id]);
+        const rows = await fetchEnrichedCloseoutCreditos(id);
         res.json(rows);
     } catch (error) {
         console.error('Error getCreditos:', error);
@@ -545,7 +540,7 @@ exports.saveCreditos = async (req, res) => {
             existingMap.set(ec.id, ec);
         }
 
-        // Validate that no credit with payments was deleted
+        // Validate that no credit with payments or linked DTE sale was deleted
         const incomingIdSet = new Set(incomingCreditos.map(c => parseInt(c.id)).filter(Boolean));
         for (const ec of existingCredits) {
             const totalAbonado = parseFloat(ec.total_abonado) || 0;
@@ -554,9 +549,14 @@ exports.saveCreditos = async (req, res) => {
                     message: `No se puede eliminar el crédito ${ec.documento ? '#' + ec.documento : 'ID ' + ec.id} (${ec.cliente_nombre}) porque ya tiene abonos registrados por $${totalAbonado.toFixed(2)} en Cuentas por Cobrar.`
                 });
             }
+            if (ec.sale_id && !incomingIdSet.has(ec.id)) {
+                return res.status(400).json({
+                    message: `No se puede eliminar el crédito ${ec.documento ? '#' + ec.documento : 'ID ' + ec.id} (${ec.cliente_nombre}) porque está vinculado a un DTE. Desvincule el DTE primero.`
+                });
+            }
         }
 
-        // Validate that credits with payments are not modified in an invalid way
+        // Validate that credits with payments or linked DTEs are not modified in an invalid way
         for (const c of incomingCreditos) {
             const cId = parseInt(c.id);
             if (cId && existingMap.has(cId)) {
@@ -575,12 +575,25 @@ exports.saveCreditos = async (req, res) => {
                         });
                     }
                 }
+                if (ec.sale_id) {
+                    if (c.cliente_id && parseInt(c.cliente_id) !== parseInt(ec.cliente_id)) {
+                        return res.status(400).json({
+                            message: `No se puede cambiar el cliente del crédito ${ec.documento ? '#' + ec.documento : 'ID ' + ec.id} porque está vinculado a un DTE. Desvincule el DTE primero.`
+                        });
+                    }
+                    const newMonto = parseFloat(c.monto) || 0;
+                    if (Math.abs(newMonto - (parseFloat(ec.monto) || 0)) > 0.009) {
+                        return res.status(400).json({
+                            message: `No se puede cambiar el monto del crédito ${ec.documento ? '#' + ec.documento : 'ID ' + ec.id} mientras esté vinculado a un DTE. Desvincule el DTE primero.`
+                        });
+                    }
+                }
             }
         }
 
-        // Delete only removed credits that have 0 payments
+        // Delete only removed credits that have 0 payments and no linked sale
         const idsToDelete = existingCredits
-            .filter(ec => !incomingIdSet.has(ec.id) && (parseFloat(ec.total_abonado) || 0) === 0)
+            .filter(ec => !incomingIdSet.has(ec.id) && (parseFloat(ec.total_abonado) || 0) === 0 && !ec.sale_id)
             .map(ec => ec.id);
 
         if (idsToDelete.length > 0) {
@@ -636,14 +649,10 @@ exports.saveCreditos = async (req, res) => {
             }
         }
 
-        const [remaining] = await pool.query(`
-            SELECT c.*, d.codigo as despachador_codigo, COALESCE(NULLIF(cd.nombre, ''), d.descripcion, '') as despachador_descripcion
-            FROM gas_station_closeout_creditos c
-            LEFT JOIN gas_station_despachadores d ON c.despachador_id = d.id
-            LEFT JOIN gas_station_closeout_despachadores cd ON cd.closeout_id = c.closeout_id AND cd.despachador_id = c.despachador_id
-            WHERE c.closeout_id = ?
-            ORDER BY c.id ASC
-        `, [id]);
+        // Automatically link unlinked closeout credit vouchers with same-day credit DTEs
+        await autoLinkCloseoutAfterSave(id, req.company_id, closeoutBranchId);
+
+        const remaining = await fetchEnrichedCloseoutCreditos(id);
 
         if (isReabierto) {
             await logSectionChange(req, id, 'creditos', beforeRows, creditos);
@@ -684,14 +693,18 @@ exports.deleteCredito = async (req, res) => {
             });
         }
 
-        let deletedRow = null;
-        if (closeouts[0].estado === 'reabierto') {
-            const [rows] = await pool.query(
-                `SELECT * FROM gas_station_closeout_creditos WHERE id = ? AND closeout_id = ?`,
-                [creditoId, id]
-            );
-            deletedRow = rows[0] || null;
+        let targetRow = null;
+        const [rows] = await pool.query(
+            `SELECT * FROM gas_station_closeout_creditos WHERE id = ? AND closeout_id = ?`,
+            [creditoId, id]
+        );
+        targetRow = rows[0] || null;
+        if (targetRow?.sale_id) {
+            return res.status(400).json({
+                message: 'No se puede eliminar este crédito porque está vinculado a un DTE. Desvincule el DTE primero.'
+            });
         }
+        const deletedRow = closeouts[0].estado === 'reabierto' ? targetRow : null;
 
         await pool.query(`DELETE FROM gas_station_closeout_creditos WHERE id = ? AND closeout_id = ?`, [creditoId, id]);
         if (deletedRow) await logDeleteRow(req, id, 'creditos', deletedRow);

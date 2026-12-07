@@ -789,6 +789,7 @@ router.post('/cxc/anticipos/statement/send-email', cxcController.sendAnticiposSt
 router.get('/cxc/trupput/statement', cxcController.getTrupputStatement);
 router.get('/cxc/trupput/statement/pdf', cxcController.exportTrupputStatementPDF);
 router.post('/cxc/trupput/statement/send-email', cxcController.sendTrupputStatementEmail);
+router.post('/cxc/reconcile-gas-creditos', gasCloseoutController.reconcileGasCreditos);
 
 // Accounts Payable (CXP)
 const cxpController = require('../controllers/cxp.controller');
@@ -1100,6 +1101,9 @@ router.delete('/gas-station/closeouts/:id/cheques/:chequeId', gasCloseoutControl
 router.get('/gas-station/closeouts/:id/creditos', gasCloseoutController.getCreditos);
 router.post('/gas-station/closeouts/:id/creditos', validate(closeoutCreditosSchema), gasCloseoutController.saveCreditos);
 router.delete('/gas-station/closeouts/:id/creditos/:creditoId', gasCloseoutController.deleteCredito);
+router.get('/gas-station/closeouts/:id/creditos/linkable-sales', gasCloseoutController.getLinkableCreditSales);
+router.post('/gas-station/closeouts/:id/creditos/:creditoId/link-sale', gasCloseoutController.linkCreditoToSale);
+router.delete('/gas-station/closeouts/:id/creditos/:creditoId/link-sale', gasCloseoutController.unlinkCreditoFromSale);
 
 // Gas Station - Closeout Vales
 router.get('/gas-station/closeouts/:id/vales', gasCloseoutController.getVales);

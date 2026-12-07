@@ -11,6 +11,7 @@ export { default as GasDescuentosModal } from './GasDescuentosModal';
 export { default as GasTarjetasModal } from './GasTarjetasModal';
 export { default as GasChequesModal } from './GasChequesModal';
 export { default as GasCreditosModal } from './GasCreditosModal';
+export { default as GasCreditoLinkSaleModal } from './GasCreditoLinkSaleModal';
 export { default as GasValesModal } from './GasValesModal';
 export { default as GasDiferenciasModal } from './GasDiferenciasModal';
 export { default as GasAnticiposModal } from './GasAnticiposModal';

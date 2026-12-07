@@ -4,6 +4,7 @@ const {
     dteService,
     notificationService,
     dteValidoExistsSql,
+    dteLatestColSql,
     applyCloseoutLubricantsInventory,
     revertCloseoutLubricantsInventory,
     CLOSEOUT_SECTIONS,
@@ -570,10 +571,17 @@ exports.getCloseout = async (req, res) => {
         );
 
         const [creditos] = await pool.query(
-            `SELECT c.*, d.codigo as despachador_codigo, COALESCE(NULLIF(cd.nombre, ''), d.descripcion, '') as despachador_descripcion
+            `SELECT c.*,
+                    d.codigo as despachador_codigo,
+                    COALESCE(NULLIF(cd.nombre, ''), d.descripcion, '') as despachador_descripcion,
+                    ${dteLatestColSql('sh', 'numero_control')} as linked_numero_control,
+                    sh.fecha_emision as linked_sale_fecha,
+                    sh.total_pagar as linked_sale_total,
+                    sh.estado as linked_sale_estado
              FROM gas_station_closeout_creditos c
              LEFT JOIN gas_station_despachadores d ON c.despachador_id = d.id
              LEFT JOIN gas_station_closeout_despachadores cd ON cd.closeout_id = c.closeout_id AND cd.despachador_id = c.despachador_id
+             LEFT JOIN sales_headers sh ON sh.id = c.sale_id
              WHERE c.closeout_id = ? ORDER BY c.id ASC`, [id]
         );
 

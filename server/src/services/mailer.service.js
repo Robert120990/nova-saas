@@ -12,6 +12,7 @@ const {
     generateAdvanceReceiptPDF
 } = require('./pdf.service');
 const { formatDeliveryDteJson } = require('../utils/dteDeliveryHelper');
+const { unlinkedGasCreditoSql } = require('./dteQueryFilters');
 
 // ── Private Helpers ─────────────────────────────────────────────────────────
 
@@ -121,6 +122,7 @@ const sendCustomerStatementEmail = async (customerId, branchId, companyId) => {
                 FROM gas_station_closeout_creditos gcc
                 JOIN gas_station_closeouts c ON gcc.closeout_id = c.id
                 WHERE c.company_id = ? AND c.branch_id = ? AND gcc.cliente_id = ?
+                AND ${unlinkedGasCreditoSql('gcc')}
                 ${desdeFecha ? 'AND c.fecha_turno >= ?' : ''}
             `, [
                 companyId, branchId, customerId,

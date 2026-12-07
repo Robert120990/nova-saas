@@ -9,6 +9,7 @@ const authRoutes = require('./routes/auth.routes');
 const integrationContractRoutes = require('./routes/integrationContract.routes');
 const apiRoutes = require('./routes/api.routes');
 const { syncAllCrtCertificates } = require('./utils/certSync');
+const { ensureGasCreditosSaleLinkSchema } = require('./services/gasCloseout/gasCreditoSaleLink.service');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -291,6 +292,10 @@ process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 
 // Inicializar worker de notificaciones en segundo plano
 startWorker();
+
+ensureGasCreditosSaleLinkSchema().catch(err => {
+    console.error('[Startup] Error verifying gas_station_closeout_creditos sale_id schema:', err.message);
+});
 
 server.listen(PORT, () => {
     console.log(`Servidor SaaS corriendo en puerto ${PORT}`);

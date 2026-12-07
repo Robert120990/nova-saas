@@ -2,7 +2,7 @@ const pool = require('../../config/db');
 const { sendCloseoutToRrs } = require('../../services/gasCloseoutRrs.service');
 const dteService = require('../../services/dte.service');
 const notificationService = require('../../services/notification.service');
-const { dteValidoExistsSql } = require('../../services/dteQueryFilters');
+const { dteValidoExistsSql, dteLatestColSql } = require('../../services/dteQueryFilters');
 const { applyCloseoutLubricantsInventory, revertCloseoutLubricantsInventory } = require('../../services/gasCloseoutInventory.service');
 
 // === Historial de cambios en cierres reabiertos ===
@@ -684,6 +684,7 @@ module.exports = {
     dteService,
     notificationService,
     dteValidoExistsSql,
+    dteLatestColSql,
     applyCloseoutLubricantsInventory,
     revertCloseoutLubricantsInventory,
     CLOSEOUT_SECTIONS,

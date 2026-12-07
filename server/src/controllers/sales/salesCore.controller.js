@@ -26,6 +26,10 @@ const { formatDeliveryDteJson } = require('../../utils/dteDeliveryHelper');
 const salesCreditNoteLinkService = require('../../services/salesCreditNoteLink.service');
 const { resolveFeIdLimit, formatFeIdLimit } = require('../../utils/dteFeLimit');
 const { calculateIvaRetention } = require('../../utils/fiscalTaxHelper');
+const {
+    autoLinkSaleAfterCreate,
+    unlinkSaleFromGasCreditos
+} = require('../../services/gasCloseout/gasCreditoSaleLink.service');
 
 
 // --- CREACIÓN, CONSULTA Y ANULACIÓN DE VENTAS ---
@@ -701,6 +705,33 @@ const createSale = async (req, res) => {
 
         await connection.commit();
 
+        // Automatically link credit sale with same-day closeout vouchers (or explicit linked_gas_credito_ids)
+        if ((Number(header.payment_condition) === 2 || Number(header.condicion_operacion) === 2) && header.customer_id) {
+            try {
+                const explicitIds = Array.isArray(req.body.linked_gas_credito_ids)
+                    ? req.body.linked_gas_credito_ids.map(x => Number(x)).filter(x => Number.isInteger(x) && x > 0)
+                    : [];
+                if (explicitIds.length > 0) {
+                    await pool.query(
+                        `UPDATE gas_station_closeout_creditos gcc
+                         JOIN gas_station_closeouts gsc ON gsc.id = gcc.closeout_id
+                         SET gcc.sale_id = ?, gcc.linked_at = NOW(), gcc.linked_by = 'manual', gcc.linked_rule = 'explicit_pos'
+                         WHERE gcc.id IN (?)
+                           AND gcc.sale_id IS NULL
+                           AND gsc.company_id = ?
+                           AND gsc.branch_id = ?
+                           AND gcc.cliente_id = ?
+                           AND NOT EXISTS (SELECT 1 FROM customer_payments cp WHERE cp.gas_credito_id = gcc.id)`,
+                        [saleId, explicitIds, req.company_id, effectiveBranchId, header.customer_id]
+                    );
+                } else {
+                    await autoLinkSaleAfterCreate(saleId, req.company_id, effectiveBranchId);
+                }
+            } catch (linkErr) {
+                console.error(`[PostSaleProcess] Error linking closeout creditos for sale ${saleId}:`, linkErr.message);
+            }
+        }
+
         // 7. Enviar correo de notificación en background vía cola BullMQ (después del commit)
         if (dteInfo.codigo_generacion && dteResult && dteResult.success) {
             mailerService.queueDTEEmail(saleId, req.company_id).catch(err => {
@@ -1163,6 +1194,13 @@ const voidSale = async (req, res) => {
             console.warn('[VoidSale] Error desvinculando parada de despacho de huevo:', dispatchErr.message);
         }
 
+        // Release any linked closeout credit vouchers so they return to CxC if still pending
+        try {
+            await unlinkSaleFromGasCreditos(id, pool);
+        } catch (unlinkErr) {
+            console.warn('[VoidSale] Error unlinking gas closeout creditos:', unlinkErr.message);
+        }
+
         // 5. Restaurar Stock e Inventario (en su propia transacción)
         //    Si falla, el estado ya quedó como "anulado" y el usuario puede corregir stock manualmente
         connection = await pool.getConnection();
@@ -1229,6 +1267,33 @@ const voidSale = async (req, res) => {
             }
 
             await connection.commit();
+
+        // Automatically link credit sale with same-day closeout vouchers (or explicit linked_gas_credito_ids)
+        if ((Number(header.payment_condition) === 2 || Number(header.condicion_operacion) === 2) && header.customer_id) {
+            try {
+                const explicitIds = Array.isArray(req.body.linked_gas_credito_ids)
+                    ? req.body.linked_gas_credito_ids.map(x => Number(x)).filter(x => Number.isInteger(x) && x > 0)
+                    : [];
+                if (explicitIds.length > 0) {
+                    await pool.query(
+                        `UPDATE gas_station_closeout_creditos gcc
+                         JOIN gas_station_closeouts gsc ON gsc.id = gcc.closeout_id
+                         SET gcc.sale_id = ?, gcc.linked_at = NOW(), gcc.linked_by = 'manual', gcc.linked_rule = 'explicit_pos'
+                         WHERE gcc.id IN (?)
+                           AND gcc.sale_id IS NULL
+                           AND gsc.company_id = ?
+                           AND gsc.branch_id = ?
+                           AND gcc.cliente_id = ?
+                           AND NOT EXISTS (SELECT 1 FROM customer_payments cp WHERE cp.gas_credito_id = gcc.id)`,
+                        [saleId, explicitIds, req.company_id, effectiveBranchId, header.customer_id]
+                    );
+                } else {
+                    await autoLinkSaleAfterCreate(saleId, req.company_id, effectiveBranchId);
+                }
+            } catch (linkErr) {
+                console.error(`[PostSaleProcess] Error linking closeout creditos for sale ${saleId}:`, linkErr.message);
+            }
+        }
         } catch (stockError) {
             await connection.rollback();
             console.error('[VoidSale] Error restaurando stock (la venta ya fue anulada):', stockError.message);

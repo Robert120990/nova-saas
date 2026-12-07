@@ -1,5 +1,5 @@
 const pool = require('../../config/db');
-const { dteValidoExistsSql, dteLatestColSql } = require('../../services/dteQueryFilters');
+const { dteValidoExistsSql, dteLatestColSql, unlinkedGasCreditoSql } = require('../../services/dteQueryFilters');
 const reportPdfHelper = require('../../utils/reportPdfHelper');
 const excelService = require('../../services/excel.service');
 const { generateDetailedStatementPDF } = require('../../services/pdf/detailedStatementPdf.service');
@@ -33,13 +33,26 @@ const getCreditosAfectanCxcConfig = async (companyId, branchId) => {
  * - include_payments=0: Only consumptions with pending balance in date range.
  */
 const exportDetailedStatementPDF = async (req, res) => {
-    const { customer_id, branch_id, start_date, end_date, startDate, endDate, format, include_payments, solo_consumos, all_consumptions } = req.query;
+    const {
+        customer_id,
+        branch_id,
+        start_date,
+        end_date,
+        startDate,
+        endDate,
+        format,
+        include_payments,
+        solo_consumos,
+        all_consumptions,
+        show_linked_vouchers
+    } = req.query;
     const fromDate = (start_date || startDate || '').trim() || null;
     const toDate = (end_date || endDate || '').trim() || null;
     const company_id = req.company_id;
     const isAllConsumptions = all_consumptions === '1' || all_consumptions === 'true';
     const shouldIncludePayments = !isAllConsumptions && solo_consumos !== '1' && solo_consumos !== 'true' && include_payments !== '0' && include_payments !== 'false';
     const onlyPending = !shouldIncludePayments && !isAllConsumptions;
+    const showLinkedVouchers = show_linked_vouchers === '1' || show_linked_vouchers === 'true';
 
     if (!customer_id || !branch_id) {
         return res.status(400).json({ message: 'Cliente y Sucursal son obligatorios' });
@@ -135,6 +148,7 @@ const exportDetailedStatementPDF = async (req, res) => {
                 FROM gas_station_closeout_creditos gcc
                 JOIN gas_station_closeouts c ON gcc.closeout_id = c.id
                 WHERE c.company_id = ? AND c.branch_id = ? AND gcc.cliente_id = ?
+                  AND ${unlinkedGasCreditoSql('gcc')}
             `;
             const gasParams = [company_id, branch_id, customer_id];
 
@@ -250,13 +264,78 @@ const exportDetailedStatementPDF = async (req, res) => {
             return String(a.documento).localeCompare(String(b.documento));
         });
 
-        // 5. Map calculations
+        // 4b. Optionally attach linked closeout vouchers as informational sub-rows beneath their parent DTE
+        let expandedRows = combined;
+        if (showLinkedVouchers && salesRows.length > 0) {
+            const distinctSaleIds = Array.from(new Set(salesRows.map(r => r.sale_id).filter(Boolean)));
+            if (distinctSaleIds.length > 0) {
+                const [linkedVouchers] = await pool.query(`
+                    SELECT
+                        gcc.sale_id,
+                        c.fecha_turno as fecha,
+                        COALESCE(NULLIF(gcc.documento, ''), CAST(gcc.id AS CHAR)) as documento,
+                        COALESCE(NULLIF(gcc.tipo_documento, ''), 'VALE') as tipo,
+                        COALESCE(NULLIF(gcc.producto_descripcion, ''), 'COMBUSTIBLE') as producto,
+                        CAST(COALESCE(gcc.cantidad, 0) AS DECIMAL(12,4)) as cantidad,
+                        COALESCE(NULLIF(gcc.placa, ''), '—') as placas,
+                        COALESCE(NULLIF(gcc.kilometraje, ''), '0.00') as odometro,
+                        CAST(gcc.monto AS DECIMAL(12,2)) as valor_referencia
+                    FROM gas_station_closeout_creditos gcc
+                    JOIN gas_station_closeouts c ON gcc.closeout_id = c.id
+                    WHERE gcc.sale_id IN (?)
+                    ORDER BY c.fecha_turno ASC, gcc.id ASC
+                `, [distinctSaleIds]);
+
+                const vouchersBySale = new Map();
+                const lastIndexBySale = new Map();
+                linkedVouchers.forEach(v => {
+                    if (!vouchersBySale.has(v.sale_id)) vouchersBySale.set(v.sale_id, []);
+                    vouchersBySale.get(v.sale_id).push(v);
+                });
+                combined.forEach((row, idx) => {
+                    if (row.sale_id) lastIndexBySale.set(row.sale_id, idx);
+                });
+
+                expandedRows = [];
+                combined.forEach((row, idx) => {
+                    expandedRows.push(row);
+                    if (row.sale_id && lastIndexBySale.get(row.sale_id) === idx && vouchersBySale.has(row.sale_id)) {
+                        const subRows = vouchersBySale.get(row.sale_id).map(v => ({
+                            fecha: v.fecha,
+                            documento: v.documento,
+                            tipo: v.tipo,
+                            producto: v.producto,
+                            cantidad: v.cantidad,
+                            placas: v.placas,
+                            odometro: v.odometro,
+                            valor: 0,
+                            abono: 0,
+                            acumulado: 0,
+                            valor_referencia: v.valor_referencia,
+                            isLinkedVoucher: true
+                        }));
+                        expandedRows.push(...subRows);
+                    }
+                });
+            }
+        }
+
+        // 5. Map calculations (never double-count informational linked voucher sub-rows)
         let totalCantidad = 0;
         let totalValor = 0;
         let totalAbono = 0;
 
-        const movements = combined.map(item => {
+        const movements = expandedRows.map(item => {
             const cantidad = parseFloat(item.cantidad) || 0;
+            if (item.isLinkedVoucher) {
+                return {
+                    ...item,
+                    cantidad,
+                    valor: 0,
+                    abono: 0,
+                    acumulado: 0
+                };
+            }
             const valor = parseFloat(item.valor) || 0;
             const abono = parseFloat(item.abono) || 0;
             const acumulado = item.acumulado !== undefined ? item.acumulado : (valor - abono);
@@ -294,15 +373,15 @@ const exportDetailedStatementPDF = async (req, res) => {
                     data: [
                         ...movements.map(m => ({
                             fecha: reportPdfHelper.formatDate(m.fecha),
-                            documento: m.documento,
+                            documento: m.isLinkedVoucher ? `↳ Vale #${m.documento}` : m.documento,
                             tipo: m.tipo,
-                            producto: m.producto,
+                            producto: m.isLinkedVoucher ? `${m.producto} (Incluido en DTE)` : m.producto,
                             placas: m.placas,
                             odometro: m.odometro,
                             cantidad: m.cantidad,
-                            valor: m.valor,
-                            abono: m.abono,
-                            acumulado: m.acumulado
+                            valor: m.isLinkedVoucher ? 0 : m.valor,
+                            abono: m.isLinkedVoucher ? 0 : m.abono,
+                            acumulado: m.isLinkedVoucher ? 0 : m.acumulado
                         })),
                         {
                             fecha: '', documento: '', tipo: '',

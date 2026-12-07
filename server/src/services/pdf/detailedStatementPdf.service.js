@@ -70,13 +70,13 @@ const generateDetailedStatementPDF = async (data) => {
 
     // Table Column Definitions (total = 552)
     const colWidths = {
-        fecha: 48,
-        doc: 52,
-        tipo: 28,
-        producto: 126,
-        placas: 44,
-        odometro: 44,
-        galones: 46,
+        fecha: 44,
+        doc: 82,
+        tipo: 26,
+        producto: 108,
+        placas: 42,
+        odometro: 42,
+        galones: 44,
         valor: 56,
         abono: 52,
         acumulado: 56
@@ -119,15 +119,27 @@ const generateDetailedStatementPDF = async (data) => {
     let totalAbono = 0;
 
     movements.forEach((m) => {
+        const isSubRow = Boolean(m.isLinkedVoucher);
         const cantidad = parseFloat(m.cantidad ?? m.galones ?? 0) || 0;
-        const valor = parseFloat(m.valor || 0);
-        const abono = parseFloat(m.abono || 0);
-        const acumulado = parseFloat(m.acumulado !== undefined ? m.acumulado : (valor - abono));
-        totalCantidad += cantidad;
-        totalValor += valor;
-        totalAbono += abono;
+        const valor = isSubRow ? 0 : parseFloat(m.valor || 0);
+        const abono = isSubRow ? 0 : parseFloat(m.abono || 0);
+        const acumulado = isSubRow ? 0 : parseFloat(m.acumulado !== undefined ? m.acumulado : (valor - abono));
 
-        const rowHeight = 12;
+        if (!isSubRow) {
+            totalCantidad += cantidad;
+            totalValor += valor;
+            totalAbono += abono;
+        }
+
+        const fontName = isSubRow ? 'Helvetica-Oblique' : 'Helvetica';
+        const fontSize = isSubRow ? 5.9 : 6.3;
+        const docText = isSubRow ? `  Vale #${m.documento || '—'}` : String(m.documento || '—');
+        const prodText = String(m.producto || '—');
+
+        doc.font(fontName).fontSize(fontSize);
+        const docTextHeight = doc.heightOfString(docText, { width: colWidths.doc - 4 });
+        const prodTextHeight = doc.heightOfString(prodText, { width: colWidths.producto - 4 });
+        const rowHeight = Math.max(12.5, Math.ceil(Math.max(docTextHeight, prodTextHeight)) + 3.5);
 
         if (currentY + rowHeight > 680) {
             doc.addPage();
@@ -135,20 +147,24 @@ const generateDetailedStatementPDF = async (data) => {
             currentY = drawTableHeader(currentY);
         }
 
+        if (isSubRow) {
+            doc.rect(startX, currentY, contentWidth, rowHeight).fill('#f8fafc');
+        }
+
         const isReceipt = String(m.tipo || '').toUpperCase() === 'RECIBO';
         const galonesText = isReceipt && cantidad === 0 ? '—' : fmtQty(cantidad);
 
-        doc.fontSize(6.5).font('Helvetica').fillColor('#1e293b');
-        doc.text(reportPdfHelper.formatDate(m.fecha), colX.fecha + 2, currentY + 1.5, { width: colWidths.fecha - 4 });
-        doc.text(String(m.documento || '—'), colX.doc + 2, currentY + 1.5, { width: colWidths.doc - 4, truncate: true });
-        doc.text(String(m.tipo || 'CCF'), colX.tipo + 1, currentY + 1.5, { width: colWidths.tipo - 2, align: 'center', truncate: true });
-        doc.text(String(m.producto || '—'), colX.producto + 2, currentY + 1.5, { width: colWidths.producto - 4, truncate: true });
-        doc.text(String(m.placas || ''), colX.placas + 1, currentY + 1.5, { width: colWidths.placas - 2, align: 'center', truncate: true });
-        doc.text(String(m.odometro !== undefined && m.odometro !== null && m.odometro !== '' ? m.odometro : '0.00'), colX.odometro, currentY + 1.5, { width: colWidths.odometro - 2, align: 'right' });
-        doc.text(galonesText, colX.galones, currentY + 1.5, { width: colWidths.galones - 4, align: 'right' });
-        doc.text(reportPdfHelper.fmt(valor), colX.valor, currentY + 1.5, { width: colWidths.valor - 4, align: 'right' });
-        doc.text(reportPdfHelper.fmt(abono), colX.abono, currentY + 1.5, { width: colWidths.abono - 4, align: 'right' });
-        doc.text(reportPdfHelper.fmt(acumulado), colX.acumulado, currentY + 1.5, { width: colWidths.acumulado - 4, align: 'right' });
+        doc.font(fontName).fontSize(fontSize).fillColor(isSubRow ? '#64748b' : '#1e293b');
+        doc.text(reportPdfHelper.formatDate(m.fecha), colX.fecha + 2, currentY + 1.8, { width: colWidths.fecha - 4 });
+        doc.text(docText, colX.doc + 2, currentY + 1.8, { width: colWidths.doc - 4 });
+        doc.text(String(m.tipo || 'CCF'), colX.tipo + 1, currentY + 1.8, { width: colWidths.tipo - 2, align: 'center', truncate: true });
+        doc.text(prodText, colX.producto + 2, currentY + 1.8, { width: colWidths.producto - 4 });
+        doc.text(String(m.placas || ''), colX.placas + 1, currentY + 1.8, { width: colWidths.placas - 2, align: 'center', truncate: true });
+        doc.text(String(m.odometro !== undefined && m.odometro !== null && m.odometro !== '' ? m.odometro : '0.00'), colX.odometro, currentY + 1.8, { width: colWidths.odometro - 2, align: 'right' });
+        doc.text(galonesText, colX.galones, currentY + 1.8, { width: colWidths.galones - 4, align: 'right' });
+        doc.text(isSubRow ? 'Incluido' : reportPdfHelper.fmt(valor), colX.valor, currentY + 1.8, { width: colWidths.valor - 4, align: 'right' });
+        doc.text(isSubRow ? '—' : reportPdfHelper.fmt(abono), colX.abono, currentY + 1.8, { width: colWidths.abono - 4, align: 'right' });
+        doc.text(isSubRow ? 'Incluido' : reportPdfHelper.fmt(acumulado), colX.acumulado, currentY + 1.8, { width: colWidths.acumulado - 4, align: 'right' });
 
         currentY += rowHeight;
     });
