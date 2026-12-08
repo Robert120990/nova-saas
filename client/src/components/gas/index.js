@@ -22,4 +22,5 @@ export { default as GasFusionAgentFiles } from './GasFusionAgentFiles';
 export { default as GasCloseoutPrintMenu } from './GasCloseoutPrintMenu';
 export { default as GasCloseoutSuccessModal } from './GasCloseoutSuccessModal';
 export { default as GasReopenRequestModal } from './GasReopenRequestModal';
+export { default as CxcModeSelector } from './CxcModeSelector';
 export * from './orders';

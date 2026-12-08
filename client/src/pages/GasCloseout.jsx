@@ -634,7 +634,9 @@ const GasCloseout = () => {
         queryFn: () => axios.get('/api/gas-station/settings').then(r => r.data),
     });
 
-    const creditosAfectanCxcSetting = gasSettings?.creditos_afectan_cxc === '1';
+    const creditosAfectanCxcSetting = gasSettings?.cxc_source_mode
+        ? gasSettings.cxc_source_mode !== 'dte_only'
+        : gasSettings?.creditos_afectan_cxc === '1';
     const creditosDesdeFecha = gasSettings?.creditos_afectan_cxc_desde || null;
     const currentTurnoFecha = String(editData?.fecha_turno || fechaTurno || '').split('T')[0];
     const creditosAfectanCxc = creditosAfectanCxcSetting && (!creditosDesdeFecha || (currentTurnoFecha && currentTurnoFecha >= creditosDesdeFecha));

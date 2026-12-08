@@ -1,6 +1,11 @@
 const pool = require('../config/db');
 const notificationService = require('../services/notification.service');
 const asyncHandler = require('../utils/asyncHandler');
+const {
+    VALID_CXC_MODES,
+    getCxcBranchConfigMap,
+    saveCxcBranchConfig
+} = require('../services/cxcBranchConfig.service');
 
 const cleanEmptyStrings = (body) => {
     const data = {};
@@ -43,7 +48,16 @@ const getBranches = asyncHandler(async (req, res) => {
     }
 
     const [rows] = await pool.query(sql, params);
-    res.json(rows);
+    const cxcConfigMap = await getCxcBranchConfigMap(companyId, rows.map(r => r.id));
+    const enriched = rows.map(r => {
+        const cxcCfg = cxcConfigMap.get(Number(r.id));
+        return {
+            ...r,
+            cxc_source_mode: cxcCfg?.mode || 'dte_only',
+            creditos_afectan_cxc_desde: cxcCfg?.desdeFecha || null
+        };
+    });
+    res.json(enriched);
 });
 
 const createBranch = asyncHandler(async (req, res) => {
@@ -52,7 +66,14 @@ const createBranch = asyncHandler(async (req, res) => {
     if (!codigo || !nombre) {
         return res.status(400).json({ message: 'El código y el nombre de la sucursal son obligatorios' });
     }
+    const rawCxcMode = req.body.cxc_source_mode !== undefined ? String(req.body.cxc_source_mode).trim() : null;
+    const rawCxcDesde = req.body.creditos_afectan_cxc_desde ?? null;
+    if (rawCxcMode && !VALID_CXC_MODES.includes(rawCxcMode)) {
+        return res.status(400).json({ message: 'Modo de CxC inválido' });
+    }
     const data = cleanEmptyStrings(req.body);
+    delete data.cxc_source_mode;
+    delete data.creditos_afectan_cxc_desde;
     data.codigo = codigo;
     data.nombre = nombre;
     data.tipo_establecimiento = req.body.tipo_establecimiento || '01';
@@ -89,6 +110,12 @@ const createBranch = asyncHandler(async (req, res) => {
     }
     try {
         const [result] = await pool.query('INSERT INTO branches SET ?', [data]);
+        if (rawCxcMode && result.insertId) {
+            await saveCxcBranchConfig(req.company_id, result.insertId, {
+                mode: rawCxcMode,
+                desdeFecha: rawCxcDesde
+            });
+        }
         if (req.user?.id && result.insertId) {
             await pool.query(
                 'INSERT IGNORE INTO usuario_sucursal (usuario_id, sucursal_id) VALUES (?, ?)',
@@ -109,7 +136,14 @@ const createBranch = asyncHandler(async (req, res) => {
 
 const updateBranch = asyncHandler(async (req, res) => {
     const { id } = req.params;
+    const rawCxcMode = req.body.cxc_source_mode !== undefined ? String(req.body.cxc_source_mode).trim() : null;
+    const rawCxcDesde = req.body.creditos_afectan_cxc_desde ?? null;
+    if (rawCxcMode && !VALID_CXC_MODES.includes(rawCxcMode)) {
+        return res.status(400).json({ message: 'Modo de CxC inválido' });
+    }
     const data = cleanEmptyStrings(req.body);
+    delete data.cxc_source_mode;
+    delete data.creditos_afectan_cxc_desde;
     if (data.discount_percentages !== undefined) {
         if (typeof data.discount_percentages === 'string') {
             try {
@@ -141,12 +175,23 @@ const updateBranch = asyncHandler(async (req, res) => {
     if (req.file) {
         data.logo_url = '/uploads/' + req.file.filename;
     }
-    if (Object.keys(data).length === 0) {
+    if (Object.keys(data).length === 0 && !rawCxcMode) {
         return res.status(400).json({ message: 'No hay datos para actualizar' });
     }
     try {
-        const [result] = await pool.query('UPDATE branches SET ? WHERE id = ? AND company_id = ?', [data, id, req.company_id]);
-        if (result.affectedRows === 0) return res.status(404).json({ message: 'Establecimiento no encontrado' });
+        if (Object.keys(data).length > 0) {
+            const [result] = await pool.query('UPDATE branches SET ? WHERE id = ? AND company_id = ?', [data, id, req.company_id]);
+            if (result.affectedRows === 0) return res.status(404).json({ message: 'Establecimiento no encontrado' });
+        } else {
+            const [exists] = await pool.query('SELECT id FROM branches WHERE id = ? AND company_id = ?', [id, req.company_id]);
+            if (exists.length === 0) return res.status(404).json({ message: 'Establecimiento no encontrado' });
+        }
+        if (rawCxcMode) {
+            await saveCxcBranchConfig(req.company_id, Number(id), {
+                mode: rawCxcMode,
+                desdeFecha: rawCxcDesde
+            });
+        }
         res.json({ message: 'Establecimiento actualizado' });
     } catch (error) {
         if (error.code === 'ER_DUP_ENTRY') return respondDupEntry(error, res);

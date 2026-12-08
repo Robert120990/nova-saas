@@ -96,5 +96,36 @@ const unlinkedCreditSaleSql = (alias = 'h', gasActive = true, desdeFecha = null)
     )`;
 };
 
-module.exports = { dteValidoExistsSql, dteLatestColSql, unlinkedGasCreditoSql, unlinkedCreditSaleSql };
+/**
+ * WHERE fragment: filters credit sales (alias 'h' by default) according to the branch CxC mode:
+ * - 'dte_only': include all valid credit sales.
+ * - 'hybrid': hide credit DTEs backed by linked closeout credit vouchers (unless directly paid).
+ * - 'vales_only': hide POS credit DTEs while preserving opening balances (tipo_documento = '00'),
+ *   sales with direct payments on customer_payments.sale_id, and pre-desdeFecha unlinked sales.
+ */
+const cxcCreditSaleFilterSql = (alias = 'h', { mode = 'dte_only', desdeFecha = null } = {}) => {
+    if (mode === 'dte_only') return '1=1';
+    if (mode === 'hybrid') return unlinkedCreditSaleSql(alias, true, desdeFecha);
+    if (mode === 'vales_only') {
+        const safeDesde = (desdeFecha && /^\d{4}-\d{2}-\d{2}$/.test(String(desdeFecha).trim()))
+            ? String(desdeFecha).trim()
+            : null;
+        const preDesdeClause = safeDesde
+            ? `OR (${alias}.fecha_emision < '${safeDesde}' AND ${unlinkedCreditSaleSql(alias, true, null)})`
+            : '';
+        return `(
+            ${alias}.tipo_documento = '00'
+            OR ${alias}.observaciones LIKE '%SALDO INICIAL%'
+            OR EXISTS (
+                SELECT 1
+                FROM customer_payments cp_lnk
+                WHERE cp_lnk.sale_id = ${alias}.id
+            )
+            ${preDesdeClause}
+        )`;
+    }
+    return '1=1';
+};
+
+module.exports = { dteValidoExistsSql, dteLatestColSql, unlinkedGasCreditoSql, unlinkedCreditSaleSql, cxcCreditSaleFilterSql };
 

@@ -1,6 +1,7 @@
 const pool = require('../config/db');
 const mailer = require('../services/mailer.service');
-const { dteValidoExistsSql, dteLatestColSql, unlinkedCreditSaleSql } = require('../services/dteQueryFilters');
+const { dteValidoExistsSql, dteLatestColSql, cxcCreditSaleFilterSql } = require('../services/dteQueryFilters');
+const { getCxcBranchConfig } = require('../services/cxcBranchConfig.service');
 const { 
     generateStatementPDF, 
     generateAgingPDF,
@@ -28,23 +29,7 @@ const extractDateYMD = (d) => {
 /**
  * Obtiene la configuración de gasolinera para determinar si los créditos de cierre afectan CxC.
  */
-const getCreditosAfectanCxcConfig = async (companyId, branchId) => {
-    try {
-        const [rows] = await pool.query(
-            `SELECT setting_key, setting_value FROM gas_station_settings
-             WHERE company_id = ? AND (branch_id = ? OR branch_id IS NULL)
-               AND setting_key IN ('creditos_afectan_cxc', 'creditos_afectan_cxc_desde')
-             ORDER BY (branch_id = ?) DESC`,
-            [companyId, branchId, branchId]
-        );
-        const active = rows.find(r => r.setting_key === 'creditos_afectan_cxc')?.setting_value === '1';
-        const desdeFecha = rows.find(r => r.setting_key === 'creditos_afectan_cxc_desde')?.setting_value || null;
-        return { active, desdeFecha };
-    } catch (err) {
-        console.error('Error fetching gas station creditos_afectan_cxc config:', err);
-        return { active: false, desdeFecha: null };
-    }
-};
+const getCreditosAfectanCxcConfig = async (companyId, branchId) => getCxcBranchConfig(companyId, branchId);
 
 /**
  * Obtiene el estado de cuenta de un cliente para una sucursal específica.
@@ -61,7 +46,7 @@ const getCustomerStatement = async (req, res) => {
     const searchTerm = search ? `%${search}%` : null;
 
     try {
-        const { active: gasActive, desdeFecha } = await getCreditosAfectanCxcConfig(company_id, branch_id);
+        const { mode: cxcMode, gasActive, desdeFecha } = await getCxcBranchConfig(company_id, branch_id);
 
         let countGasSql = '';
         let countGasParams = [];
@@ -88,7 +73,7 @@ const getCustomerStatement = async (req, res) => {
                 AND (h.payment_condition = 2 OR h.condicion_operacion = 2)
                 AND h.estado != 'ANULADO'
                 AND ${dteValidoExistsSql('h')}
-                AND ${unlinkedCreditSaleSql('h', gasActive, desdeFecha)}
+                AND ${cxcCreditSaleFilterSql('h', { mode: cxcMode, desdeFecha })}
                 ${searchTerm ? 'AND (h.codigo_generacion LIKE ? OR h.id LIKE ?)' : ''}
                 UNION ALL
                 SELECT p.id FROM customer_payments p
@@ -135,7 +120,7 @@ const getCustomerStatement = async (req, res) => {
             AND (h.payment_condition = 2 OR h.condicion_operacion = 2)
             AND h.estado != 'ANULADO'
             AND ${dteValidoExistsSql('h')}
-            AND ${unlinkedCreditSaleSql('h', gasActive, desdeFecha)}
+            AND ${cxcCreditSaleFilterSql('h', { mode: cxcMode, desdeFecha })}
             ${searchTerm ? 'AND (h.numero_control LIKE ? OR h.id LIKE ?)' : ''}
         `, [company_id, branch_id, customer_id, ...(searchTerm ? [searchTerm, searchTerm] : [])]);
 
@@ -234,7 +219,7 @@ const getPendingDocuments = async (req, res) => {
     }
 
     try {
-        const { active: gasActive, desdeFecha } = await getCreditosAfectanCxcConfig(company_id, branch_id);
+        const { mode: cxcMode, gasActive, desdeFecha } = await getCxcBranchConfig(company_id, branch_id);
 
         const [rows] = await pool.query(`
             SELECT 
@@ -253,7 +238,7 @@ const getPendingDocuments = async (req, res) => {
             AND (h.payment_condition = 2 OR h.condicion_operacion = 2)
             AND h.estado != 'ANULADO'
             AND ${dteValidoExistsSql('h')}
-            AND ${unlinkedCreditSaleSql('h', gasActive, desdeFecha)}
+            AND ${cxcCreditSaleFilterSql('h', { mode: cxcMode, desdeFecha })}
             GROUP BY h.id, h.fecha_emision, h.tipo_documento, cat.description, h.total_pagar
             HAVING saldo_pendiente >= 0.01
             ORDER BY h.fecha_emision ASC, h.id ASC
@@ -802,7 +787,7 @@ const exportStatementPDF = async (req, res) => {
         if (!customerRows.length) return res.status(404).json({ message: 'Cliente no encontrado' });
         const customer = customerRows[0];
 
-        const { active: gasActive, desdeFecha } = await getCreditosAfectanCxcConfig(company_id, branch_id);
+        const { mode: cxcMode, gasActive, desdeFecha } = await getCxcBranchConfig(company_id, branch_id);
 
         const [sales] = await pool.query(`
             SELECT h.fecha_emision as fecha, COALESCE(cat.description, h.tipo_documento) as tipo, COALESCE(${dteLatestColSql('h', 'numero_control')}, h.id) as numero,
@@ -813,7 +798,7 @@ const exportStatementPDF = async (req, res) => {
             WHERE h.company_id = ? AND h.branch_id = ? AND h.customer_id = ? 
             AND (h.payment_condition = 2 OR h.condicion_operacion = 2) AND h.estado != 'ANULADO'
             AND ${dteValidoExistsSql('h')}
-            AND ${unlinkedCreditSaleSql('h', gasActive, desdeFecha)}
+            AND ${cxcCreditSaleFilterSql('h', { mode: cxcMode, desdeFecha })}
         `, [company_id, branch_id, customer_id]);
 
         let gasCredits = [];
@@ -963,7 +948,7 @@ const getAgingReport = async (req, res) => {
     }
 
     try {
-        const { active: gasActive, desdeFecha } = await getCreditosAfectanCxcConfig(company_id, branch_id);
+        const { mode: cxcMode, gasActive, desdeFecha } = await getCxcBranchConfig(company_id, branch_id);
 
         const [rows] = await pool.query(`
             SELECT 
@@ -983,7 +968,7 @@ const getAgingReport = async (req, res) => {
             AND (h.payment_condition = 2 OR h.condicion_operacion = 2)
             AND h.estado != 'ANULADO'
             AND ${dteValidoExistsSql('h')}
-            AND ${unlinkedCreditSaleSql('h', gasActive, desdeFecha)}
+            AND ${cxcCreditSaleFilterSql('h', { mode: cxcMode, desdeFecha })}
             GROUP BY h.id, h.fecha_emision, h.tipo_documento, cat.description, h.total_pagar
             HAVING saldo_pendiente > 0.001
             ORDER BY h.fecha_emision ASC
@@ -1062,7 +1047,7 @@ const exportAgingPDF = async (req, res) => {
         if (!customerRows.length) return res.status(404).json({ message: 'Cliente no encontrado' });
         const customer = customerRows[0];
 
-        const { active: gasActive, desdeFecha } = await getCreditosAfectanCxcConfig(company_id, branch_id);
+        const { mode: cxcMode, gasActive, desdeFecha } = await getCxcBranchConfig(company_id, branch_id);
 
         const [rows] = await pool.query(`
             SELECT 
@@ -1076,7 +1061,7 @@ const exportAgingPDF = async (req, res) => {
             WHERE h.company_id = ? AND h.branch_id = ? AND h.customer_id = ?
             AND (h.payment_condition = 2 OR h.condicion_operacion = 2) AND h.estado != 'ANULADO'
             AND ${dteValidoExistsSql('h')}
-            AND ${unlinkedCreditSaleSql('h', gasActive, desdeFecha)}
+            AND ${cxcCreditSaleFilterSql('h', { mode: cxcMode, desdeFecha })}
             HAVING saldo_pendiente > 0.001 ORDER BY h.fecha_emision ASC
         `, [company_id, branch_id, customer_id]);
 
@@ -1195,7 +1180,7 @@ const sendAgingEmail = async (req, res) => {
             return res.status(400).json({ message: 'El cliente no tiene un correo electrónico registrado' });
         }
 
-        const { active: gasActive, desdeFecha } = await getCreditosAfectanCxcConfig(company_id, branch_id);
+        const { mode: cxcMode, gasActive, desdeFecha } = await getCxcBranchConfig(company_id, branch_id);
 
         const [rows] = await pool.query(`
             SELECT 
@@ -1209,7 +1194,7 @@ const sendAgingEmail = async (req, res) => {
             WHERE h.company_id = ? AND h.branch_id = ? AND h.customer_id = ?
             AND (h.payment_condition = 2 OR h.condicion_operacion = 2) AND h.estado != 'ANULADO'
             AND ${dteValidoExistsSql('h')}
-            AND ${unlinkedCreditSaleSql('h', gasActive, desdeFecha)}
+            AND ${cxcCreditSaleFilterSql('h', { mode: cxcMode, desdeFecha })}
             HAVING saldo_pendiente > 0.001 ORDER BY h.fecha_emision ASC
         `, [company_id, branch_id, customer_id]);
 
@@ -1297,7 +1282,7 @@ const getCustomerBalancesReport = async (req, res) => {
             return res.status(404).json({ message: 'Empresa o Sucursal no encontrada' });
         }
 
-        const { active: gasActive, desdeFecha } = await getCreditosAfectanCxcConfig(company_id, branch_id);
+        const { mode: cxcMode, gasActive, desdeFecha } = await getCxcBranchConfig(company_id, branch_id);
 
         let gasSubqueryCargo = '0';
         let gasCargoParams = [];
@@ -1332,7 +1317,7 @@ const getCustomerBalancesReport = async (req, res) => {
                         AND h.estado != 'ANULADO'
                         AND h.fecha_emision <= ?
                         AND ${dteValidoExistsSql('h')}
-                        AND ${unlinkedCreditSaleSql('h', gasActive, desdeFecha)}
+                        AND ${cxcCreditSaleFilterSql('h', { mode: cxcMode, desdeFecha })}
                     ), 0) +
                     ${gasSubqueryCargo} - 
                     COALESCE((
@@ -1426,7 +1411,7 @@ const exportPendingDocumentsDetailedPDF = async (req, res) => {
             return res.status(404).json({ message: 'Empresa o Sucursal no encontrada' });
         }
 
-        const { active: gasActive, desdeFecha } = await getCreditosAfectanCxcConfig(company_id, branch_id);
+        const { mode: cxcMode, gasActive, desdeFecha } = await getCxcBranchConfig(company_id, branch_id);
 
         let sql = `
             SELECT 
@@ -1454,7 +1439,7 @@ const exportPendingDocumentsDetailedPDF = async (req, res) => {
             AND (h.payment_condition = 2 OR h.condicion_operacion = 2)
             AND h.estado != 'ANULADO'
             AND ${dteValidoExistsSql('h')}
-            AND ${unlinkedCreditSaleSql('h', gasActive, desdeFecha)}
+            AND ${cxcCreditSaleFilterSql('h', { mode: cxcMode, desdeFecha })}
             AND h.fecha_emision <= ?
         `;
         const params = [cutoffDate, cutoffDate, company_id, branch_id, cutoffDate];

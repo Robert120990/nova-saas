@@ -4,6 +4,7 @@ import axios from 'axios';
 import { toast } from 'sonner';
 import { Cpu, Eye, EyeOff, Server, Loader2, CheckCircle2, AlertCircle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { CxcModeSelector } from '../components/gas';
 
 export default function GasStationConfig() {
     const { user } = useAuth();
@@ -12,7 +13,7 @@ export default function GasStationConfig() {
     const [variacionPermitida, setVariacionPermitida] = useState('');
     const [cuentaBancariaPista, setCuentaBancariaPista] = useState('');
     const [empresaRrs, setEmpresaRrs] = useState('');
-    const [creditosAfectanCxc, setCreditosAfectanCxc] = useState(false);
+    const [cxcSourceMode, setCxcSourceMode] = useState('dte_only');
     const [creditosDesdeFecha, setCreditosDesdeFecha] = useState('');
     const [fusionHost, setFusionHost] = useState('');
     const [fusionUser, setFusionUser] = useState('');
@@ -39,8 +40,10 @@ export default function GasStationConfig() {
         if (settings?.fusion_host) setFusionHost(settings.fusion_host);
         if (settings?.fusion_user) setFusionUser(settings.fusion_user);
         if (settings?.fusion_password) setFusionPassword(settings.fusion_password);
-        if (settings?.creditos_afectan_cxc !== undefined) {
-            setCreditosAfectanCxc(settings.creditos_afectan_cxc === '1');
+        if (settings?.cxc_source_mode) {
+            setCxcSourceMode(settings.cxc_source_mode);
+        } else if (settings?.creditos_afectan_cxc !== undefined) {
+            setCxcSourceMode(settings.creditos_afectan_cxc === '1' ? 'hybrid' : 'dte_only');
         }
         if (settings?.creditos_afectan_cxc_desde) {
             setCreditosDesdeFecha(settings.creditos_afectan_cxc_desde);
@@ -53,6 +56,7 @@ export default function GasStationConfig() {
         mutationFn: (data) => axios.put('/api/gas-station/settings', data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['gas-station-settings'] });
+            queryClient.invalidateQueries({ queryKey: ['branches'] });
             toast.success('Configuración guardada');
         },
         onError: (err) => {
@@ -66,8 +70,9 @@ export default function GasStationConfig() {
             variacion_permitida: variacionPermitida || null,
             cuenta_bancaria_pista: cuentaBancariaPista || null,
             rrs_id_empresa: empresaRrs || null,
-            creditos_afectan_cxc: creditosAfectanCxc ? '1' : '0',
-            creditos_afectan_cxc_desde: creditosAfectanCxc ? (creditosDesdeFecha || null) : null,
+            cxc_source_mode: cxcSourceMode,
+            creditos_afectan_cxc: cxcSourceMode === 'dte_only' ? '0' : '1',
+            creditos_afectan_cxc_desde: cxcSourceMode === 'dte_only' ? null : (creditosDesdeFecha || null),
             fusion_host: fusionHost || null,
             fusion_user: fusionUser || null,
             ...(fusionPassword ? { fusion_password: fusionPassword } : {})
@@ -177,52 +182,12 @@ export default function GasStationConfig() {
                 </div>
 
                 <div className="pt-4 border-t border-slate-100">
-                    <div className="flex items-start justify-between gap-4">
-                        <div>
-                            <span className="block text-[13px] font-bold text-slate-800">
-                                Afectar Cuentas por Cobrar (CxC) con Créditos del Turno
-                            </span>
-                            <p className="text-[11px] text-slate-500 mt-0.5">
-                                Indica si lo que se ingrese en la opción de cierre de lecturas &gt; créditos afecta las cuentas por cobrar (CxC) de los clientes. Por defecto está desactivado.
-                            </p>
-                        </div>
-                        <button
-                            type="button"
-                            role="switch"
-                            aria-checked={creditosAfectanCxc}
-                            onClick={() => {
-                                const next = !creditosAfectanCxc;
-                                setCreditosAfectanCxc(next);
-                                if (next && !creditosDesdeFecha) {
-                                    setCreditosDesdeFecha(new Date().toISOString().split('T')[0]);
-                                }
-                            }}
-                            className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 ${
-                                creditosAfectanCxc ? 'bg-indigo-600' : 'bg-slate-200'
-                            }`}
-                        >
-                            <span
-                                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-                                    creditosAfectanCxc ? 'translate-x-5' : 'translate-x-0'
-                                }`}
-                            />
-                        </button>
-                    </div>
-
-                    {creditosAfectanCxc && (
-                        <div className="mt-3.5 p-3.5 bg-indigo-50/50 border border-indigo-100 rounded-xl space-y-2 animate-in fade-in duration-200">
-                            <label className={labelCls}>Afectar a partir de la fecha</label>
-                            <input
-                                type="date"
-                                value={creditosDesdeFecha}
-                                onChange={(e) => setCreditosDesdeFecha(e.target.value)}
-                                className={fieldCls + " bg-white"}
-                            />
-                            <p className="text-[10px] text-slate-500">
-                                Solo los créditos con fecha de turno igual o posterior a esta fecha entrarán a CxC. Si deja el campo vacío, se considerará todo el historial.
-                            </p>
-                        </div>
-                    )}
+                    <CxcModeSelector
+                        mode={cxcSourceMode}
+                        onModeChange={setCxcSourceMode}
+                        desdeFecha={creditosDesdeFecha}
+                        onDesdeFechaChange={setCreditosDesdeFecha}
+                    />
                 </div>
 
                 <div className="pt-4 border-t border-slate-100 space-y-4">

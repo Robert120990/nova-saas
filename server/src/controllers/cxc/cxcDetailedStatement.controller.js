@@ -1,29 +1,9 @@
 const pool = require('../../config/db');
-const { dteValidoExistsSql, dteLatestColSql, unlinkedCreditSaleSql } = require('../../services/dteQueryFilters');
+const { dteValidoExistsSql, dteLatestColSql, cxcCreditSaleFilterSql } = require('../../services/dteQueryFilters');
+const { getCxcBranchConfig } = require('../../services/cxcBranchConfig.service');
 const reportPdfHelper = require('../../utils/reportPdfHelper');
 const excelService = require('../../services/excel.service');
 const { generateDetailedStatementPDF } = require('../../services/pdf/detailedStatementPdf.service');
-
-/**
- * Checks gas station configuration to see if closeout credits affect CXC.
- */
-const getCreditosAfectanCxcConfig = async (companyId, branchId) => {
-    try {
-        const [rows] = await pool.query(
-            `SELECT setting_key, setting_value FROM gas_station_settings
-             WHERE company_id = ? AND (branch_id = ? OR branch_id IS NULL)
-               AND setting_key IN ('creditos_afectan_cxc', 'creditos_afectan_cxc_desde')
-             ORDER BY (branch_id = ?) DESC`,
-            [companyId, branchId, branchId]
-        );
-        const active = rows.find(r => r.setting_key === 'creditos_afectan_cxc')?.setting_value === '1';
-        const desdeFecha = rows.find(r => r.setting_key === 'creditos_afectan_cxc_desde')?.setting_value || null;
-        return { active, desdeFecha };
-    } catch (err) {
-        console.error('Error fetching gas station creditos_afectan_cxc config:', err);
-        return { active: false, desdeFecha: null };
-    }
-};
 
 /**
  * Exports Detailed Customer Statement (Estado de Cuenta Detallado) in PDF or Excel.
@@ -72,7 +52,7 @@ const exportDetailedStatementPDF = async (req, res) => {
         const customer = customerRows[0];
         const branchName = branchRows[0]?.nombre || 'Sucursal Principal';
 
-        const { active: gasActive, desdeFecha } = await getCreditosAfectanCxcConfig(company_id, branch_id);
+        const { mode: cxcMode, gasActive, desdeFecha } = await getCxcBranchConfig(company_id, branch_id);
 
         // 1. Invoiced Credit Sales Items
         let salesSql = `
@@ -100,7 +80,7 @@ const exportDetailedStatementPDF = async (req, res) => {
               AND (h.payment_condition = 2 OR h.condicion_operacion = 2)
               AND h.estado != 'ANULADO'
               AND ${dteValidoExistsSql('h')}
-              AND ${unlinkedCreditSaleSql('h', gasActive, desdeFecha)}
+              AND ${cxcCreditSaleFilterSql('h', { mode: cxcMode, desdeFecha })}
         `;
         const salesParams = [company_id, branch_id, customer_id];
 

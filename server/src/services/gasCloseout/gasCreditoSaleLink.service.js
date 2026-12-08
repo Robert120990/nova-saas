@@ -1,5 +1,6 @@
 const pool = require('../../config/db');
 const { dteValidoExistsSql, dteLatestColSql } = require('../dteQueryFilters');
+const { getCxcBranchConfig } = require('../cxcBranchConfig.service');
 
 /**
  * Normalizes product descriptions for fuel/lubricant comparison across POS and closeouts.
@@ -97,24 +98,15 @@ function matchValesForSaleItem(saleItem, sameDayCandidateVales) {
 }
 
 /**
- * Checks if gas station closeout credits affect CxC for the given company and branch.
+ * Checks if DTE linking for gas station closeout credits is active (true for 'hybrid' and 'vales_only').
  */
 async function isCreditosAfectanCxcActive(companyId, branchId, queryRunner = pool) {
-    try {
-        const [rows] = await queryRunner.query(
-            `SELECT setting_key, setting_value FROM gas_station_settings
-             WHERE company_id = ? AND (branch_id = ? OR branch_id IS NULL)
-               AND setting_key IN ('creditos_afectan_cxc', 'creditos_afectan_cxc_desde')
-             ORDER BY (branch_id = ?) DESC`,
-            [companyId, branchId, branchId]
-        );
-        const active = rows.find(r => r.setting_key === 'creditos_afectan_cxc')?.setting_value === '1';
-        const desdeFecha = rows.find(r => r.setting_key === 'creditos_afectan_cxc_desde')?.setting_value || null;
-        return { active, desdeFecha };
-    } catch (error) {
-        console.error('[GasCreditoSaleLink] Error reading gas_station_settings:', error.message);
-        return { active: false, desdeFecha: null };
-    }
+    const cfg = await getCxcBranchConfig(companyId, branchId, queryRunner);
+    return {
+        active: cfg.linkDtesActive,
+        mode: cfg.mode,
+        desdeFecha: cfg.desdeFecha
+    };
 }
 
 /**

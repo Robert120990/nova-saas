@@ -57,6 +57,7 @@ const Branches = () => {
                 : axios.post('/api/branches', formData, { timeout: SAVE_TIMEOUT_MS }),
         onSuccess: (_result, variables) => {
             queryClient.invalidateQueries({ queryKey: ['branches'] });
+            queryClient.invalidateQueries({ queryKey: ['gas-station-settings'] });
             setIsModalOpen(false);
             setSelectedBranch(null);
             toast.success(variables.editId ? 'Sucursal actualizada' : 'Sucursal creada');

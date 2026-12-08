@@ -24,6 +24,7 @@ const {
     logDeleteRow
 } = require('./gasCloseoutUtils');
 const { autoLinkCloseoutAfterSave } = require('../../services/gasCloseout/gasCreditoSaleLink.service');
+const { getCxcBranchConfig } = require('../../services/cxcBranchConfig.service');
 const { fetchEnrichedCloseoutCreditos } = require('./gasCreditoLink.controller');
 
 
@@ -495,15 +496,7 @@ exports.saveCreditos = async (req, res) => {
         ) : null;
 
         // Check if closeout credits affect CxC
-        const [settingsRows] = await pool.query(
-            `SELECT setting_key, setting_value FROM gas_station_settings
-             WHERE company_id = ? AND (branch_id = ? OR branch_id IS NULL)
-               AND setting_key IN ('creditos_afectan_cxc', 'creditos_afectan_cxc_desde')
-             ORDER BY (branch_id = ?) DESC`,
-            [req.company_id, closeoutBranchId, closeoutBranchId]
-        );
-        const affectsCxcActive = settingsRows.find(r => r.setting_key === 'creditos_afectan_cxc')?.setting_value === '1';
-        const desdeFecha = settingsRows.find(r => r.setting_key === 'creditos_afectan_cxc_desde')?.setting_value || null;
+        const { gasActive: affectsCxcActive, desdeFecha } = await getCxcBranchConfig(req.company_id, closeoutBranchId);
         const isAffectingCxc = affectsCxcActive && (!desdeFecha || (fechaTurno && fechaTurno >= desdeFecha));
 
         const incomingCreditos = Array.isArray(creditos) ? creditos : [];

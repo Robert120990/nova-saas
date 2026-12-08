@@ -12,7 +12,8 @@ const {
     generateAdvanceReceiptPDF
 } = require('./pdf.service');
 const { formatDeliveryDteJson } = require('../utils/dteDeliveryHelper');
-const { unlinkedCreditSaleSql } = require('./dteQueryFilters');
+const { cxcCreditSaleFilterSql } = require('./dteQueryFilters');
+const { getCxcBranchConfig } = require('./cxcBranchConfig.service');
 
 // ── Private Helpers ─────────────────────────────────────────────────────────
 
@@ -81,22 +82,8 @@ const sendCustomerStatementEmail = async (customerId, branchId, companyId) => {
         const customer = customerRows[0];
         const smtp = await getSMTPSettings(branchId, companyId);
 
-        // Check gas station settings for creditos_afectan_cxc
-        let gasActive = false;
-        let desdeFecha = null;
-        try {
-            const [settingsRows] = await pool.query(
-                `SELECT setting_key, setting_value FROM gas_station_settings
-                 WHERE company_id = ? AND (branch_id = ? OR branch_id IS NULL)
-                   AND setting_key IN ('creditos_afectan_cxc', 'creditos_afectan_cxc_desde')
-                 ORDER BY (branch_id = ?) DESC`,
-                [companyId, branchId, branchId]
-            );
-            gasActive = settingsRows.find(r => r.setting_key === 'creditos_afectan_cxc')?.setting_value === '1';
-            desdeFecha = settingsRows.find(r => r.setting_key === 'creditos_afectan_cxc_desde')?.setting_value || null;
-        } catch (err) {
-            console.error('Error reading gas station settings in mailer:', err);
-        }
+        // Resolve branch CxC mode and closeout credits start date
+        const { mode: cxcMode, gasActive, desdeFecha } = await getCxcBranchConfig(companyId, branchId);
 
         // Fetch movements data
         const [sales] = await pool.query(`
@@ -107,7 +94,7 @@ const sendCustomerStatementEmail = async (customerId, branchId, companyId) => {
             WHERE h.company_id = ? AND h.branch_id = ? AND h.customer_id = ? 
             AND (h.payment_condition = 2 OR h.condicion_operacion = 2) AND h.estado != 'ANULADO'
             AND (d.status IS NULL OR d.status != 'INVALIDADO')
-            AND ${unlinkedCreditSaleSql('h', gasActive, desdeFecha)}
+            AND ${cxcCreditSaleFilterSql('h', { mode: cxcMode, desdeFecha })}
         `, [companyId, branchId, customerId]);
 
         let gasCredits = [];

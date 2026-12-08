@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import axios from 'axios';
 import Modal from '../ui/Modal';
+import { CxcModeSelector } from '../gas';
 import { Info } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -42,6 +43,8 @@ const BranchModal = ({
     const [selectedEnv, setSelectedEnv] = useState('2');
     const [omitirDigitoVerificador, setOmitirDigitoVerificador] = useState(false);
     const [remisionConValores, setRemisionConValores] = useState(false);
+    const [cxcSourceMode, setCxcSourceMode] = useState('dte_only');
+    const [cxcDesdeFecha, setCxcDesdeFecha] = useState('');
     const [previewUrl, setPreviewUrl] = useState(null);
     const [removeLogo, setRemoveLogo] = useState(false);
     const [hasImageError, setHasImageError] = useState(false);
@@ -54,6 +57,8 @@ const BranchModal = ({
             setSelectedEnv(branch?.ambiente || '2');
             setOmitirDigitoVerificador(Boolean(branch?.omitir_digito_verificador));
             setRemisionConValores(Boolean(branch?.remision_con_valores));
+            setCxcSourceMode(branch?.cxc_source_mode || 'dte_only');
+            setCxcDesdeFecha(branch?.creditos_afectan_cxc_desde || '');
             setPreviewUrl(null);
             setRemoveLogo(false);
             setHasImageError(false);
@@ -279,6 +284,17 @@ const BranchModal = ({
                             </div>
                         </div>
                     </div>
+                </div>
+
+                <div className="border-t border-slate-100 pt-3">
+                    <CxcModeSelector
+                        mode={cxcSourceMode}
+                        onModeChange={setCxcSourceMode}
+                        desdeFecha={cxcDesdeFecha}
+                        onDesdeFechaChange={setCxcDesdeFecha}
+                        includeHiddenInputs
+                        compact
+                    />
                 </div>
 
                 <div>
