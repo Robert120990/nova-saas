@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { toast } from 'sonner';
@@ -16,6 +16,7 @@ import Money from '../components/ui/Money';
 import { useDirtyTracker } from '../hooks/useDirtyTracker';
 import ProviderModal from '../components/providers/ProviderModal';
 import { getTodayString, formatDate } from '../utils/dateUtils';
+import { handleEnterKeyNavigation, focusFieldDeferred } from '../utils/enterNavigation';
 
 const today = () => getTodayString();
 
@@ -55,6 +56,20 @@ const Quedan = () => {
     const [showItemModal, setShowItemModal] = useState(false);
     const [editingItemKey, setEditingItemKey] = useState(null);
     const [itemForm, setItemForm] = useState({ fecha: today(), documento: '', tipo: 'CCF', gravadas: '', iva: '', retencion: '', percepcion: '', exentas: '' });
+
+    const quedanFormRef = useRef(null);
+    const providerDiasInputRef = useRef(null);
+    const itemFormRef = useRef(null);
+    const itemFechaInputRef = useRef(null);
+    const deliverFormRef = useRef(null);
+
+    const focusProviderDias = () => focusFieldDeferred(providerDiasInputRef);
+
+    useEffect(() => {
+        if (showItemModal) {
+            focusFieldDeferred(itemFechaInputRef);
+        }
+    }, [showItemModal]);
 
     const isEditing = editId !== null;
 
@@ -797,7 +812,11 @@ const Quedan = () => {
                 title={isEditing ? 'Editar Quedan' : 'Nuevo Quedan'}
                 maxWidth="max-w-5xl"
             >
-                <div className="space-y-5">
+                <div
+                    ref={quedanFormRef}
+                    onKeyDown={(e) => handleEnterKeyNavigation(e, quedanFormRef)}
+                    className="space-y-5"
+                >
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                         <div>
                             <div className="h-6 flex items-center mb-1">
@@ -869,6 +888,8 @@ const Quedan = () => {
                                 loadOptions={loadCreditProviders}
                                 value={formProviderId}
                                 onChange={handleProviderChange}
+                                onSelect={focusProviderDias}
+                                onPressEnter={focusProviderDias}
                                 valueKey="id"
                                 labelKey="nombre"
                                 placeholder="BUSCAR PROVEEDOR CRÉDITO..."
@@ -884,6 +905,7 @@ const Quedan = () => {
                                 <label className={`${labelCls} block`}>Días Crédito</label>
                             </div>
                             <input
+                                ref={providerDiasInputRef}
                                 type="number"
                                 min="0"
                                 max="365"
@@ -916,6 +938,7 @@ const Quedan = () => {
                             <span className={labelCls}>Detalle de Documentos</span>
                             <button
                                 type="button"
+                                data-enter-target="true"
                                 onClick={openAddItem}
                                 className="flex items-center gap-1 text-indigo-600 hover:text-indigo-700 text-[10px] font-bold uppercase tracking-wider"
                             >
@@ -997,19 +1020,24 @@ const Quedan = () => {
                         </div>
                     </div>
 
-                    <div className="flex justify-end gap-3 pt-2 border-t border-slate-100">
-                        <button type="button" onClick={closeForm}
-                            className="px-4 py-2 text-slate-500 font-bold hover:text-slate-800 transition-colors text-sm">
-                            Cancelar
-                        </button>
-                        <button
-                            onClick={handleSave}
-                            disabled={isSaving}
-                            className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2 rounded-xl font-bold text-sm transition-all shadow-lg shadow-indigo-600/20 disabled:opacity-50"
-                        >
-                            {isSaving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
-                            {isSaving ? 'Guardando...' : (isEditing ? 'Actualizar' : 'Guardar')}
-                        </button>
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+                        <span className="text-[11px] text-slate-400">
+                            Presiona <kbd className="px-1 py-0.5 bg-slate-100 font-mono font-bold rounded border text-[10px] text-slate-600">Enter ↵</kbd> para pasar al siguiente campo.
+                        </span>
+                        <div className="flex justify-end gap-3 ml-auto">
+                            <button type="button" onClick={closeForm}
+                                className="px-4 py-2 text-slate-500 font-bold hover:text-slate-800 transition-colors text-sm">
+                                Cancelar
+                            </button>
+                            <button
+                                onClick={handleSave}
+                                disabled={isSaving}
+                                className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2 rounded-xl font-bold text-sm transition-all shadow-lg shadow-indigo-600/20 disabled:opacity-50"
+                            >
+                                {isSaving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
+                                {isSaving ? 'Guardando...' : (isEditing ? 'Actualizar' : 'Guardar')}
+                            </button>
+                        </div>
                     </div>
                 </div>
             </Modal>
@@ -1020,11 +1048,15 @@ const Quedan = () => {
                 title={editingItemKey ? 'Editar Documento' : 'Agregar Documento'}
                 maxWidth="max-w-lg"
             >
-                <div className="space-y-4">
+                <div
+                    ref={itemFormRef}
+                    onKeyDown={(e) => handleEnterKeyNavigation(e, itemFormRef)}
+                    className="space-y-4"
+                >
                     <div className="grid grid-cols-2 gap-4">
                         <div>
                             <label className={`${labelCls} block mb-1`}>Fecha</label>
-                            <input type="date" value={itemForm.fecha}
+                            <input ref={itemFechaInputRef} type="date" value={itemForm.fecha}
                                 onChange={(e) => updateItemForm('fecha', e.target.value)}
                                 className={inputCls} />
                         </div>
@@ -1092,7 +1124,7 @@ const Quedan = () => {
                             className="px-4 py-2 text-slate-500 font-bold hover:text-slate-800 transition-colors text-sm">
                             Cancelar
                         </button>
-                        <button onClick={saveItem}
+                        <button data-enter-target="true" onClick={saveItem}
                             className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2 rounded-xl font-bold text-sm transition-all shadow-lg shadow-indigo-600/20">
                             <Save size={16} />
                             {editingItemKey ? 'Actualizar' : 'Agregar'}
@@ -1107,7 +1139,11 @@ const Quedan = () => {
                 title="Entregar Quedan"
                 maxWidth="max-w-md"
             >
-                <div className="space-y-5">
+                <div
+                    ref={deliverFormRef}
+                    onKeyDown={(e) => handleEnterKeyNavigation(e, deliverFormRef)}
+                    className="space-y-5"
+                >
                     {numChequeForDeliver && (
                         <div className="bg-indigo-50 border border-indigo-100 rounded-2xl p-3.5 flex items-center justify-between">
                             <span className="text-[10px] font-black text-indigo-500 uppercase tracking-widest">No. Cheque Asignado</span>
@@ -1126,6 +1162,7 @@ const Quedan = () => {
                             Cancelar
                         </button>
                         <button
+                            data-enter-target="true"
                             onClick={handleDeliver}
                             disabled={deliverMutation.isPending}
                             className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-6 py-2 rounded-xl font-bold text-sm transition-all shadow-lg shadow-emerald-600/20 disabled:opacity-50"

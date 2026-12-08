@@ -43,6 +43,7 @@ import ProductSearchModal from '../components/products/ProductSearchModal';
 import QrScanModal from '../components/purchases/QrScanModal';
 import PurchaseDetailModal from '../components/purchases/PurchaseDetailModal';
 import { getTodayString, formatDate } from '../utils/dateUtils';
+import { handleEnterKeyNavigation, focusFieldDeferred } from '../utils/enterNavigation';
 
 
 
@@ -151,8 +152,12 @@ const Purchases = () => {
 
     const barcodeInputRef = useRef(null);
     const descInputRef = useRef(null);
+    const purchaseFormRef = useRef(null);
+    const condicionSelectRef = useRef(null);
     const jsonFileInputRef = useRef(null);
     const aiFileInputRef = useRef(null);
+
+    const focusCondicionPago = () => focusFieldDeferred(condicionSelectRef);
     const [isScanningDte, setIsScanningDte] = useState(false);
     const [recognizeProducts, setRecognizeProducts] = useState(false);
 
@@ -773,7 +778,15 @@ const Purchases = () => {
 
     const handleBarcodeSubmit = (e) => {
         if (e.key === 'Enter') {
-            performBarcodeLookup();
+            e.preventDefault();
+            e.stopPropagation();
+            if (quickBarcode.trim()) {
+                performBarcodeLookup();
+            } else if (!quickProd && descInputRef.current) {
+                descInputRef.current.focus();
+            } else {
+                qtyInputRef.current?.focus();
+            }
         }
     };
 
@@ -1377,7 +1390,11 @@ const Purchases = () => {
             </div>
 
             {activeTab === 'nuevo' ? (
-                <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 animate-in fade-in duration-300">
+                <div
+                    ref={purchaseFormRef}
+                    onKeyDown={(e) => handleEnterKeyNavigation(e, purchaseFormRef)}
+                    className="grid grid-cols-1 lg:grid-cols-4 gap-4 animate-in fade-in duration-300"
+                >
                     <div className="lg:col-span-3 space-y-4">
                         {/* Cabecera */}
                         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-5">
@@ -1534,6 +1551,8 @@ const Purchases = () => {
                                                 setProviderId(e.target.value);
                                                 if (opt) setProvidersCache(prev => ({ ...prev, [opt.id]: opt }));
                                             }}
+                                            onSelect={focusCondicionPago}
+                                            onPressEnter={focusCondicionPago}
                                             valueKey="id" labelKey="nombre" placeholder="BUSCAR PROVEEDOR..."
                                             codeKey="nrc" codeLabel="NRC"
                                             selectedLabel={selectedProvider?.nombre}
@@ -1543,7 +1562,7 @@ const Purchases = () => {
                                 </div>
                                 <div className="md:col-span-1">
                                     <label className={labelCls}>Condición Pago</label>
-                                    <select value={condicionId} onChange={(e) => setCondicionId(e.target.value)} className={inputCls}>
+                                    <select ref={condicionSelectRef} value={condicionId} onChange={(e) => setCondicionId(e.target.value)} className={inputCls}>
                                         {condiciones.map(c => <option key={c.code} value={c.code} disabled={c.code === '2' && !selectedProvider?.es_credito}>{c.description.toUpperCase()}</option>)}
                                     </select>
                                 </div>
@@ -1697,7 +1716,10 @@ const Purchases = () => {
                         </div>
 
                         {/* Items Section */}
-                        <div className={`bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col transition-all duration-300 ${(!branchId || !providerId || !tipoDocId) ? 'opacity-50 grayscale pointer-events-none select-none' : ''}`}>
+                        <div
+                            data-enter-disabled={(!branchId || !providerId || !tipoDocId) ? 'true' : undefined}
+                            className={`bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col transition-all duration-300 ${(!branchId || !providerId || !tipoDocId) ? 'opacity-50 grayscale pointer-events-none select-none' : ''}`}
+                        >
                             {(!branchId || !providerId || !tipoDocId) && (
                                 <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 z-10 text-center px-10">
                                     <div className="bg-white/80 backdrop-blur-sm p-4 rounded-2xl border border-slate-100 shadow-xl inline-block">
@@ -1755,7 +1777,13 @@ const Purchases = () => {
                                             value={quickProd ? quickProd.nombre : quickDesc}
                                             disabled={Boolean(quickProd)}
                                             onChange={(e) => setQuickDesc(e.target.value)}
-                                            onKeyDown={(e) => e.key === 'Enter' && qtyInputRef.current?.focus()}
+                                            onKeyDown={(e) => {
+                                                if (e.key === 'Enter') {
+                                                    e.preventDefault();
+                                                    e.stopPropagation();
+                                                    qtyInputRef.current?.focus();
+                                                }
+                                            }}
                                             placeholder={quickProd ? quickProd.nombre : "ESCRIBA DESCRIPCIÓN DEL ÍTEM..."}
                                             className={`w-full px-2 py-1 border rounded-lg text-[10px] font-black outline-none h-[26px] ${
                                                 quickProd 
@@ -1773,7 +1801,13 @@ const Purchases = () => {
                                         step="0.01"
                                         value={quickCant} 
                                         onChange={(e) => setQuickCant(e.target.value)} 
-                                        onKeyDown={(e) => e.key === 'Enter' && costInputRef.current?.focus()} 
+                                        onKeyDown={(e) => {
+                                            if (e.key === 'Enter') {
+                                                e.preventDefault();
+                                                e.stopPropagation();
+                                                costInputRef.current?.focus();
+                                            }
+                                        }} 
                                         onFocus={(e) => e.target.select()} 
                                         className="w-full px-2 py-1 bg-white border border-slate-200 rounded-lg outline-none text-[10px] font-black text-center h-[26px]" 
                                     />
@@ -1788,7 +1822,13 @@ const Purchases = () => {
                                             step="0.0001"
                                             value={quickCosto} 
                                             onChange={(e) => setQuickCosto(e.target.value)} 
-                                            onKeyDown={(e) => e.key === 'Enter' && handleAddQuick()} 
+                                            onKeyDown={(e) => {
+                                                if (e.key === 'Enter') {
+                                                    e.preventDefault();
+                                                    e.stopPropagation();
+                                                    handleAddQuick();
+                                                }
+                                            }} 
                                             onFocus={(e) => e.target.select()} 
                                             className="w-full pl-5 pr-2 py-1 bg-white border border-slate-200 rounded-lg outline-none text-[10px] font-black text-right h-[26px]" 
                                         />
@@ -2068,7 +2108,7 @@ const Purchases = () => {
                                         </div>
                                         <span className="text-2xl font-black text-white leading-none">${totals.total.toFixed(2)}</span>
                                     </div>
-                                    <button onClick={handleSubmit} disabled={createMutation.isPending || updateMutation.isPending} className="w-full bg-indigo-500 hover:bg-indigo-600 text-white py-3 rounded-xl font-black text-[10px] uppercase tracking-widest shadow-lg shadow-indigo-500/20 active:scale-95 transition-all disabled:opacity-50">
+                                    <button data-enter-target="true" onClick={handleSubmit} disabled={createMutation.isPending || updateMutation.isPending} className="w-full bg-indigo-500 hover:bg-indigo-600 text-white py-3 rounded-xl font-black text-[10px] uppercase tracking-widest shadow-lg shadow-indigo-500/20 active:scale-95 transition-all disabled:opacity-50">
                                         {(createMutation.isPending || updateMutation.isPending) ? 'PROCESANDO...' : (isEditing ? 'ACTUALIZAR COMPRA' : 'GUARDAR COMPRA')}
                                     </button>
                                     <button 
@@ -2078,6 +2118,9 @@ const Purchases = () => {
                                     >
                                         {isEditing ? 'Cancelar Edición' : 'Volver al Listado'}
                                     </button>
+                                    <p className="mt-3 text-[10px] text-slate-400 text-center">
+                                        Presiona <kbd className="px-1 py-0.5 bg-white/10 font-mono font-bold rounded border border-white/10 text-[9px] text-slate-200">Enter ↵</kbd> para pasar al siguiente campo.
+                                    </p>
                                 </div>
                             </div>
                         </div>
