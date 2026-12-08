@@ -1,7 +1,25 @@
+const crypto = require('crypto');
 const pool = require('../config/db');
 const { getSipeAdminPool } = require('../config/sipeAdminDb');
 
 const pad2 = (n) => String(n).padStart(2, '0');
+
+function round2(val) {
+    const num = Number(val);
+    if (!Number.isFinite(num)) return 0;
+    return Math.round((num + Number.EPSILON) * 100) / 100;
+}
+
+function computeMovementFingerprint({ cuentaBancariaId, fecha, documento, cargo, abono, concepto }) {
+    const cta = String(Number(cuentaBancariaId) || 0);
+    const f = toIsoDate(fecha) || String(fecha || '').trim().slice(0, 10);
+    const doc = String(documento || '').trim().toUpperCase().replace(/\s+/g, ' ');
+    const c = round2(cargo || 0).toFixed(2);
+    const a = round2(abono || 0).toFixed(2);
+    const conc = String(concepto || '').trim().toUpperCase().replace(/\s+/g, ' ').slice(0, 140);
+    const raw = `${cta}|${f}|${doc}|${c}|${a}|${conc}`;
+    return crypto.createHash('sha256').update(raw).digest('hex');
+}
 
 function toIsoDate(val) {
     if (!val) return null;
@@ -76,6 +94,14 @@ async function upsertSipeAdminMovement(conn, {
 }) {
     const docTrim = String(documento || '').slice(0, 100);
     const conceptTrim = String(concepto || '').slice(0, 255);
+    const fingerprint = computeMovementFingerprint({
+        cuentaBancariaId: cuenta.id,
+        fecha: fechaIso,
+        documento: docTrim,
+        cargo,
+        abono,
+        concepto: conceptTrim
+    });
     let existing = null;
 
     const [mapped] = await pool.query(
@@ -99,9 +125,9 @@ async function upsertSipeAdminMovement(conn, {
         await conn.query(
             `UPDATE movimientos_bancarios
              SET empresa_id = ?, cuenta_bancaria_id = ?, fecha = ?, fecha_aplicado = COALESCE(?, fecha_aplicado),
-                 documento = ?, concepto = ?, monto = ?, cargo = ?, abono = ?, tipo_remesa_id = ?
+                 documento = ?, concepto = ?, monto = ?, cargo = ?, abono = ?, tipo_remesa_id = ?, fingerprint = ?
              WHERE id = ?`,
-            [cuenta.empresa_id, cuenta.id, fechaIso, fechaAplicadoIso, docTrim, conceptTrim, monto, cargo, abono, tipoRemesaId, existing.id]
+            [cuenta.empresa_id, cuenta.id, fechaIso, fechaAplicadoIso, docTrim, conceptTrim, monto, cargo, abono, tipoRemesaId, fingerprint, existing.id]
         );
         await upsertSyncMap({
             sourceType, sourceId, parentId, companyId,
@@ -112,9 +138,9 @@ async function upsertSipeAdminMovement(conn, {
 
     const [ins] = await conn.query(
         `INSERT INTO movimientos_bancarios
-            (empresa_id, cuenta_bancaria_id, fecha, fecha_aplicado, documento, concepto, monto, cargo, abono, tipo_remesa_id, num_partida, cod_cta, es_contabilizado)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0)`,
-        [cuenta.empresa_id, cuenta.id, fechaIso, fechaAplicadoIso, docTrim, conceptTrim, monto, cargo, abono, tipoRemesaId]
+            (empresa_id, cuenta_bancaria_id, fecha, fecha_aplicado, documento, concepto, monto, cargo, abono, tipo_remesa_id, fingerprint, num_partida, cod_cta, es_contabilizado)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0)`,
+        [cuenta.empresa_id, cuenta.id, fechaIso, fechaAplicadoIso, docTrim, conceptTrim, monto, cargo, abono, tipoRemesaId, fingerprint]
     );
     await upsertSyncMap({
         sourceType, sourceId, parentId, companyId,
@@ -135,7 +161,7 @@ async function deleteUnpostedMovementById(conn, sipeAdminId) {
 async function syncGasRemesaToSipeAdmin({ delivery, companyId, rawAccount, montoTotal, remesasExtra = [], documento, concepto }) {
     const sipePool = getSipeAdminPool();
     const cuenta = await resolveSipeAdminAccount(sipePool, rawAccount);
-    const tipoRemesaId = await resolveTipoRemesaId(sipePool, cuenta.empresa_id, '01', 'RM');
+    const tipoRemesaId = await resolveTipoRemesaId(sipePool, cuenta.empresa_id, 'RM', '01');
     const fechaIso = toIsoDate(delivery.fecha);
     if (!fechaIso) throw new Error('Fecha inválida para sincronizar remesa a db_sipe_admin');
 
@@ -144,7 +170,7 @@ async function syncGasRemesaToSipeAdmin({ delivery, companyId, rawAccount, monto
         mainResult = await upsertSipeAdminMovement(sipePool, {
             sourceType: 'gas_remesa', sourceId: String(delivery.id), companyId, cuenta, tipoRemesaId,
             fechaIso, fechaAplicadoIso: null, documento, concepto,
-            monto: montoTotal.toFixed(2), cargo: montoTotal.toFixed(2), abono: '0.00'
+            monto: montoTotal.toFixed(2), cargo: '0.00', abono: montoTotal.toFixed(2)
         });
     } else {
         const [mapped] = await pool.query(
@@ -174,7 +200,7 @@ async function syncGasRemesaToSipeAdmin({ delivery, companyId, rawAccount, monto
         const res = await upsertSipeAdminMovement(sipePool, {
             sourceType: 'gas_remesa_extra', sourceId: extraKey, parentId: String(delivery.id),
             companyId, cuenta, tipoRemesaId, fechaIso, fechaAplicadoIso: null, documento,
-            concepto: conceptoExtra, monto: montoExtra.toFixed(2), cargo: montoExtra.toFixed(2), abono: '0.00'
+            concepto: conceptoExtra, monto: montoExtra.toFixed(2), cargo: '0.00', abono: montoExtra.toFixed(2)
         });
         extraResults.push(res);
     }
@@ -192,14 +218,14 @@ async function syncGasRemesaToSipeAdmin({ delivery, companyId, rawAccount, monto
 async function syncSalesRemesaToSipeAdmin({ delivery, companyId, rawAccount, montoEntregado, documento, concepto }) {
     const sipePool = getSipeAdminPool();
     const cuenta = await resolveSipeAdminAccount(sipePool, rawAccount);
-    const tipoRemesaId = await resolveTipoRemesaId(sipePool, cuenta.empresa_id, '01', 'RM');
+    const tipoRemesaId = await resolveTipoRemesaId(sipePool, cuenta.empresa_id, 'RM', '01');
     const fechaIso = toIsoDate(delivery.fecha);
     if (!fechaIso) throw new Error('Fecha inválida para sincronizar remesa de ventas a db_sipe_admin');
 
     const result = await upsertSipeAdminMovement(sipePool, {
         sourceType: 'sales_remesa', sourceId: String(delivery.id), companyId, cuenta, tipoRemesaId,
         fechaIso, fechaAplicadoIso: null, documento, concepto,
-        monto: montoEntregado.toFixed(2), cargo: montoEntregado.toFixed(2), abono: '0.00'
+        monto: montoEntregado.toFixed(2), cargo: '0.00', abono: montoEntregado.toFixed(2)
     });
     return { cuenta: cuenta.numero, empresa_id: cuenta.empresa_id, result };
 }
@@ -301,7 +327,7 @@ async function syncGasOrderTransferToSipeAdmin({ orderId, companyId, numeroCuent
         await releaseOrderChequesInSipeAdmin(conn, orderId, previousRrsVouchers);
 
         const cuenta = await resolveSipeAdminAccount(conn, numeroCuenta);
-        const tipoRemesaId = await resolveTipoRemesaId(conn, cuenta.empresa_id, '02', 'TR');
+        const tipoRemesaId = await resolveTipoRemesaId(conn, cuenta.empresa_id, 'NC', '02');
         const fechaIso = toIsoDate(fechaPago);
         if (!fechaIso) throw new Error('Fecha de pago inválida para db_sipe_admin');
 
@@ -309,7 +335,7 @@ async function syncGasOrderTransferToSipeAdmin({ orderId, companyId, numeroCuent
         const result = await upsertSipeAdminMovement(conn, {
             sourceType: 'gas_order_transfer', sourceId: String(orderId), companyId, cuenta, tipoRemesaId,
             fechaIso, fechaAplicadoIso: fechaIso, documento: referencia, concepto,
-            monto: montoStr, cargo: '0.00', abono: montoStr
+            monto: montoStr, cargo: montoStr, abono: '0.00'
         });
 
         await conn.commit();
@@ -367,7 +393,7 @@ async function syncGasOrderChequesToSipeAdmin({ orderId, companyId, fechaDescarg
             if (existing[0]?.id) {
                 chequeId = existing[0].id;
                 await conn.query(
-                    'UPDATE cheques SET es_reservado = 0, concepto = ?, valor = ?, fecha = ? WHERE id = ?',
+                    'UPDATE cheques SET es_reservado = 0, fue_noemitido = 0, concepto = ?, valor = ?, fecha = ? WHERE id = ?',
                     [cConcepto, valor.toFixed(2), fechaIso, chequeId]
                 );
             } else {
@@ -399,6 +425,7 @@ async function syncGasOrderChequesToSipeAdmin({ orderId, companyId, fechaDescarg
 
 module.exports = {
     toIsoDate,
+    computeMovementFingerprint,
     syncGasRemesaToSipeAdmin,
     syncSalesRemesaToSipeAdmin,
     checkRemesaContabilizadoInSipeAdmin,
