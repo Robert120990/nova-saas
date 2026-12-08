@@ -408,5 +408,5 @@ const exportDetailedStatementPDF = async (req, res) => {
 
 module.exports = {
     exportDetailedStatementPDF,
-    getCreditosAfectanCxcConfig
+    getCreditosAfectanCxcConfig: getCxcBranchConfig
 };
