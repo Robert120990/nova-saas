@@ -376,7 +376,7 @@ const GasCreditosModal = ({
                                                                 <div className="inline-flex items-center gap-1">
                                                                     <span
                                                                         className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                                                        title={`Facturado en ${c.linked_numero_control || 'DTE #' + c.sale_id}. No se duplica en CxC.`}
+                                                                        title={`Vinculado a ${c.linked_numero_control || 'DTE #' + c.sale_id}. En CxC se muestra este vale y se oculta el DTE duplicado.`}
                                                                     >
                                                                         <CheckCircle2 size={10} />
                                                                         DTE {shortCtrl}

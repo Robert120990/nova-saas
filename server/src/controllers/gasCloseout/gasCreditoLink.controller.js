@@ -133,13 +133,13 @@ exports.linkCreditoToSale = async (req, res) => {
         const credito = creditRows[0];
 
         const [payments] = await pool.query(
-            'SELECT COALESCE(SUM(monto), 0) AS total_abonado FROM customer_payments WHERE gas_credito_id = ?',
-            [creditoId]
+            'SELECT COALESCE(SUM(monto), 0) AS total_abonado FROM customer_payments WHERE sale_id = ?',
+            [sale_id]
         );
         const totalAbonado = Number(payments[0]?.total_abonado) || 0;
         if (totalAbonado > 0.001) {
             return res.status(400).json({
-                message: `No se puede vincular este crédito porque ya tiene abonos registrados por $${totalAbonado.toFixed(2)} en CxC.`
+                message: `No se puede vincular este DTE porque ya tiene abonos directos registrados por $${totalAbonado.toFixed(2)} en CxC.`
             });
         }
 

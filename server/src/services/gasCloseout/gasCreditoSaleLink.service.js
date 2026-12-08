@@ -46,7 +46,7 @@ function matchValesForSaleItem(saleItem, sameDayCandidateVales) {
     const saleAmt = Number(saleItem.compare_amt ?? saleItem.total_pagar) || 0;
     const saleProd = normalizeFuelName(saleItem.prod || saleItem.descripcion);
 
-    const eligible = sameDayCandidateVales.filter(v => (Number(v.gas_abono) || 0) <= 0.001 && !v.sale_id);
+    const eligible = sameDayCandidateVales.filter(v => !v.sale_id);
     if (eligible.length === 0) return null;
 
     const sameDayProd = eligible.filter(v => normalizeFuelName(v.prod) === saleProd);
@@ -146,7 +146,8 @@ async function reconcileGasCreditosWithSales({
             "h.estado != 'ANULADO'",
             "h.tipo_documento != '00'",
             dteValidoExistsSql('h'),
-            'NOT EXISTS (SELECT 1 FROM gas_station_closeout_creditos gcc_e WHERE gcc_e.sale_id = h.id)'
+            'NOT EXISTS (SELECT 1 FROM gas_station_closeout_creditos gcc_e WHERE gcc_e.sale_id = h.id)',
+            'NOT EXISTS (SELECT 1 FROM customer_payments cp_s WHERE cp_s.sale_id = h.id)'
         ];
         const saleParams = [];
 
@@ -239,18 +240,6 @@ async function reconcileGasCreditosWithSales({
         const gccByBucket = new Map();
         const skippedWithPayments = [];
         for (const v of gccRows) {
-            if ((Number(v.gas_abono) || 0) > 0.001) {
-                skippedWithPayments.push({
-                    credito_id: v.id,
-                    closeout_id: v.closeout_id,
-                    customer_id: v.cliente_id,
-                    fecha_turno: v.dt,
-                    documento: v.documento,
-                    monto: v.amt,
-                    abonado: Number(v.gas_abono)
-                });
-                continue;
-            }
             const bucketKey = `${v.company_id}|${v.branch_id}|${v.cliente_id}|${v.dt}`;
             if (!gccByBucket.has(bucketKey)) gccByBucket.set(bucketKey, []);
             gccByBucket.get(bucketKey).push(v);

@@ -1,5 +1,5 @@
 const pool = require('../../config/db');
-const { dteValidoExistsSql, dteLatestColSql, unlinkedGasCreditoSql } = require('../../services/dteQueryFilters');
+const { dteValidoExistsSql, dteLatestColSql, unlinkedCreditSaleSql } = require('../../services/dteQueryFilters');
 const reportPdfHelper = require('../../utils/reportPdfHelper');
 const excelService = require('../../services/excel.service');
 const { generateDetailedStatementPDF } = require('../../services/pdf/detailedStatementPdf.service');
@@ -100,6 +100,7 @@ const exportDetailedStatementPDF = async (req, res) => {
               AND (h.payment_condition = 2 OR h.condicion_operacion = 2)
               AND h.estado != 'ANULADO'
               AND ${dteValidoExistsSql('h')}
+              AND ${unlinkedCreditSaleSql('h', gasActive, desdeFecha)}
         `;
         const salesParams = [company_id, branch_id, customer_id];
 
@@ -148,7 +149,6 @@ const exportDetailedStatementPDF = async (req, res) => {
                 FROM gas_station_closeout_creditos gcc
                 JOIN gas_station_closeouts c ON gcc.closeout_id = c.id
                 WHERE c.company_id = ? AND c.branch_id = ? AND gcc.cliente_id = ?
-                  AND ${unlinkedGasCreditoSql('gcc')}
             `;
             const gasParams = [company_id, branch_id, customer_id];
 

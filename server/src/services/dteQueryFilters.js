@@ -69,5 +69,32 @@ const unlinkedGasCreditoSql = (alias = 'gcc') => `(
     )
 )`;
 
-module.exports = { dteValidoExistsSql, dteLatestColSql, unlinkedGasCreditoSql };
+/**
+ * WHERE fragment: a credit sale (alias 'h' by default) should count in CxC only if
+ * it is NOT backed by linked closeout credit vouchers (which are shown/collected instead).
+ * Never hides a sale that already has direct payments on customer_payments.sale_id,
+ * or when closeout credits are not active for the branch.
+ */
+const unlinkedCreditSaleSql = (alias = 'h', gasActive = true, desdeFecha = null) => {
+    if (!gasActive) return '1=1';
+    const safeDesde = (desdeFecha && /^\d{4}-\d{2}-\d{2}$/.test(String(desdeFecha).trim()))
+        ? String(desdeFecha).trim()
+        : null;
+    const desdeFilter = safeDesde ? ` AND gsc_lnk.fecha_turno >= '${safeDesde}'` : '';
+    return `(
+        NOT EXISTS (
+            SELECT 1
+            FROM gas_station_closeout_creditos gcc_lnk
+            JOIN gas_station_closeouts gsc_lnk ON gsc_lnk.id = gcc_lnk.closeout_id
+            WHERE gcc_lnk.sale_id = ${alias}.id${desdeFilter}
+        )
+        OR EXISTS (
+            SELECT 1
+            FROM customer_payments cp_lnk
+            WHERE cp_lnk.sale_id = ${alias}.id
+        )
+    )`;
+};
+
+module.exports = { dteValidoExistsSql, dteLatestColSql, unlinkedGasCreditoSql, unlinkedCreditSaleSql };
 

@@ -23,7 +23,6 @@ const CustomerDetailedStatementReport = ({ defaultMode = 'detallado' }) => {
     const [endDate, setEndDate] = useState(today);
     const [isGenerating, setIsGenerating] = useState(false);
     const [includePayments, setIncludePayments] = useState(true);
-    const [showLinkedVouchers, setShowLinkedVouchers] = useState(false);
     const [pdfUrl, setPdfUrl] = useState(null);
 
     useEffect(() => {
@@ -63,9 +62,8 @@ const CustomerDetailedStatementReport = ({ defaultMode = 'detallado' }) => {
     };
 
     const getExtraParams = () => {
-        const voucherParam = { show_linked_vouchers: showLinkedVouchers ? '1' : '0' };
-        if (mode === 'consumo_periodo') return { all_consumptions: '1', ...voucherParam };
-        return { include_payments: includePayments ? '1' : '0', ...voucherParam };
+        if (mode === 'consumo_periodo') return { all_consumptions: '1' };
+        return { include_payments: includePayments ? '1' : '0' };
     };
 
     const handleGenerateReport = async () => {
@@ -289,26 +287,6 @@ const CustomerDetailedStatementReport = ({ defaultMode = 'detallado' }) => {
                     </span>
                 </div>
             )}
-
-            <div className="p-3 bg-slate-50 border border-slate-200/80 rounded-xl flex items-center justify-between gap-3 shadow-xs">
-                <div className="space-y-0.5">
-                    <span className="block text-[11px] font-black text-slate-700 uppercase tracking-wider">
-                        Mostrar vales incluidos en DTE
-                    </span>
-                    <span className="block text-[10px] font-medium text-slate-500">
-                        Muestra placas y odómetro de vales vinculados bajo cada DTE sin duplicar saldo
-                    </span>
-                </div>
-                <label className="relative inline-flex items-center cursor-pointer shrink-0">
-                    <input
-                        type="checkbox"
-                        checked={showLinkedVouchers}
-                        onChange={(e) => setShowLinkedVouchers(e.target.checked)}
-                        className="sr-only peer"
-                    />
-                    <div className="relative w-9 h-5 bg-slate-300 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-indigo-500/20 rounded-full peer peer-checked:after:translate-x-full peer-checked:bg-indigo-600 after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all"></div>
-                </label>
-            </div>
 
             {/* Accesos Rápidos de Fecha */}
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
