@@ -29,6 +29,9 @@ async function syncAdvanceToRrs(advanceId, companyId, action = 'create', fallbac
                 return;
             }
             adv = rows[0];
+            if ((parseFloat(adv.monto) || 0) <= 0) {
+                return;
+            }
             branchId = adv.branch_id;
         }
 
@@ -180,6 +183,7 @@ async function syncAllAdvancesToRrs() {
         const [advances] = await pool.query(`
             SELECT id, company_id, branch_id, numero, fecha
             FROM gas_station_advances
+            WHERE monto > 0
             ORDER BY id ASC
         `);
 
