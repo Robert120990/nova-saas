@@ -1,4 +1,6 @@
 export { default as SaleDetailModal } from './SaleDetailModal';
+export { default as SaleActionsMenu } from './SaleActionsMenu';
+export { default as VoidSaleModal } from './VoidSaleModal';
 export { default as DteStatsModal } from './DteStatsModal';
 export { default as DiagnosticoDteModal } from './DiagnosticoDteModal';
 export { default as EditarClienteDteModal } from './EditarClienteDteModal';

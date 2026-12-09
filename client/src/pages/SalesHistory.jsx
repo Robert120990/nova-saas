@@ -7,15 +7,17 @@ import Table from '../components/ui/Table';
 import Pagination from '../components/ui/Pagination';
 import Modal from '../components/ui/Modal';
 import { 
-    Search, FileText, Eye, Printer, Trash2,
-    Mail, Terminal, Code, CheckCircle2, XCircle, AlertCircle, Info, Clock, Send, Ban, RefreshCcw,
-    BarChart3, Filter, RotateCcw, X, Sparkles, User, MoreVertical, ShieldCheck,
+    Search, FileText, Eye, Trash2,
+    Mail, CheckCircle2, XCircle, AlertCircle, Info, Clock, Ban, RefreshCcw,
+    BarChart3, Filter, RotateCcw, X, Sparkles, MoreVertical, ShieldCheck,
     ArrowUpDown, ArrowUp, ArrowDown, Truck, Wrench
 } from 'lucide-react';
 import Money from '../components/ui/Money';
 import { formatDateTime } from '../utils/dateUtils';
 import { 
     SaleDetailModal, 
+    SaleActionsMenu,
+    VoidSaleModal,
     DteStatsModal, 
     DiagnosticoDteModal, 
     EditarClienteDteModal, 
@@ -107,6 +109,7 @@ const SalesHistory = () => {
     const [selectedSaleId, setSelectedSaleId] = useState(null);
     const [isViewModalOpen, setIsViewModalOpen] = useState(false);
     const [isVoidModalOpen, setIsVoidModalOpen] = useState(false);
+    const [isVoiding, setIsVoiding] = useState(false);
     const [voidForm, setVoidForm] = useState({
         motivo: '2',
         descripcion: '',
@@ -443,6 +446,7 @@ const SalesHistory = () => {
 
     const handleVoidSubmit = async (e) => {
         e.preventDefault();
+        if (isVoiding) return;
         
         // Validación de longitudes
         const respLen = voidForm.numDocResponsable.replace(/\D/g, '').length;
@@ -454,6 +458,7 @@ const SalesHistory = () => {
         if (voidForm.tipDocSolicita === '13' && solLen !== 9) return toast.error('El DUI del solicitante debe tener 9 dígitos');
 
         try {
+            setIsVoiding(true);
             await axios.post(`/api/sales/${selectedSaleId}/void`, voidForm);
             toast.success('Venta anulada correctamente');
             setIsVoidModalOpen(false);
@@ -461,6 +466,8 @@ const SalesHistory = () => {
         } catch (error) {
             console.error('Error voiding sale:', error);
             toast.error(error.response?.data?.message || 'Error al anular la venta');
+        } finally {
+            setIsVoiding(false);
         }
     };
 
@@ -1168,20 +1175,18 @@ const SalesHistory = () => {
                                                 setMenuState(null);
                                             } else {
                                                 const rect = e.currentTarget.getBoundingClientRect();
-                                                const spaceBelow = window.innerHeight - rect.bottom;
-                                                const spaceAbove = rect.top;
-                                                // El menú compacto mide ~220px
-                                                const dir = spaceBelow < 230 && spaceAbove > spaceBelow ? 'up' : 'down';
-                                                let top, bottom, maxHeight;
-                                                if (dir === 'up') {
-                                                    bottom = window.innerHeight - rect.top + 6;
-                                                    maxHeight = Math.max(140, rect.top - 16);
-                                                } else {
-                                                    top = rect.bottom + 6;
-                                                    maxHeight = Math.max(140, window.innerHeight - rect.bottom - 16);
-                                                }
-                                                const right = Math.max(8, document.documentElement.clientWidth - rect.right);
-                                                setMenuState({ id: sale.id, top, bottom, right, maxHeight, dir });
+                                                setMenuState({
+                                                    id: sale.id,
+                                                    sale,
+                                                    anchorRect: {
+                                                        top: rect.top,
+                                                        bottom: rect.bottom,
+                                                        left: rect.left,
+                                                        right: rect.right,
+                                                        width: rect.width,
+                                                        height: rect.height
+                                                    }
+                                                });
                                             }
                                         }}
                                         title="Más opciones de venta y DTE"
@@ -1194,169 +1199,6 @@ const SalesHistory = () => {
                                         <MoreVertical size={13} />
                                     </button>
 
-                                    {menuState?.id === sale.id && (
-                                        <div className="fixed inset-0 z-[100]" onClick={() => setMenuState(null)} />
-                                    )}
-
-                                    {menuState?.id === sale.id && (
-                                        <div 
-                                            className="fixed z-[101]" 
-                                            style={{ 
-                                                ...(menuState.dir === 'up' ? { bottom: menuState.bottom } : { top: menuState.top }), 
-                                                right: menuState.right 
-                                            }}
-                                        >
-                                            <div 
-                                                className={`bg-white rounded-xl shadow-xl border border-slate-200/80 overflow-y-auto animate-in fade-in duration-150 ${
-                                                    menuState.dir === 'up' ? 'slide-in-from-bottom-2' : 'slide-in-from-top-2'
-                                                }`}
-                                                style={{ maxHeight: menuState.maxHeight }}
-                                            >
-                                                <div className="p-1 grid grid-cols-1 gap-0.5 w-48 text-left">
-                                                    <button 
-                                                        onClick={() => { handleViewJSON(sale.id); setMenuState(null); }} 
-                                                        className="flex items-center gap-2 w-full px-2 py-1 text-left hover:bg-slate-50 rounded-lg transition-all text-slate-600 hover:text-slate-900 group"
-                                                    >
-                                                        <div className="p-1 bg-slate-100 text-slate-600 rounded-md group-hover:scale-105 transition-transform shrink-0">
-                                                            <Code size={12} />
-                                                        </div>
-                                                        <span className="text-[11.5px] font-semibold">Ver JSON DTE</span>
-                                                    </button>
-
-                                                    <button 
-                                                        onClick={() => { handleViewResponse(sale.id); setMenuState(null); }} 
-                                                        className="flex items-center gap-2 w-full px-2 py-1 text-left hover:bg-slate-50 rounded-lg transition-all text-slate-600 hover:text-slate-900 group"
-                                                    >
-                                                        <div className="p-1 bg-amber-50 text-amber-600 rounded-md group-hover:scale-105 transition-transform shrink-0">
-                                                            <Terminal size={12} />
-                                                        </div>
-                                                        <span className="text-[11.5px] font-semibold">Respuesta MH</span>
-                                                    </button>
-
-                                                    {(sale.dte_status === 'ACCEPTED' || sale.dte_status === 'INVALIDADO' || sale.estado === 'invalidado' || sale.estado === 'anulada' || sale.estado === 'anulado') && (
-                                                        <button 
-                                                            onClick={() => { handleResendEmail(sale); setMenuState(null); }} 
-                                                            className="flex items-center gap-2 w-full px-2 py-1 text-left hover:bg-slate-50 rounded-lg transition-all text-slate-600 hover:text-slate-900 group"
-                                                        >
-                                                            <div className={`p-1 rounded-md group-hover:scale-105 transition-transform shrink-0 ${
-                                                                (sale.dte_status === 'INVALIDADO' || sale.estado === 'invalidado' || sale.estado === 'anulada' || sale.estado === 'anulado')
-                                                                    ? 'bg-rose-50 text-rose-600'
-                                                                    : 'bg-blue-50 text-blue-600'
-                                                            }`}>
-                                                                <Send size={12} />
-                                                            </div>
-                                                            <span className="text-[11.5px] font-semibold">
-                                                                {(sale.dte_status === 'INVALIDADO' || sale.estado === 'invalidado' || sale.estado === 'anulada' || sale.estado === 'anulado')
-                                                                    ? 'Reenviar Invalidación'
-                                                                    : 'Reenviar Correo'}
-                                                            </span>
-                                                        </button>
-                                                    )}
-
-                                                    {sale.dte_status === 'ACCEPTED' && (
-                                                        <button 
-                                                            onClick={() => { handleEditDTEItems(sale); setMenuState(null); }} 
-                                                            className="flex items-center gap-2 w-full px-2 py-1 text-left hover:bg-slate-50 rounded-lg transition-all text-slate-600 hover:text-slate-900 group"
-                                                        >
-                                                            <div className="p-1 bg-sky-50 text-sky-600 rounded-md group-hover:scale-105 transition-transform shrink-0">
-                                                                <FileText size={12} />
-                                                            </div>
-                                                            <span className="text-[11.5px] font-semibold">Editar Items</span>
-                                                        </button>
-                                                    )}
-
-                                                    {['REJECTED', 'RECHAZADO', 'ERROR', 'ERROR_ENVIO', 'PENDING', 'PENDIENTE'].includes(String(sale.dte_status || '').toUpperCase()) && (
-                                                        <button
-                                                            onClick={() => {
-                                                                setCorregirDteState({ isOpen: true, saleId: sale.id, initialTab: null });
-                                                                setMenuState(null);
-                                                            }}
-                                                            className="flex items-center gap-2 w-full px-2 py-1 text-left hover:bg-emerald-50 rounded-lg transition-all text-emerald-700 group"
-                                                        >
-                                                            <div className="p-1 bg-emerald-50 text-emerald-600 rounded-md group-hover:scale-105 transition-transform shrink-0">
-                                                                <Wrench size={12} />
-                                                            </div>
-                                                            <span className="text-[11.5px] font-bold">Solventar / Corregir DTE</span>
-                                                        </button>
-                                                    )}
-
-                                                    {(sale.dte_status === 'REJECTED' || sale.dte_status === 'RECHAZADO') && (
-                                                        <>
-                                                            <button 
-                                                                onClick={() => { handleOpenRetransmitModal(sale); setMenuState(null); }} 
-                                                                className="flex items-center gap-2 w-full px-2 py-1 text-left hover:bg-slate-50 rounded-lg transition-all text-rose-600 group"
-                                                            >
-                                                                <div className="p-1 bg-rose-50 text-rose-600 rounded-md group-hover:scale-105 transition-transform shrink-0">
-                                                                    <RefreshCcw size={12} />
-                                                                </div>
-                                                                <span className="text-[11.5px] font-semibold">Reintentar Envío</span>
-                                                            </button>
-                                                            <button 
-                                                                onClick={() => { setSelectedSaleForCustomerEdit(sale); setIsEditCustomerModalOpen(true); setMenuState(null); }} 
-                                                                className="flex items-center gap-2 w-full px-2 py-1 text-left hover:bg-slate-50 rounded-lg transition-all text-blue-600 group"
-                                                            >
-                                                                <div className="p-1 bg-blue-50 text-blue-600 rounded-md group-hover:scale-105 transition-transform shrink-0">
-                                                                    <User size={12} />
-                                                                </div>
-                                                                <span className="text-[11.5px] font-semibold">Corregir Cliente</span>
-                                                            </button>
-                                                        </>
-                                                    )}
-
-                                                    {sale.codigo_generacion && canRegenerateDTE && (
-                                                        <button 
-                                                            onClick={() => { handleRegenerateDTE(sale); setMenuState(null); }} 
-                                                            className="flex items-center gap-2 w-full px-2 py-1 text-left hover:bg-slate-50 rounded-lg transition-all text-indigo-600 group"
-                                                        >
-                                                            <div className="p-1 bg-indigo-50 text-indigo-600 rounded-md group-hover:scale-105 transition-transform shrink-0">
-                                                                <RefreshCcw size={12} />
-                                                            </div>
-                                                            <span className="text-[11.5px] font-semibold">Regenerar DTE</span>
-                                                        </button>
-                                                    )}
-
-                                                    <button 
-                                                        onClick={() => { handlePrintTicket(sale); setMenuState(null); }} 
-                                                        className="flex items-center gap-2 w-full px-2 py-1 text-left hover:bg-slate-50 rounded-lg transition-all text-slate-600 hover:text-slate-900 group"
-                                                    >
-                                                        <div className="p-1 bg-slate-100 text-slate-600 rounded-md group-hover:scale-105 transition-transform shrink-0">
-                                                            <Printer size={12} />
-                                                        </div>
-                                                        <span className="text-[11.5px] font-semibold">Reimprimir Ticket</span>
-                                                    </button>
-
-                                                    <div className="h-px bg-slate-100 my-0.5" />
-
-                                                    {(() => {
-                                                        const isAlreadyVoided = sale.estado === 'anulado' || sale.estado === 'invalidado' || sale.dte_status === 'INVALIDADO';
-                                                        return (
-                                                            <button 
-                                                                onClick={() => { handleOpenVoidModal(sale); setMenuState(null); }} 
-                                                                disabled={isAlreadyVoided || !isVoidableDTE(sale)}
-                                                                title={
-                                                                    isAlreadyVoided 
-                                                                        ? 'Esta venta ya se encuentra anulada' 
-                                                                        : !isVoidableDTE(sale) 
-                                                                            ? 'Plazo legal de anulación/invalidación vencido según normativa MH' 
-                                                                            : 'Anular esta operación y generar evento de invalidación DTE'
-                                                                }
-                                                                className={`flex items-center gap-2 w-full px-2 py-1 text-left rounded-lg transition-all group ${
-                                                                    isAlreadyVoided || !isVoidableDTE(sale) ? 'opacity-30 cursor-not-allowed' : 'hover:bg-rose-50 text-rose-600'
-                                                                }`}
-                                                            >
-                                                                <div className={`p-1 rounded-md group-hover:scale-105 transition-transform shrink-0 ${
-                                                                    isAlreadyVoided || !isVoidableDTE(sale) ? 'bg-slate-100 text-slate-400' : 'bg-rose-100 text-rose-600'
-                                                                }`}>
-                                                                    <Ban size={12} />
-                                                                </div>
-                                                                <span className="text-[11.5px] font-bold">Anular Operación</span>
-                                                            </button>
-                                                        );
-                                                    })()}
-                                                </div>
-                                            </div>
-                                        </div>
-                                    )}
                                 </div>
                             </td>
                         </tr>
@@ -1374,6 +1216,27 @@ const SalesHistory = () => {
                 />
             </div>
 
+            <SaleActionsMenu
+                sale={menuState?.sale}
+                anchorRect={menuState?.anchorRect}
+                onClose={() => setMenuState(null)}
+                canRegenerateDTE={canRegenerateDTE}
+                isVoidable={menuState?.sale ? isVoidableDTE(menuState.sale) : false}
+                onViewJSON={handleViewJSON}
+                onViewResponse={handleViewResponse}
+                onResendEmail={handleResendEmail}
+                onEditDTEItems={handleEditDTEItems}
+                onCorregirDte={(saleId) => setCorregirDteState({ isOpen: true, saleId, initialTab: null })}
+                onRetransmit={handleOpenRetransmitModal}
+                onEditCustomer={(selectedSale) => {
+                    setSelectedSaleForCustomerEdit(selectedSale);
+                    setIsEditCustomerModalOpen(true);
+                }}
+                onRegenerateDTE={handleRegenerateDTE}
+                onPrintTicket={handlePrintTicket}
+                onVoid={handleOpenVoidModal}
+            />
+
             {/* Modal de Detalle (incluye JSON DTE y Respuesta MH) */}
             <SaleDetailModal
                 saleId={selectedSaleId}
@@ -1383,124 +1246,15 @@ const SalesHistory = () => {
                 onSelectSale={(id) => handleViewSale(id)}
             />
 
-            {/* Modal de Anulación */}
-            <Modal
+            <VoidSaleModal
                 isOpen={isVoidModalOpen}
                 onClose={() => setIsVoidModalOpen(false)}
-                title="Anular Documento"
-                maxWidth="max-w-2xl"
-            >
-                <form onSubmit={handleVoidSubmit} className="space-y-6">
-                    <div className="flex items-center gap-3 p-4 bg-rose-50 text-rose-800 rounded-3xl border border-rose-100 text-xs">
-                        <AlertCircle size={20} className="shrink-0" />
-                        <div>
-                            <p className="font-black uppercase tracking-widest mb-1">Advertencia Crítica</p>
-                            <p className="font-medium">Esta acción revertirá el inventario, anulará el registro contable y, si es un DTE, enviará un Evento de Invalidación al Ministerio de Hacienda. **Esta acción no se puede deshacer.**</p>
-                        </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                        <div className="space-y-4 md:col-span-2">
-                            <label className="block text-[10px] font-black uppercase tracking-widest text-slate-400">Motivo de Anulación (Normativa Hacienda)</label>
-                            <select 
-                                className="w-full px-4 py-3 bg-slate-50 border border-slate-100 rounded-2xl text-sm font-bold outline-none focus:ring-4 focus:ring-indigo-500/5 focus:border-indigo-400 transition-all cursor-pointer"
-                                value={voidForm.motivo}
-                                onChange={(e) => setVoidForm({ ...voidForm, motivo: e.target.value })}
-                                required
-                            >
-                                <option value="2">Rescisión de la Operación (Anulación Total)</option>
-                            </select>
-                        </div>
-
-                        <div className="space-y-4 md:col-span-2">
-                            <label className="block text-[10px] font-black uppercase tracking-widest text-slate-400">Descripción Detallada</label>
-                            <textarea 
-                                className="w-full px-4 py-3 bg-slate-50 border border-slate-100 rounded-2xl text-sm font-bold outline-none focus:ring-4 focus:ring-indigo-500/5 focus:border-indigo-400 transition-all min-h-[80px]"
-                                placeholder="Indique la razón técnica o comercial de la anulación..."
-                                value={voidForm.descripcion}
-                                onChange={(e) => setVoidForm({ ...voidForm, descripcion: e.target.value })}
-                                required
-                            />
-                        </div>
-
-                        {/* Datos de Responsabilidad */}
-                        <div className="space-y-4">
-                            <label className="block text-[10px] font-black uppercase tracking-widest text-slate-400 italic">Responsable (Quien anula)</label>
-                            <input 
-                                type="text"
-                                className="w-full px-4 py-2.5 bg-slate-100/50 border border-slate-100 rounded-xl text-xs font-bold text-slate-500"
-                                value={voidForm.nombreResponsable}
-                                readOnly
-                                placeholder="Nombre del Usuario"
-                            />
-                            <div className="flex gap-2">
-                                <select 
-                                    className="w-20 px-2 py-2 bg-slate-50 border border-slate-100 rounded-xl text-[10px] font-bold outline-none"
-                                    value={voidForm.tipDocResponsable}
-                                    onChange={(e) => setVoidForm({ ...voidForm, tipDocResponsable: e.target.value, numDocResponsable: '' })}
-                                >
-                                    <option value="36">NIT</option>
-                                    <option value="13">DUI</option>
-                                </select>
-                                <input 
-                                    type="text"
-                                    className="flex-1 px-3 py-2 bg-slate-50 border border-slate-100 rounded-xl text-xs font-bold outline-none focus:border-indigo-400"
-                                    value={voidForm.numDocResponsable}
-                                    onChange={(e) => handleIdentificacionChange('numDocResponsable', 'tipDocResponsable', e.target.value)}
-                                    placeholder={voidForm.tipDocResponsable === '36' ? '0000-000000-000-0' : '00000000-0'}
-                                    required
-                                />
-                            </div>
-                        </div>
-
-                        <div className="space-y-4">
-                            <label className="block text-[10px] font-black uppercase tracking-widest text-slate-400 italic">Solicitante (Cliente)</label>
-                            <input 
-                                type="text"
-                                className="w-full px-4 py-2.5 bg-slate-50 border border-slate-100 rounded-xl text-xs font-bold outline-none focus:border-indigo-400"
-                                value={voidForm.nombreSolicita}
-                                onChange={(e) => setVoidForm({ ...voidForm, nombreSolicita: e.target.value })}
-                                placeholder="Nombre de quien solicita"
-                                required
-                            />
-                            <div className="flex gap-2">
-                                <select 
-                                    className="w-20 px-2 py-2 bg-slate-50 border border-slate-100 rounded-xl text-[10px] font-bold outline-none"
-                                    value={voidForm.tipDocSolicita}
-                                    onChange={(e) => setVoidForm({ ...voidForm, tipDocSolicita: e.target.value, numDocSolicita: '' })}
-                                >
-                                    <option value="36">NIT</option>
-                                    <option value="13">DUI</option>
-                                </select>
-                                <input 
-                                    type="text"
-                                    className="flex-1 px-3 py-2 bg-slate-50 border border-slate-100 rounded-xl text-xs font-bold outline-none focus:border-indigo-400"
-                                    value={voidForm.numDocSolicita}
-                                    onChange={(e) => handleIdentificacionChange('numDocSolicita', 'tipDocSolicita', e.target.value)}
-                                    placeholder={voidForm.tipDocSolicita === '36' ? '0000-000000-000-0' : '00000000-0'}
-                                    required
-                                />
-                            </div>
-                        </div>
-                    </div>
-
-                    <div className="flex items-center justify-end gap-3 pt-6">
-                        <button 
-                            type="button"
-                            onClick={() => setIsVoidModalOpen(false)}
-                            className="px-6 py-2.5 text-slate-500 font-bold text-xs uppercase tracking-widest hover:bg-slate-50 rounded-2xl transition-all"
-                        >
-                            Cancelar
-                        </button>
-                        <button 
-                            type="submit"
-                            className="px-8 py-2.5 bg-rose-600 text-white font-black text-xs uppercase tracking-widest rounded-2xl hover:bg-rose-700 shadow-lg shadow-rose-200 transition-all flex items-center gap-2"
-                        >
-                            <Ban size={16} /> Confirmar Anulación
-                        </button>
-                    </div>
-                </form>
-            </Modal>
+                voidForm={voidForm}
+                onChangeForm={setVoidForm}
+                onIdentificationChange={handleIdentificacionChange}
+                onSubmit={handleVoidSubmit}
+                isSubmitting={isVoiding}
+            />
 
             {/* Modal de Regenerar DTE */}
             <RegenerateDteModal
