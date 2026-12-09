@@ -863,10 +863,18 @@ const generateRTEEModern = (data) => {
                         });
                     }
 
-                    if (!processedCodes.has('D1') && !processedCodes.has('C3') && !processedCodes.has('01') && fovialVenta > 0) {
+                    // Avoid injecting header fuel taxes when a historical exempt Factura (01) omitted them from the certified DTE
+                    const totalPagarForTaxCheck = parseFloat(venta.total_pagar) || 0;
+                    const fuelTaxesOmittedFromDte = esConsumidorFinal &&
+                        totalExentasNum > 0 &&
+                        (parseFloat(venta.total_gravado) || 0) === 0 &&
+                        Math.abs(totalPagarForTaxCheck - (totalExentasNum + totalNoSujNum)) <= 0.02 &&
+                        (fovialVenta + cotransVenta) > 0.01;
+
+                    if (!fuelTaxesOmittedFromDte && !processedCodes.has('D1') && !processedCodes.has('C3') && !processedCodes.has('01') && fovialVenta > 0) {
                         lines.push({ label: 'TOTAL FOVIAL ($0.20):', val: fovialVenta });
                     }
-                    if (!processedCodes.has('C8') && !processedCodes.has('C1') && !processedCodes.has('02') && cotransVenta > 0) {
+                    if (!fuelTaxesOmittedFromDte && !processedCodes.has('C8') && !processedCodes.has('C1') && !processedCodes.has('02') && cotransVenta > 0) {
                         lines.push({ label: 'TOTAL COTRAN ($0.10):', val: cotransVenta });
                     }
 

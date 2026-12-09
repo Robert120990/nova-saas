@@ -629,9 +629,12 @@ async function generateDTE(payload) {
         } else if (tipoDte === '03' || tipoDte === '05' || tipoDte === '06') {
             itemFinalTributos = (itemTributos && itemTributos.length > 0) ? itemTributos : null;
         } else if (tipoDte === '01') {
-            // En Factura (01), los precios al consumidor final ya incluyen todos los tributos (IVA, FOVIAL, COTRANS).
-            // cuerpoDocumento.tributos DEBE ser null porque resumen.tributos no lleva desglose de impuestos en Factura.
-            itemFinalTributos = null;
+            // Taxable Factura (01) prices already include IVA, FOVIAL, and COTRANS.
+            // Exempt fuel items, however, arrive net of FOVIAL/COTRANS and must declare D1/C8.
+            const isItemExento = Boolean(item.exento || item.tipoItem === 2) ||
+                (parseFloat(calcItem.ventaExenta || 0) > 0 && parseFloat(calcItem.ventaGravada || 0) === 0);
+            const exemptFuelCodes = itemTributos.filter(t => t === 'D1' || t === 'C8');
+            itemFinalTributos = (isItemExento && exemptFuelCodes.length > 0) ? exemptFuelCodes : null;
         } else {
             itemFinalTributos = (item.tipoItem === 1 || !item.tipoItem) ? null : itemTributos;
         }
@@ -716,11 +719,15 @@ async function generateDTE(payload) {
     // se reportan como tributos del resumen. Ya se quitaron del precio en calculateItem (base + IVA
     // correctos) y aquí se suman al total, de modo que totalPagar = base + IVA + FOVIAL + COTRANS.
     // En los demás DTEs (01, 04, 11) se mantienen fuera del resumen oficial.
+    const isCalculatedItemExento = (it) => Boolean(it.exento || it.tipoItem === 2) ||
+        (parseFloat(it.ventaExenta || 0) > 0 && parseFloat(it.ventaGravada || 0) === 0);
+
     const taxMap = {};
     (payload.taxes || []).forEach(t => {
         if (t && t.codigo) taxMap[t.codigo] = t;
     });
     const itemFuelTax = { D1: 0, C8: 0 };
+    const exemptFuelTax = { D1: 0, C8: 0 };
     if (tipoDte === '03' || tipoDte === '05' || tipoDte === '06') {
         calculatedItems.forEach(it => {
             (it.tributos || []).forEach(t => {
@@ -731,6 +738,26 @@ async function generateDTE(payload) {
                 }
             });
         });
+    } else if (tipoDte === '01') {
+        calculatedItems.forEach(it => {
+            if (!isCalculatedItemExento(it)) return;
+            (it.tributos || []).forEach(t => {
+                if (t && typeof t === 'object') {
+                    const v = parseFloat(t.valor) || 0;
+                    if (t.codigo === 'D1') exemptFuelTax.D1 += v;
+                    else if (t.codigo === 'C8') exemptFuelTax.C8 += v;
+                }
+            });
+        });
+        const allItemsExento = calculatedItems.length > 0 && calculatedItems.every(isCalculatedItemExento);
+        if (allItemsExento) {
+            if (exemptFuelTax.D1 === 0 && taxMap['D1']) {
+                exemptFuelTax.D1 = parseFloat(taxMap['D1'].valor) || 0;
+            }
+            if (exemptFuelTax.C8 === 0 && taxMap['C8']) {
+                exemptFuelTax.C8 = parseFloat(taxMap['C8'].valor) || 0;
+            }
+        }
     }
     resumenTaxes = (payload.taxes || [])
         .filter(t => t && t.codigo && t.codigo !== '20')
@@ -742,6 +769,13 @@ async function generateDTE(payload) {
         }
         if (!taxMap['C8'] && itemFuelTax.C8 > 0) {
             resumenTaxes.push({ codigo: 'C8', descripcion: 'COTRANS', valor: round(itemFuelTax.C8) });
+        }
+    } else if (tipoDte === '01') {
+        if (exemptFuelTax.D1 > 0) {
+            resumenTaxes.push({ codigo: 'D1', descripcion: 'FEFE (FOVIAL)', valor: round(exemptFuelTax.D1) });
+        }
+        if (exemptFuelTax.C8 > 0) {
+            resumenTaxes.push({ codigo: 'C8', descripcion: 'COTRANS', valor: round(exemptFuelTax.C8) });
         }
     }
     const generalDiscount = payload.descuento_general ?? payload.descuentoGeneral ?? payload.header?.descuento_general ?? 0;
@@ -814,7 +848,15 @@ async function generateDTE(payload) {
             tributos: (() => {
                 const isFactura = type === '01';
                 const isFex = type === '11';
-                if (isFactura || isFex) return []; // Factura 01 y FEX no llevan tributos en el resumen
+                if (isFex) return []; // FEX handles its taxes in its own branch below
+                if (isFactura) {
+                    if (!resumenTaxes || resumenTaxes.length === 0) return [];
+                    return resumenTaxes.map(t => ({
+                        codigo: t.codigo,
+                        descripcion: t.descripcion || `Impuesto ${t.codigo}`,
+                        valor: round(parseFloat(t.valor) || 0)
+                    }));
+                }
 
                 // Para Crédito Fiscal y otros (03, 05, etc.)
                 let taxes = [];
@@ -1295,6 +1337,17 @@ async function generateDTE(payload) {
         error.details = validationResult.errors;
         error.dte = dte;
         throw error;
+    }
+
+    // 9. Prevent silent total mismatches between POS/sales payload and generated DTE
+    if ((tipoDte === '01' || tipoDte === '03') && payload.total_pagar !== undefined && payload.total_pagar !== null) {
+        const expectedTotal = parseFloat(payload.total_pagar) || 0;
+        const generatedTotal = parseFloat(dte.resumen?.totalPagar || 0);
+        if (expectedTotal > 0 && Math.abs(generatedTotal - expectedTotal) > 0.05) {
+            throw new Error(
+                `Inconsistencia de totales antes de emitir DTE-${tipoDte}: total DTE ($${generatedTotal.toFixed(2)}) difiere del total de venta ($${expectedTotal.toFixed(2)}). Emisión detenida preventivamente.`
+            );
+        }
     }
 
     return dte;
