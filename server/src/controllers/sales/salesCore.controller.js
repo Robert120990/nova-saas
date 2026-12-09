@@ -26,6 +26,7 @@ const { formatDeliveryDteJson } = require('../../utils/dteDeliveryHelper');
 const salesCreditNoteLinkService = require('../../services/salesCreditNoteLink.service');
 const { resolveFeIdLimit, formatFeIdLimit } = require('../../utils/dteFeLimit');
 const { calculateIvaRetention } = require('../../utils/fiscalTaxHelper');
+const { validateSaleItems } = require('../../utils/saleItemValidator');
 const {
     autoLinkSaleAfterCreate,
     unlinkSaleFromGasCreditos
@@ -411,6 +412,13 @@ const createSale = async (req, res) => {
                 }
                 console.log(`[createSale] Retención 1% ($${autoRet.toFixed(2)}) aplicada automáticamente en backend para cliente GC #${customerRow.id} (${customerRow.nombre}).`);
             }
+        }
+
+        // 0g. Validar precios unitarios de combustibles y evitar bases negativas
+        const itemValidation = await validateSaleItems(connection, req.company_id, header, items);
+        if (!itemValidation.valid) {
+            await connection.rollback();
+            return res.status(400).json({ message: itemValidation.message, success: false });
         }
 
         // 1. Insertar Cabecera de Venta (sin DTE aún)

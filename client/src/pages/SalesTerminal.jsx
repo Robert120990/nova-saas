@@ -2100,6 +2100,37 @@ const SalesTerminal = () => {
             return;
         }
 
+        if (tipoDte !== '04' && tipoDte !== '07') {
+            const appliesFovial = selectedCustomerData ? (selectedCustomerData.aplica_fovial !== 0 && selectedCustomerData.aplica_fovial !== false) : true;
+            const appliesCotrans = selectedCustomerData ? (selectedCustomerData.aplica_cotrans !== 0 && selectedCustomerData.aplica_cotrans !== false) : true;
+            const fovialRate = parseFloat(taxSettings?.fovial_rate || 0.20);
+            const cotransRate = parseFloat(taxSettings?.cotrans_rate || 0.10);
+
+            for (const item of cart) {
+                const qty = parseFloat(item.cantidad) || 0;
+                const price = parseFloat(item.precio) || 0;
+                const disc = parseFloat(item.descuento) || 0;
+                const isFuel = Number(item.tipo_combustible) > 0;
+
+                if (qty <= 0) {
+                    return toast.error(`La cantidad de "${item.nombre}" debe ser mayor a 0`);
+                }
+                if (price < 0) {
+                    return toast.error(`El precio de "${item.nombre}" no puede ser negativo`);
+                }
+                if (isFuel) {
+                    if (price <= 0) {
+                        return toast.error(`El combustible "${item.nombre}" debe tener un precio unitario mayor a $0.00`);
+                    }
+                    const itemFovial = appliesFovial ? Math.round(qty * fovialRate * 100) / 100 : 0;
+                    const itemCotrans = appliesCotrans ? Math.round(qty * cotransRate * 100) / 100 : 0;
+                    if (((price * qty) - disc) <= (itemFovial + itemCotrans + 0.001)) {
+                        return toast.error(`El subtotal del combustible "${item.nombre}" debe ser mayor a los impuestos FOVIAL y COTRANS`);
+                    }
+                }
+            }
+        }
+
         if (!validateCustomerData()) {
             return; // Detener si faltan datos requeridos por el DTE
         }
@@ -2242,9 +2273,9 @@ const SalesTerminal = () => {
                 const ivaRate = parseFloat(taxSettings?.iva_rate || 13) / 100;
                 const isItemExento = tipoDte === '11' ? false : Boolean(item.exento || isCustomerExento);
 
-                const itemFovial = (item.tipo_combustible > 0 && appliesFovial) ? Math.round(item.cantidad * parseFloat(taxSettings?.fovial_rate || 0.20) * 100) / 100 : 0;
-                const itemCotrans = (item.tipo_combustible > 0 && appliesCotrans) ? Math.round(item.cantidad * parseFloat(taxSettings?.cotrans_rate || 0.10) * 100) / 100 : 0;
-                const subtotal = (item.precio * item.cantidad) - item.descuento;
+                const subtotal = Math.max(0, (item.precio * item.cantidad) - item.descuento);
+                const itemFovial = (item.tipo_combustible > 0 && appliesFovial && subtotal > 0) ? Math.round(item.cantidad * parseFloat(taxSettings?.fovial_rate || 0.20) * 100) / 100 : 0;
+                const itemCotrans = (item.tipo_combustible > 0 && appliesCotrans && subtotal > 0) ? Math.round(item.cantidad * parseFloat(taxSettings?.cotrans_rate || 0.10) * 100) / 100 : 0;
 
                 let itemVentaGravada = 0;
                 let itemVentaExenta = 0;
@@ -2266,7 +2297,7 @@ const SalesTerminal = () => {
                         itemPrecioUnitario = item.precio;
                     }
                 } else if (!item.no_sujeto) {
-                    itemVentaGravada = subtotal - itemFovial - itemCotrans;
+                    itemVentaGravada = Math.max(0, subtotal - itemFovial - itemCotrans);
                     itemVentaExenta = 0;
                 }
 
@@ -2343,7 +2374,7 @@ const SalesTerminal = () => {
             const qty = parseFloat(item.cantidad) || 0;
             const disc = parseFloat(item.descuento) || 0;
             totalItemDiscounts += disc;
-            const subtotal = (price * qty) - disc;
+            const subtotal = Math.max(0, (price * qty) - disc);
 
             const isItemExento = tipoDte === '11' ? false : Boolean(item.exento || isCustomerExento);
 
@@ -2351,8 +2382,8 @@ const SalesTerminal = () => {
                 noSujeto += subtotal;
             } else if (isItemExento) {
                 if (item.tipo_combustible > 0 && tipoDte !== '04') {
-                    const itemFovial = appliesFovial ? Math.round(qty * parseFloat(taxSettings?.fovial_rate || 0.20) * 100) / 100 : 0;
-                    const itemCotrans = appliesCotrans ? Math.round(qty * parseFloat(taxSettings?.cotrans_rate || 0.10) * 100) / 100 : 0;
+                    const itemFovial = (appliesFovial && subtotal > 0) ? Math.round(qty * parseFloat(taxSettings?.fovial_rate || 0.20) * 100) / 100 : 0;
+                    const itemCotrans = (appliesCotrans && subtotal > 0) ? Math.round(qty * parseFloat(taxSettings?.cotrans_rate || 0.10) * 100) / 100 : 0;
                     fovial += itemFovial;
                     cotrans += itemCotrans;
                     const fuelBaseConIva = Math.max(0, subtotal - itemFovial - itemCotrans);
@@ -2370,11 +2401,11 @@ const SalesTerminal = () => {
             } else {
                 // FOVIAL/COTRANS only for non-Remission notes
                 if (item.tipo_combustible > 0 && tipoDte !== '04') {
-                    const itemFovial = appliesFovial ? Math.round(qty * parseFloat(taxSettings?.fovial_rate || 0.20) * 100) / 100 : 0;
-                    const itemCotrans = appliesCotrans ? Math.round(qty * parseFloat(taxSettings?.cotrans_rate || 0.10) * 100) / 100 : 0;
+                    const itemFovial = (appliesFovial && subtotal > 0) ? Math.round(qty * parseFloat(taxSettings?.fovial_rate || 0.20) * 100) / 100 : 0;
+                    const itemCotrans = (appliesCotrans && subtotal > 0) ? Math.round(qty * parseFloat(taxSettings?.cotrans_rate || 0.10) * 100) / 100 : 0;
                     fovial += itemFovial;
                     cotrans += itemCotrans;
-                    gravadoBruto += (subtotal - itemFovial - itemCotrans);
+                    gravadoBruto += Math.max(0, subtotal - itemFovial - itemCotrans);
                 } else {
                     gravadoBruto += subtotal;
                     nonFuelGravadoBruto += subtotal;
