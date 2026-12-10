@@ -1,4 +1,5 @@
 const { pool, ensureSeedData } = require('./shared');
+const { recalculateCompanyBatchCosts } = require('../../services/eggIndustrial/batchCosting.service');
 
 const getCostingConfig = async (req, res) => {
     try {
@@ -31,6 +32,12 @@ const updateCostingConfig = async (req, res) => {
                     category = COALESCE(VALUES(category), category)`,
                 [req.company_id, item.setting_key, item.setting_label || item.setting_key, item.setting_value, item.unit_label || 'USD', item.category || 'general']
             );
+        }
+
+        try {
+            await recalculateCompanyBatchCosts(req.company_id);
+        } catch (costErr) {
+            console.error('[batchCosting] Error recalculating after updateCostingConfig:', costErr.message);
         }
 
         res.json({ message: 'Configuraciones de costeo actualizadas con éxito.' });
@@ -95,6 +102,11 @@ const saveCipItem = async (req, res) => {
                  WHERE id = ? AND company_id = ?`,
                 [product_id || null, item_name, presentation_qty, presentation_unit, presentation_cost, dose_per_batch, dose_unit, status || 'activo', id, req.company_id]
             );
+            try {
+                await recalculateCompanyBatchCosts(req.company_id);
+            } catch (costErr) {
+                console.error('[batchCosting] Error recalculating after saveCipItem:', costErr.message);
+            }
             res.json({ message: 'Químico CIP actualizado con éxito.', id });
         } else {
             const [result] = await pool.query(
@@ -102,6 +114,11 @@ const saveCipItem = async (req, res) => {
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                 [req.company_id, product_id || null, item_name, presentation_qty, presentation_unit, presentation_cost, dose_per_batch, dose_unit, status || 'activo']
             );
+            try {
+                await recalculateCompanyBatchCosts(req.company_id);
+            } catch (costErr) {
+                console.error('[batchCosting] Error recalculating after createCipItem:', costErr.message);
+            }
             res.status(201).json({ message: 'Químico CIP creado.', id: result.insertId });
         }
     } catch (error) {
@@ -113,6 +130,11 @@ const deleteCipItem = async (req, res) => {
     try {
         const { id } = req.params;
         await pool.query('DELETE FROM egg_costing_cip_items WHERE id = ? AND company_id = ?', [id, req.company_id]);
+        try {
+            await recalculateCompanyBatchCosts(req.company_id);
+        } catch (costErr) {
+            console.error('[batchCosting] Error recalculating after deleteCipItem:', costErr.message);
+        }
         res.json({ message: 'Químico CIP eliminado.' });
     } catch (error) {
         res.status(500).json({ message: error.message });
@@ -175,6 +197,11 @@ const savePackagingItem = async (req, res) => {
                  WHERE id = ? AND company_id = ?`,
                 [product_id || null, item_code, item_name, unit_cost, category || 'recipiente', id, req.company_id]
             );
+            try {
+                await recalculateCompanyBatchCosts(req.company_id);
+            } catch (costErr) {
+                console.error('[batchCosting] Error recalculating after savePackagingItem:', costErr.message);
+            }
             res.json({ message: 'Empaque actualizado con éxito.', id });
         } else {
             const [result] = await pool.query(
@@ -182,6 +209,11 @@ const savePackagingItem = async (req, res) => {
                  VALUES (?, ?, ?, ?, ?, ?)`,
                 [req.company_id, product_id || null, item_code, item_name, unit_cost, category || 'recipiente']
             );
+            try {
+                await recalculateCompanyBatchCosts(req.company_id);
+            } catch (costErr) {
+                console.error('[batchCosting] Error recalculating after createPackagingItem:', costErr.message);
+            }
             res.status(201).json({ message: 'Empaque registrado.', id: result.insertId });
         }
     } catch (error) {

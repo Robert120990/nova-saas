@@ -278,6 +278,53 @@ const getProductionBatches = async (req, res) => {
             for (const batch of rows) batch.modification_logs_count = 0;
         }
 
+        try {
+            const [costRows] = await pool.query(
+                `SELECT batch_id, diesel_cost, electricity_cost, water_cost, labor_cost,
+                        packaging_materials_cost, chemicals_cip_cost, quality_tests_cost, total_cost,
+                        raw_material_cost, shell_shrinkage_cost, shell_shrinkage_lbs,
+                        gif_allocated_cost, extra_variable_cost, grand_total_cost,
+                        net_sellable_lbs, cost_per_lb_base, shrinkage_impact_per_lb,
+                        real_cost_per_lb, last_recalculated_at
+                 FROM egg_industrial_costs
+                 WHERE company_id = ?`,
+                [companyId]
+            );
+            const costMap = new Map(costRows.map((c) => [Number(c.batch_id), c]));
+            for (const batch of rows) {
+                const c = costMap.get(Number(batch.id));
+                if (c) {
+                    const plantServicesCost = Math.round(((parseFloat(c.diesel_cost) || 0) + (parseFloat(c.electricity_cost) || 0) + (parseFloat(c.water_cost) || 0) + (parseFloat(c.chemicals_cip_cost) || 0) + (parseFloat(c.quality_tests_cost) || 0)) * 100) / 100;
+                    batch.cost_summary = {
+                        raw_material_cost: parseFloat(c.raw_material_cost) || 0,
+                        packaging_materials_cost: parseFloat(c.packaging_materials_cost) || 0,
+                        plant_services_cost: plantServicesCost,
+                        diesel_cost: parseFloat(c.diesel_cost) || 0,
+                        electricity_cost: parseFloat(c.electricity_cost) || 0,
+                        water_cost: parseFloat(c.water_cost) || 0,
+                        chemicals_cip_cost: parseFloat(c.chemicals_cip_cost) || 0,
+                        quality_tests_cost: parseFloat(c.quality_tests_cost) || 0,
+                        labor_cost: parseFloat(c.labor_cost) || 0,
+                        gif_allocated_cost: parseFloat(c.gif_allocated_cost) || 0,
+                        extra_variable_cost: parseFloat(c.extra_variable_cost) || 0,
+                        shell_shrinkage_cost: parseFloat(c.shell_shrinkage_cost) || 0,
+                        shell_shrinkage_lbs: parseFloat(c.shell_shrinkage_lbs) || 0,
+                        grand_total_cost: parseFloat(c.grand_total_cost) || 0,
+                        net_sellable_lbs: parseFloat(c.net_sellable_lbs) || 0,
+                        cost_per_lb_base: parseFloat(c.cost_per_lb_base) || 0,
+                        shrinkage_impact_per_lb: parseFloat(c.shrinkage_impact_per_lb) || 0,
+                        real_cost_per_lb: parseFloat(c.real_cost_per_lb) || 0,
+                        last_recalculated_at: c.last_recalculated_at || null
+                    };
+                } else {
+                    batch.cost_summary = null;
+                }
+            }
+        } catch (costErr) {
+            console.warn('[getProductionBatches] Notice attaching cost_summary:', costErr.message);
+            for (const batch of rows) batch.cost_summary = null;
+        }
+
         res.json(rows);
     } catch (error) {
         console.error("Error in getProductionBatches:", error);

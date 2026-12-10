@@ -1,5 +1,6 @@
 const { fail, number, pool, ensureEggSchema } = require('./shared');
 const { recordPackagingStock } = require('../../../services/eggStock.service');
+const { recalculateBatchCost } = require('../../../services/eggIndustrial/batchCosting.service');
 
 const deleteBlastFreezerLog = async (req, res) => {
     try {
@@ -283,9 +284,19 @@ const createPackagingRecord = async (req, res) => {
 
         if (createdRecords.length === 1 && !Array.isArray(req.body.items)) {
             await connection.commit();
+            try {
+                await recalculateBatchCost(company_id, batch_id);
+            } catch (costErr) {
+                console.error('[batchCosting] Error recalculating after createPackagingRecord:', costErr.message);
+            }
             res.status(201).json(createdRecords[0]);
         } else {
             await connection.commit();
+            try {
+                await recalculateBatchCost(company_id, batch_id);
+            } catch (costErr) {
+                console.error('[batchCosting] Error recalculating after createPackagingRecord:', costErr.message);
+            }
             res.status(201).json({ success: true, count: createdRecords.length, records: createdRecords, ...createdRecords[0] });
         }
     } catch (error) {

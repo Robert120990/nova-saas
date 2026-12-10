@@ -1,4 +1,5 @@
 const { fail, pool, ensureEggSchema } = require('./shared');
+const { recalculateBatchCost } = require('../../../services/eggIndustrial/batchCosting.service');
 
 const closeBatchPackaging = async (req, res) => {
     const connection = await pool.getConnection();
@@ -88,6 +89,11 @@ const closeBatchPackaging = async (req, res) => {
         );
 
         await connection.commit();
+        try {
+            await recalculateBatchCost(company_id, id);
+        } catch (costErr) {
+            console.error('[batchCosting] Error recalculating after closeBatchPackaging:', costErr.message);
+        }
         res.json({
             success: true,
             message: `Lote cerrado exitosamente. Eficiencia de envasado: ${efficiencyPct}%. Merma registrada: ${missingLbs.toFixed(2)} Lbs.`,
@@ -151,6 +157,11 @@ const reopenBatchPackaging = async (req, res) => {
         );
 
         await connection.commit();
+        try {
+            await recalculateBatchCost(company_id, id);
+        } catch (costErr) {
+            console.error('[batchCosting] Error recalculating after reopenBatchPackaging:', costErr.message);
+        }
         res.json({ success: true, message: 'Envasado reabierto exitosamente. Ahora puede agregar más empaques o modificar registros.', packaging_status: 'en_envasado' });
     } catch (error) {
         await connection.rollback();

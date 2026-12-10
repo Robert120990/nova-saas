@@ -419,6 +419,13 @@ const createProductionBatch = async (req) => {
 
         await connection.commit();
 
+        try {
+            const { recalculateBatchCost } = require('../batchCosting.service');
+            await recalculateBatchCost(company_id, batchId);
+        } catch (costErr) {
+            console.error('[batchCosting] Error recalculating after createProductionBatch:', costErr.message);
+        }
+
         notificationService.notify('production_batch_created', req.company_id, req.body.branch_id || 1, {
             lote_id: batchId, producto: product_type || '', cantidad: totalInputWeight || 0, fecha: new Date().toISOString().split('T')[0], sucursal: ''
         }).catch(() => { });

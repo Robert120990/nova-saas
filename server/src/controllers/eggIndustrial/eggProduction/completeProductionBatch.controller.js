@@ -1,6 +1,7 @@
 const bcrypt = require('bcryptjs');
 const { eggRules, hasPermission, pool, notificationService } = require('./shared');
 const calendarBatchSync = require('../../../services/eggIndustrial/eggPlanning/calendarBatchSync.service');
+const { recalculateBatchCost } = require('../../../services/eggIndustrial/batchCosting.service');
 
 const completeProductionBatch = async (req, res) => {
     const connection = await pool.getConnection();
@@ -135,6 +136,11 @@ const completeProductionBatch = async (req, res) => {
             );
 
             await connection.commit();
+            try {
+                await recalculateBatchCost(req.company_id, id);
+            } catch (costErr) {
+                console.error('[batchCosting] Error recalculating after balance correction:', costErr.message);
+            }
             return res.json({
                 id,
                 status: batch.status,
@@ -178,6 +184,11 @@ const completeProductionBatch = async (req, res) => {
         );
 
         await connection.commit();
+        try {
+            await recalculateBatchCost(req.company_id, id);
+        } catch (costErr) {
+            console.error('[batchCosting] Error recalculating after completeProductionBatch:', costErr.message);
+        }
         const inputWeight = parseFloat(batch.input_weight_lbs || 0);
         const yieldPct = inputWeight > 0 ? Math.round((parseFloat(yield_liquid_lbs || 0) / inputWeight) * 10000) / 100 : 0;
         notificationService.notify('production_batch_completed', req.company_id, req.user?.branch_id, {

@@ -13,7 +13,8 @@ import {
     Split,
     CheckCircle2,
     ChevronDown,
-    ChevronUp
+    ChevronUp,
+    AlertTriangle
 } from 'lucide-react';
 import Money from '../../../ui/Money';
 
@@ -105,13 +106,24 @@ export default function CosteoPorLibraCalculatorTab({ model }) {
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                            <label className="text-[11px] font-bold text-slate-600 uppercase block mb-1">
-                                Libras por Caja (360 Uds)
-                            </label>
+                            <div className="flex items-center justify-between mb-1">
+                                <label className="text-[11px] font-bold text-slate-600 uppercase">
+                                    Libras por Caja (360 Uds)
+                                </label>
+                                {opSummary.avg_lbs_per_box > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => handleParamChange('raw_egg_lbs_per_box', opSummary.avg_lbs_per_box.toFixed(2))}
+                                        className="text-[10px] text-indigo-600 font-bold hover:underline"
+                                    >
+                                        Real: {opSummary.avg_lbs_per_box.toFixed(2)} lb
+                                    </button>
+                                )}
+                            </div>
                             <input
                                 type="number"
                                 step="0.1"
-                                placeholder="43.5"
+                                placeholder="47.88"
                                 value={calcParams.raw_egg_lbs_per_box}
                                 onChange={(e) => handleParamChange('raw_egg_lbs_per_box', e.target.value)}
                                 className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 shadow-sm"
@@ -127,6 +139,50 @@ export default function CosteoPorLibraCalculatorTab({ model }) {
                                 placeholder="12000"
                                 value={calcParams.batch_size_lbs}
                                 onChange={(e) => handleParamChange('batch_size_lbs', e.target.value)}
+                                className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 shadow-sm"
+                            />
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <div className="flex items-center justify-between mb-1">
+                                <label className="text-[11px] font-bold text-rose-700 uppercase">
+                                    % Merma Cáscara (Bodega/Venta)
+                                </label>
+                                {opSummary.shell_shrinkage_pct > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => handleParamChange('shell_shrinkage_pct', Number(opSummary.shell_shrinkage_pct).toFixed(2))}
+                                        className="text-[10px] text-rose-600 font-bold hover:underline"
+                                    >
+                                        Real: {Number(opSummary.shell_shrinkage_pct).toFixed(2)}%
+                                    </button>
+                                )}
+                            </div>
+                            <input
+                                type="number"
+                                step="0.1"
+                                min="0"
+                                max="40"
+                                placeholder="0.0"
+                                value={calcParams.shell_shrinkage_pct ?? '0.0'}
+                                onChange={(e) => handleParamChange('shell_shrinkage_pct', e.target.value)}
+                                className="w-full bg-white border border-rose-200 rounded-xl px-3.5 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-400 shadow-sm"
+                            />
+                        </div>
+                        <div>
+                            <label className="text-[11px] font-bold text-slate-600 uppercase block mb-1">
+                                % Merma Proceso / Envasado
+                            </label>
+                            <input
+                                type="number"
+                                step="0.1"
+                                min="0"
+                                max="40"
+                                placeholder="0.0"
+                                value={calcParams.process_loss_pct ?? '0.0'}
+                                onChange={(e) => handleParamChange('process_loss_pct', e.target.value)}
                                 className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 shadow-sm"
                             />
                         </div>
@@ -724,61 +780,8 @@ export default function CosteoPorLibraCalculatorTab({ model }) {
                         <span className="text-xs text-slate-500 font-medium">Suma de Factores Unitarios</span>
                     </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                        {(Array.isArray([
-                            {
-                                label: 'Materia Prima (Huevo Líquido)',
-                                value: calculationResult?.breakdown?.mp_cost_per_lb || 0,
-                                icon: Package,
-                                color: 'text-amber-600',
-                                bg: 'bg-amber-50/80',
-                                desc: calculationResult?.separation_data?.is_separation_mode
-                                    ? `Formulado con MP liquida A y crédito de clara (Ahorro -${formatMoney(calculationResult.separation_data.mp_cost_reduction_per_lb || 0, 2)}/lb)`
-                                    : calculationResult?.formulation?.water_added_pct > 0
-                                        ? `Base puro ${formatMoney(calculationResult.formulation.pure_egg_cost_per_lb || 0, 2)} (Ahorro -${formatMoney(calculationResult.formulation.mp_cost_savings_per_lb || 0, 2)})`
-                                        : 'Huevo cáscara descontando 17% cáscara'
-                            },
-                            {
-                                label: 'Empaque & Etiquetas',
-                                value: calculationResult?.breakdown?.packaging_cost_per_lb || 0,
-                                icon: Package,
-                                color: 'text-blue-600',
-                                bg: 'bg-blue-50/80',
-                                desc: 'Cubeta, tapa, liner, etiqueta 4x2'
-                            },
-                            {
-                                label: 'Químicos Sanitización CIP',
-                                value: calculationResult?.breakdown?.cip_cost_per_lb || 0,
-                                icon: Droplets,
-                                color: 'text-cyan-600',
-                                bg: 'bg-cyan-50/80',
-                                desc: `${formatMoney(calculationResult?.breakdown?.cip_total_batch_cost || 50.85, 2)} por batch`
-                            },
-                            {
-                                label: 'Caldera, Vapor & Energía',
-                                value: calculationResult?.breakdown?.boiler_energy_cost_per_lb || 0,
-                                icon: Flame,
-                                color: 'text-orange-600',
-                                bg: 'bg-orange-50/80',
-                                desc: 'Diesel caldera + Energía + Agua'
-                            },
-                            {
-                                label: 'Mano de Obra Directa (MOD)',
-                                value: calculationResult?.breakdown?.mod_cost_per_lb || 0,
-                                icon: Users,
-                                color: 'text-purple-600',
-                                bg: 'bg-purple-50/80',
-                                desc: '$0.0500 fijo por libra producida'
-                            },
-                            {
-                                label: 'Gastos Indirectos (GIF)',
-                                value: calculationResult?.breakdown?.gif_cost_per_lb || 0,
-                                icon: BarChart3,
-                                color: 'text-indigo-600',
-                                bg: 'bg-indigo-50/80',
-                                desc: 'Prorrateo mensual sobre volumen'
-                            }
-                        ]) ? [
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                        {[
                             {
                                 label: 'Materia Prima (Huevo Líquido)',
                                 value: calculationResult?.breakdown?.mp_cost_per_lb || 0,
@@ -792,6 +795,14 @@ export default function CosteoPorLibraCalculatorTab({ model }) {
                                         : 'Huevo cáscara descontando 17% cáscara'
                             },
                             {
+                                label: 'Merma Huevo Cáscara',
+                                value: (calculationResult?.breakdown?.shell_shrinkage_cost_per_lb || 0) + (calculationResult?.breakdown?.process_loss_cost_per_lb || 0),
+                                icon: AlertTriangle,
+                                color: 'text-rose-600',
+                                bg: 'bg-rose-50/80',
+                                desc: `Cáscara ${calculationResult?.parameters_used?.shell_shrinkage_pct || 0}% · Proceso ${calculationResult?.parameters_used?.process_loss_pct || 0}%`
+                            },
+                            {
                                 label: 'Empaque & Etiquetas',
                                 value: calculationResult?.breakdown?.packaging_cost_per_lb || 0,
                                 icon: Package,
@@ -821,7 +832,7 @@ export default function CosteoPorLibraCalculatorTab({ model }) {
                                 icon: Users,
                                 color: 'text-purple-600',
                                 bg: 'bg-purple-50/80',
-                                desc: '$0.0500 fijo por libra producida'
+                                desc: 'Costo directo por libra producida'
                             },
                             {
                                 label: 'Gastos Indirectos (GIF)',
@@ -831,7 +842,7 @@ export default function CosteoPorLibraCalculatorTab({ model }) {
                                 bg: 'bg-indigo-50/80',
                                 desc: 'Prorrateo mensual sobre volumen'
                             }
-                        ] : []).map((item, idx) => {
+                        ].map((item, idx) => {
                             const Icon = item.icon;
                             const total = calculationResult?.breakdown?.total_cost_per_lb || 1;
                             const pct = total > 0 ? ((item.value / total) * 100).toFixed(1) : 0;

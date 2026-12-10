@@ -1,4 +1,5 @@
 const { eggRules, pool, eggExportService } = require('./shared');
+const { recalculateBatchCost, getBatchCostBreakdown } = require('../../../services/eggIndustrial/batchCosting.service');
 
 const getBatchStages = async (req, res) => {
     try {
@@ -103,6 +104,13 @@ const getBatchStages = async (req, res) => {
             operator_name: w.operator_name || ''
         }));
 
+        let costBreakdown = null;
+        try {
+            costBreakdown = await getBatchCostBreakdown(company_id, id);
+        } catch (costErr) {
+            console.warn('[getBatchStages] Notice fetching cost_breakdown:', costErr.message);
+        }
+
         res.json({
             batch,
             totals,
@@ -115,7 +123,8 @@ const getBatchStages = async (req, res) => {
             remanentes: mappedRemanentes,
             wastes: mappedWastes,
             waste_logs: mappedWastes,
-            packaging_records: packagingRecords
+            packaging_records: packagingRecords,
+            cost_breakdown: costBreakdown
         });
     } catch (error) {
         console.error('Error in getBatchStages:', error);
@@ -169,6 +178,12 @@ const createBatchWaste = async (req, res) => {
             ]
         );
 
+        try {
+            await recalculateBatchCost(company_id, id);
+        } catch (costErr) {
+            console.error('[batchCosting] Error recalculating after createBatchWaste:', costErr.message);
+        }
+
         res.status(201).json({ id: result.insertId, success: true, message: 'Merma registrada exitosamente.' });
     } catch (error) {
         res.status(error.status || 500).json({ message: error.message });
@@ -182,6 +197,7 @@ const updateBatchWaste = async (req, res) => {
         const qty = parseFloat(quantity_lbs ?? weight_lbs ?? 0);
         const wasteReason = reason ?? notes ?? null;
 
+        const [wRows] = await pool.query('SELECT batch_id FROM egg_batch_waste_logs WHERE id = ? AND company_id = ?', [targetId, req.company_id]);
         await pool.query(
             `UPDATE egg_batch_waste_logs
              SET stage = COALESCE(?, stage),
@@ -192,6 +208,13 @@ const updateBatchWaste = async (req, res) => {
              WHERE id = ? AND company_id = ?`,
             [stage || null, waste_type || null, qty, qty, wasteReason, operator_name || null, targetId, req.company_id]
         );
+        if (wRows[0]?.batch_id) {
+            try {
+                await recalculateBatchCost(req.company_id, wRows[0].batch_id);
+            } catch (costErr) {
+                console.error('[batchCosting] Error recalculating after updateBatchWaste:', costErr.message);
+            }
+        }
         res.json({ success: true, message: 'Merma actualizada exitosamente.' });
     } catch (error) {
         res.status(error.status || 500).json({ message: error.message });
@@ -201,7 +224,15 @@ const updateBatchWaste = async (req, res) => {
 const deleteBatchWaste = async (req, res) => {
     try {
         const targetId = req.params.wasteId || req.params.id;
+        const [wRows] = await pool.query('SELECT batch_id FROM egg_batch_waste_logs WHERE id = ? AND company_id = ?', [targetId, req.company_id]);
         await pool.query('DELETE FROM egg_batch_waste_logs WHERE id = ? AND company_id = ?', [targetId, req.company_id]);
+        if (wRows[0]?.batch_id) {
+            try {
+                await recalculateBatchCost(req.company_id, wRows[0].batch_id);
+            } catch (costErr) {
+                console.error('[batchCosting] Error recalculating after deleteBatchWaste:', costErr.message);
+            }
+        }
         res.json({ success: true, message: 'Registro de merma eliminado.' });
     } catch (error) {
         res.status(error.status || 500).json({ message: error.message });

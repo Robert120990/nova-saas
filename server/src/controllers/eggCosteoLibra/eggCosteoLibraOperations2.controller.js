@@ -1,5 +1,6 @@
 const { pool, ensureSeedData } = require('./shared');
 const { ensureAndLinkCostingCatalog, ensureHistoricalBatchCosts } = require('../../services/eggIndustrial/eggCostsSync.service');
+const { recalculateCompanyBatchCosts } = require('../../services/eggIndustrial/batchCosting.service');
 
 const syncPurchasesWithInvoices = async (req, res) => {
     try {
@@ -120,6 +121,11 @@ const deletePackagingItem = async (req, res) => {
     try {
         const { id } = req.params;
         await pool.query('DELETE FROM egg_costing_packaging WHERE id = ? AND company_id = ?', [id, req.company_id]);
+        try {
+            await recalculateCompanyBatchCosts(req.company_id);
+        } catch (costErr) {
+            console.error('[batchCosting] Error recalculating after deletePackagingItem:', costErr.message);
+        }
         res.json({ message: 'Empaque eliminado.' });
     } catch (error) {
         res.status(500).json({ message: error.message });

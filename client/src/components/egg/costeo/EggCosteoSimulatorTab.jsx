@@ -47,10 +47,16 @@ export default function EggCosteoSimulatorTab({
                             <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
                                 <span className="text-[10px] font-bold text-slate-500 uppercase">Costo Unitario Base</span>
                                 <div className="text-xl font-black text-slate-900 mt-1">
-                                    <Money value={calculationResult?.breakdown?.total_cost_per_lb || 0} />
+                                    <Money value={calculationResult?.breakdown?.total_cost_per_lb || 0} digits={4} />
                                     <span className="text-xs font-medium text-slate-500"> /lb</span>
                                 </div>
-                                <span className="text-[10px] text-slate-500">Costo total por libra</span>
+                                <span className="text-[10px] text-slate-500">
+                                    {((calculationResult?.breakdown?.shell_shrinkage_cost_per_lb || 0) + (calculationResult?.breakdown?.process_loss_cost_per_lb || 0)) > 0 ? (
+                                        <>
+                                            Incluye +<Money value={(calculationResult?.breakdown?.shell_shrinkage_cost_per_lb || 0) + (calculationResult?.breakdown?.process_loss_cost_per_lb || 0)} digits={4} /> merma
+                                        </>
+                                    ) : 'Costo total por libra'}
+                                </span>
                             </div>
 
                             <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">

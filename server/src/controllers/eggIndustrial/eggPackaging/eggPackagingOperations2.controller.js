@@ -1,5 +1,6 @@
 const { owned, fail, number, pool } = require('./shared');
 const { adjustPackagingStock, revertPackagingStock } = require('../../../services/eggStock.service');
+const { recalculateBatchCost } = require('../../../services/eggIndustrial/batchCosting.service');
 
 const updatePackagingRecord = async (req, res) => {
     const connection = await pool.getConnection();
@@ -166,6 +167,14 @@ const updatePackagingRecord = async (req, res) => {
         );
 
         await connection.commit();
+        try {
+            await recalculateBatchCost(company_id, finalBatchId);
+            if (currentRecord.batch_id && Number(currentRecord.batch_id) !== Number(finalBatchId)) {
+                await recalculateBatchCost(company_id, currentRecord.batch_id);
+            }
+        } catch (costErr) {
+            console.error('[batchCosting] Error recalculating after updatePackagingRecord:', costErr.message);
+        }
 
         res.json({
             id,
@@ -232,6 +241,11 @@ const deletePackagingRecord = async (req, res) => {
         );
 
         await connection.commit();
+        try {
+            await recalculateBatchCost(company_id, existing[0].batch_id);
+        } catch (costErr) {
+            console.error('[batchCosting] Error recalculating after deletePackagingRecord:', costErr.message);
+        }
 
         res.json({ id, deleted: true });
     } catch (error) {

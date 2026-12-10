@@ -30,8 +30,10 @@ export default function useCosteoPorLibraModel() {
         product_type: 'Huevo Entero Pasteurizado',
         presentation: 'cubeta 30LB',
         raw_egg_box_cost: '38.00',
-        raw_egg_lbs_per_box: '43.5',
+        raw_egg_lbs_per_box: '47.88',
         batch_size_lbs: '12000',
+        shell_shrinkage_pct: '0.0',
+        process_loss_pct: '0.0',
         base_egg_solids: '24.2',
         target_solids: '21.5',
         water_added_pct: '8.0',
@@ -271,8 +273,10 @@ export default function useCosteoPorLibraModel() {
                 start_date: sDate || undefined,
                 end_date: eDate || undefined,
                 raw_egg_box_cost: parseFloat(params.raw_egg_box_cost) || 0,
-                raw_egg_lbs_per_box: parseFloat(params.raw_egg_lbs_per_box) || 43.5,
+                raw_egg_lbs_per_box: parseFloat(params.raw_egg_lbs_per_box) || 47.88,
                 batch_size_lbs: parseFloat(params.batch_size_lbs) || 12000,
+                shell_shrinkage_pct: parseFloat(params.shell_shrinkage_pct) || 0,
+                process_loss_pct: parseFloat(params.process_loss_pct) || 0,
                 base_egg_solids: parseFloat(params.base_egg_solids) || 24.2,
                 target_solids: parseFloat(params.target_solids) || 21.5,
                 water_added_pct: parseFloat(params.water_added_pct) || 0,
@@ -385,6 +389,7 @@ export default function useCosteoPorLibraModel() {
                 raw_egg_box_cost: op.real_box_cost ? op.real_box_cost.toFixed(2) : prev.raw_egg_box_cost,
                 raw_egg_lbs_per_box: op.avg_lbs_per_box ? op.avg_lbs_per_box.toFixed(2) : prev.raw_egg_lbs_per_box,
                 batch_size_lbs: op.avg_batch_size_lbs ? String(op.avg_batch_size_lbs) : prev.batch_size_lbs,
+                shell_shrinkage_pct: op.shell_shrinkage_pct !== undefined ? Number(op.shell_shrinkage_pct).toFixed(2) : prev.shell_shrinkage_pct,
                 target_sale_price_per_lb: op.avg_sale_price_per_lb ? op.avg_sale_price_per_lb.toFixed(2) : prev.target_sale_price_per_lb,
                 custom_monthly_volume_lbs: brk.volume_basis_lbs || prev.custom_monthly_volume_lbs,
                 custom_gif_monthly: configs.monthly_gif_total || prev.custom_gif_monthly
@@ -566,6 +571,8 @@ export default function useCosteoPorLibraModel() {
             const cipRes = await axios.get('/api/egg-industrial/costeo-libra/cip-items');
             setCipItems(cipRes.data);
             runCalculation(calcParams, false);
+            loadOperationalCost(dateRange.startDate, dateRange.endDate);
+            loadCostingHistory(dateRange.startDate, dateRange.endDate);
         } catch (error) {
             toast.error(error.response?.data?.message || 'Error al guardar químico CIP.');
         }
@@ -594,6 +601,8 @@ export default function useCosteoPorLibraModel() {
             const packRes = await axios.get('/api/egg-industrial/costeo-libra/packaging-items');
             setPackagingItems(packRes.data);
             runCalculation(calcParams, false);
+            loadOperationalCost(dateRange.startDate, dateRange.endDate);
+            loadCostingHistory(dateRange.startDate, dateRange.endDate);
         } catch (error) {
             toast.error(error.response?.data?.message || 'Error al guardar empaque.');
         }
@@ -628,6 +637,8 @@ export default function useCosteoPorLibraModel() {
             confRes.data.forEach(c => { confMap[c.setting_key] = parseFloat(c.setting_value) || 0; });
             setConfigs(confMap);
             runCalculation(calcParams, false);
+            loadOperationalCost(dateRange.startDate, dateRange.endDate);
+            loadCostingHistory(dateRange.startDate, dateRange.endDate);
         } catch (error) {
             toast.error('Error al guardar configuraciones de planta.');
         }

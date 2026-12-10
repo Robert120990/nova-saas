@@ -74,6 +74,7 @@ export default function useCostsMaintenanceModel() {
 
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [isSyncingCosts, setIsSyncingCosts] = useState(false);
+    const [isRecalculatingCosts, setIsRecalculatingCosts] = useState(false);
     const [profitMarginPercent, _setProfitMarginPercent] = useState(35);
     const [dateStart, setDateStart] = useState(() => {
         const d = new Date();
@@ -150,14 +151,14 @@ export default function useCostsMaintenanceModel() {
             });
             toast.success('Costo variable agregado.');
             setNewVarCost({ concept_name: '', amount: '' });
-            openVariableCosts(variableCostsModal);
+            await Promise.all([openVariableCosts(variableCostsModal), fetchData()]);
         } catch (e) { toast.error('Error al agregar costo.'); }
     };
 
     const deleteVariableCost = async (id) => {
         try {
             await axios.delete(`/api/egg-industrial/variable-costs/${id}`);
-            openVariableCosts(variableCostsModal);
+            await Promise.all([openVariableCosts(variableCostsModal), fetchData()]);
         } catch (e) { toast.error('Error al eliminar costo.'); }
     };
 
@@ -343,5 +344,18 @@ export default function useCostsMaintenanceModel() {
         }
     };
 
- return { user, navigate, companyId, setCosts, batches, setBatches, maintenanceLogs, setMaintenanceLogs, forecast, setForecast, setLoading, returnables, setReturnables, loadingReturnables, setLoadingReturnables, isSyncingSales, setIsSyncingSales, returnableSearch, setReturnableSearch, returnableFilter, setReturnableFilter, statementModal, setStatementModal, statementData, setStatementData, loadingStatement, setLoadingStatement, statementTypeFilter, setStatementTypeFilter, movementModal, setMovementModal, movementForm, setMovementForm, newCustomerModal, setNewCustomerModal, customerCatalog, setCustomerCatalog, newCustomerForm, setNewCustomerForm, activeTab, setActiveTab, maintenanceForm, setMaintenanceForm, isSubmitting, setIsSubmitting, isSyncingCosts, syncSystemCosts, profitMarginPercent, _setProfitMarginPercent, dateStart, setDateStart, dateEnd, setDateEnd, costConcepts, setCostConcepts, variableCostsModal, setVariableCostsModal, variableCosts, setVariableCosts, newVarCost, setNewVarCost, fetchData, fetchReturnables, openVariableCosts, addVariableCost, deleteVariableCost, getTotalFixedCost, handleCreateMaintenance, syncSalesReturnables, openStatement, openNewCustomerModal, handleMovementSubmit, handleNewCustomerSubmit };
+    const recalculateBatchCosts = async () => {
+        setIsRecalculatingCosts(true);
+        try {
+            const res = await axios.post('/api/egg-industrial/costs/recalculate');
+            toast.success(res.data?.message || 'Costos reales de producción recalculados con éxito.');
+            await fetchData();
+        } catch (error) {
+            toast.error(error.response?.data?.message || 'Error al recalcular costos por lote.');
+        } finally {
+            setIsRecalculatingCosts(false);
+        }
+    };
+
+    return { user, navigate, companyId, setCosts, batches, setBatches, maintenanceLogs, setMaintenanceLogs, forecast, setForecast, setLoading, returnables, setReturnables, loadingReturnables, setLoadingReturnables, isSyncingSales, setIsSyncingSales, returnableSearch, setReturnableSearch, returnableFilter, setReturnableFilter, statementModal, setStatementModal, statementData, setStatementData, loadingStatement, setLoadingStatement, statementTypeFilter, setStatementTypeFilter, movementModal, setMovementModal, movementForm, setMovementForm, newCustomerModal, setNewCustomerModal, customerCatalog, setCustomerCatalog, newCustomerForm, setNewCustomerForm, activeTab, setActiveTab, maintenanceForm, setMaintenanceForm, isSubmitting, setIsSubmitting, isSyncingCosts, syncSystemCosts, isRecalculatingCosts, recalculateBatchCosts, profitMarginPercent, _setProfitMarginPercent, dateStart, setDateStart, dateEnd, setDateEnd, costConcepts, setCostConcepts, variableCostsModal, setVariableCostsModal, variableCosts, setVariableCosts, newVarCost, setNewVarCost, fetchData, fetchReturnables, openVariableCosts, addVariableCost, deleteVariableCost, getTotalFixedCost, handleCreateMaintenance, syncSalesReturnables, openStatement, openNewCustomerModal, handleMovementSubmit, handleNewCustomerSubmit };
 }

@@ -1,5 +1,6 @@
 const { eggRules, pool, broadcastToCompany, notificationService } = require('./shared');
 const { completeProductionBatch } = require('./completeProductionBatch.controller');
+const { recalculateBatchCost } = require('../../../services/eggIndustrial/batchCosting.service');
 
 const createPasteurizationLog = async (req, res) => {
     const connection = await pool.getConnection();
@@ -259,6 +260,11 @@ const closePasteurization = async (req, res) => {
         );
 
         await connection.commit();
+        try {
+            await recalculateBatchCost(company_id, id);
+        } catch (costErr) {
+            console.error('[batchCosting] Error recalculating after closePasteurization:', costErr.message);
+        }
         res.json({
             success: true,
             message: `Pasteurización cerrada exitosamente con lote: ${resolvedPastLot}. Merma cáscara (13%): ${autoShell || 0} Lbs, Rendimiento líquido: ${autoYield || 0} Lbs.`,

@@ -1,5 +1,6 @@
 const { pool, ensureSeedData } = require('./shared');
 const { getRealRawEggMetrics, ensureHistoricalBatchCosts } = require('../../services/eggIndustrial/eggCostsSync.service');
+const { getPeriodShellShrinkageStats } = require('../../services/eggIndustrial/batchCosting.service');
 
 const getScenarios = async (req, res) => {
     try {
@@ -48,24 +49,20 @@ const getCostingHistory = async (req, res) => {
                 DATE_FORMAT(b.started_at, '%Y-%m') as period,
                 b.product_type,
                 COUNT(b.id) as batches_count,
-                SUM(b.input_weight_lbs) as total_input_lbs,
+                SUM(CASE WHEN b.is_coproduct = 1 AND b.parent_batch_id IS NOT NULL THEN 0 ELSE b.input_weight_lbs END) as total_input_lbs,
                 SUM(b.yield_liquid_lbs) as total_yield_lbs,
-                COALESCE(SUM(COALESCE(c.total_cost, 0) + COALESCE(vc.mp_cost, 0)), 0) as total_cost,
-                CASE WHEN SUM(b.yield_liquid_lbs) > 0
-                     THEN COALESCE(SUM(COALESCE(c.total_cost, 0) + COALESCE(vc.mp_cost, 0)), 0) / SUM(b.yield_liquid_lbs)
-                     ELSE 0 END as avg_cost_per_lb
+                COALESCE(SUM(COALESCE(c.net_sellable_lbs, b.yield_liquid_lbs)), 0) as total_sellable_lbs,
+                COALESCE(SUM(COALESCE(c.shell_shrinkage_lbs, 0)), 0) as shell_shrinkage_lbs,
+                COALESCE(SUM(COALESCE(c.shell_shrinkage_cost, 0)), 0) as shell_shrinkage_cost,
+                COALESCE(SUM(COALESCE(c.grand_total_cost, c.total_cost, 0)), 0) as total_cost,
+                CASE WHEN COALESCE(SUM(COALESCE(c.net_sellable_lbs, b.yield_liquid_lbs)), 0) > 0
+                     THEN COALESCE(SUM(COALESCE(c.grand_total_cost, c.total_cost, 0)), 0) / SUM(COALESCE(c.net_sellable_lbs, b.yield_liquid_lbs))
+                     ELSE 0 END as avg_cost_per_lb,
+                CASE WHEN COALESCE(SUM(COALESCE(c.net_sellable_lbs, b.yield_liquid_lbs)), 0) > 0
+                     THEN COALESCE(SUM(COALESCE(c.shell_shrinkage_cost, 0)), 0) / SUM(COALESCE(c.net_sellable_lbs, b.yield_liquid_lbs))
+                     ELSE 0 END as shrinkage_impact_per_lb
              FROM egg_production_batches b
-             LEFT JOIN (
-                 SELECT company_id, batch_id, SUM(total_cost) AS total_cost
-                 FROM egg_industrial_costs
-                 GROUP BY company_id, batch_id
-             ) c ON b.id = c.batch_id AND b.company_id = c.company_id
-             LEFT JOIN (
-                 SELECT company_id, batch_id, SUM(amount) AS mp_cost
-                 FROM egg_batch_variable_costs
-                 WHERE concept_name LIKE '%Materia Prima%'
-                 GROUP BY company_id, batch_id
-             ) vc ON b.id = vc.batch_id AND b.company_id = vc.company_id
+             LEFT JOIN egg_industrial_costs c ON b.id = c.batch_id AND b.company_id = c.company_id
              WHERE b.company_id = ? AND b.status != 'cancelado'
         `;
 
@@ -97,10 +94,12 @@ const getCostingHistory = async (req, res) => {
 const getActualOperationalCost = async (req, res) => {
     try {
         await ensureSeedData(req.company_id);
+        await ensureHistoricalBatchCosts(req.company_id, false);
         const { start_date, end_date } = req.query;
 
-        // 1. Recepciones de Materia Prima reales (corrige reception_date -> COALESCE(fecha, DATE(created_at)) e initial_boxes)
+        // 1. Recepciones de Materia Prima reales y mermas activas de huevo en cáscara
         const rawMetrics = await getRealRawEggMetrics(req.company_id, start_date, end_date);
+        const shellShrinkageStats = await getPeriodShellShrinkageStats(req.company_id, start_date, end_date);
         const realBoxCost = rawMetrics.real_box_cost;
         const lbsPerBox = rawMetrics.avg_lbs_per_box;
 
@@ -177,36 +176,80 @@ const getActualOperationalCost = async (req, res) => {
             ? parseFloat(agreements[0].total_contract_revenue) / totalVolume
             : (parseFloat(agreements[0]?.avg_contract_price) || 1.25);
 
-        // 4. Costos dinámicos reales de Empaque, CIP, Caldera, MOD y GIF
+        // 4. Costos reales consolidados por lote (Fuente Única: egg_industrial_costs vía batchCosting.service)
         const [configRows] = await pool.query('SELECT * FROM egg_costing_configurations WHERE company_id = ?', [req.company_id]);
         const configs = {};
         configRows.forEach(c => { configs[c.setting_key] = parseFloat(c.setting_value) || 0; });
 
-        const [indCostTotals] = await pool.query(`
+        const baseIndSql = `
             SELECT
+                COUNT(ic.id) as costed_batches,
+                COALESCE(SUM(ic.raw_material_cost), 0) as mp_cost,
                 COALESCE(SUM(ic.packaging_materials_cost), 0) as pkg_cost,
                 COALESCE(SUM(ic.chemicals_cip_cost), 0) as cip_cost,
-                COALESCE(SUM(ic.diesel_cost + ic.electricity_cost + ic.water_cost), 0) as boiler_cost,
-                COALESCE(SUM(b.yield_liquid_lbs), 0) as costed_liquid_lbs
+                COALESCE(SUM(ic.diesel_cost + ic.electricity_cost + ic.water_cost + ic.quality_tests_cost), 0) as boiler_cost,
+                COALESCE(SUM(ic.labor_cost), 0) as labor_cost,
+                COALESCE(SUM(ic.gif_allocated_cost), 0) as gif_cost,
+                COALESCE(SUM(ic.extra_variable_cost), 0) as extra_var_cost,
+                COALESCE(SUM(ic.shell_shrinkage_cost), 0) as shrinkage_cost,
+                COALESCE(SUM(ic.shell_shrinkage_lbs), 0) as shrinkage_lbs,
+                COALESCE(SUM(ic.grand_total_cost), 0) as grand_total_cost,
+                COALESCE(SUM(COALESCE(ic.net_sellable_lbs, b.yield_liquid_lbs)), 0) as costed_sellable_lbs
             FROM egg_industrial_costs ic
             JOIN egg_production_batches b ON ic.batch_id = b.id
             WHERE ic.company_id = ? AND b.status != 'cancelado'
-        `, [req.company_id]);
+        `;
+        let indSql = baseIndSql;
+        const indParams = [req.company_id];
+        if (start_date && end_date) {
+            indSql += ' AND DATE(b.started_at) BETWEEN ? AND ?';
+            indParams.push(start_date, end_date);
+        } else if (start_date) {
+            indSql += ' AND DATE(b.started_at) >= ?';
+            indParams.push(start_date);
+        } else if (end_date) {
+            indSql += ' AND DATE(b.started_at) <= ?';
+            indParams.push(end_date);
+        }
 
-        const costedLiquid = parseFloat(indCostTotals[0]?.costed_liquid_lbs) || 0;
+        let [indCostTotals] = await pool.query(indSql, indParams);
+        if ((parseInt(indCostTotals[0]?.costed_batches) || 0) === 0 && (start_date || end_date)) {
+            [indCostTotals] = await pool.query(baseIndSql, [req.company_id]);
+        }
+
+        const ind = indCostTotals[0] || {};
+        const costedSellableLbs = parseFloat(ind.costed_sellable_lbs) || 0;
         const mpCostPerLbRaw = lbsPerBox > 0 ? (realBoxCost / lbsPerBox) : (38.00 / 47.88);
-        const actualMpCostPerLbLiquid = mpCostPerLbRaw / (actualYieldPct / 100);
+        const fallbackMpPerLb = mpCostPerLbRaw / (actualYieldPct / 100);
 
-        const packagingCostPerLb = costedLiquid > 0 ? (parseFloat(indCostTotals[0].pkg_cost) / costedLiquid) : 0.1128;
-        const cipCostPerLb = costedLiquid > 0 ? (parseFloat(indCostTotals[0].cip_cost) / costedLiquid) : 0.0042;
-        const boilerEnergyCostPerLb = costedLiquid > 0 ? (parseFloat(indCostTotals[0].boiler_cost) / costedLiquid) : 0.0408;
-        const modCostPerLb = configs.mod_cost_per_lb || 0.0500;
+        const actualMpCostPerLbLiquid = costedSellableLbs > 0 && parseFloat(ind.mp_cost) > 0
+            ? (parseFloat(ind.mp_cost) / costedSellableLbs)
+            : fallbackMpPerLb;
+        const packagingCostPerLb = costedSellableLbs > 0 ? (parseFloat(ind.pkg_cost) / costedSellableLbs) : 0.1128;
+        const cipCostPerLb = costedSellableLbs > 0 ? (parseFloat(ind.cip_cost) / costedSellableLbs) : 0.0042;
+        const boilerEnergyCostPerLb = costedSellableLbs > 0 ? (parseFloat(ind.boiler_cost) / costedSellableLbs) : 0.0408;
+        const modCostPerLb = costedSellableLbs > 0 && parseFloat(ind.labor_cost) > 0
+            ? (parseFloat(ind.labor_cost) / costedSellableLbs)
+            : (configs.mod_cost_per_lb || 0.0500);
 
-        const currentMonthlyVolume = totalLiquid > 0 ? Math.max(totalLiquid, configs.monthly_projected_lbs || 100000) : (configs.monthly_projected_lbs || 100000);
+        const currentMonthlyVolume = costedSellableLbs > 0
+            ? Math.max(costedSellableLbs, configs.monthly_projected_lbs || 100000)
+            : (configs.monthly_projected_lbs || 100000);
         const gifTotal = configs.monthly_gif_total || 24537;
-        const actualGifCostPerLb = gifTotal / currentMonthlyVolume;
+        const actualGifCostPerLb = costedSellableLbs > 0 && parseFloat(ind.gif_cost) > 0
+            ? (parseFloat(ind.gif_cost) / costedSellableLbs)
+            : (gifTotal / currentMonthlyVolume);
+        const extraVarCostPerLb = costedSellableLbs > 0 ? (parseFloat(ind.extra_var_cost) / costedSellableLbs) : 0;
 
-        const actualTotalCostPerLb = actualMpCostPerLbLiquid + packagingCostPerLb + cipCostPerLb + boilerEnergyCostPerLb + modCostPerLb + actualGifCostPerLb;
+        const effectiveShrinkageCost = parseFloat(ind.shrinkage_cost) > 0
+            ? parseFloat(ind.shrinkage_cost)
+            : (shellShrinkageStats.total_cost_usd || 0);
+        const shellShrinkageCostPerLb = costedSellableLbs > 0
+            ? (effectiveShrinkageCost / costedSellableLbs)
+            : (currentMonthlyVolume > 0 ? (effectiveShrinkageCost / currentMonthlyVolume) : 0);
+
+        const costWithoutShrinkage = actualMpCostPerLbLiquid + packagingCostPerLb + cipCostPerLb + boilerEnergyCostPerLb + modCostPerLb + actualGifCostPerLb + extraVarCostPerLb;
+        const actualTotalCostPerLb = costWithoutShrinkage + shellShrinkageCostPerLb;
         const actualMarginPerLb = avgSalePrice - actualTotalCostPerLb;
         const actualMarginPct = avgSalePrice > 0 ? (actualMarginPerLb / avgSalePrice) * 100 : 0;
 
@@ -227,9 +270,16 @@ const getActualOperationalCost = async (req, res) => {
                 avg_batch_size_lbs: avgBatchLbs,
                 total_input_lbs: totalInput,
                 total_liquid_lbs: totalLiquid,
+                total_sellable_lbs: +costedSellableLbs.toFixed(2),
                 total_shell_lbs: totalShell,
                 actual_yield_pct: +actualYieldPct.toFixed(2),
                 actual_shell_pct: +actualShellPct.toFixed(2),
+                shell_shrinkage_count: shellShrinkageStats.count,
+                shell_shrinkage_lbs: shellShrinkageStats.total_lbs,
+                shell_shrinkage_boxes: shellShrinkageStats.total_boxes,
+                shell_shrinkage_cartons: shellShrinkageStats.total_cartons,
+                shell_shrinkage_cost_usd: shellShrinkageStats.total_cost_usd,
+                shell_shrinkage_pct: shellShrinkageStats.shrinkage_pct_of_received,
                 total_contract_volume: totalVolume,
                 avg_sale_price_per_lb: +avgSalePrice.toFixed(4),
                 invoiced_sales_count: parseInt(salesStats[0]?.sales_count) || 0,
@@ -242,10 +292,13 @@ const getActualOperationalCost = async (req, res) => {
                 boiler_energy_cost_per_lb: +boilerEnergyCostPerLb.toFixed(4),
                 mod_cost_per_lb: +modCostPerLb.toFixed(4),
                 gif_cost_per_lb: +actualGifCostPerLb.toFixed(4),
+                extra_variable_cost_per_lb: +extraVarCostPerLb.toFixed(4),
+                shell_shrinkage_cost_per_lb: +shellShrinkageCostPerLb.toFixed(4),
+                total_cost_per_lb_without_shrinkage: +costWithoutShrinkage.toFixed(4),
                 total_actual_cost_per_lb: +actualTotalCostPerLb.toFixed(4),
                 actual_margin_per_lb: +actualMarginPerLb.toFixed(4),
                 actual_margin_pct: +actualMarginPct.toFixed(2),
-                volume_basis_lbs: currentMonthlyVolume
+                volume_basis_lbs: costedSellableLbs > 0 ? +costedSellableLbs.toFixed(2) : currentMonthlyVolume
             }
         });
     } catch (error) {

@@ -1,4 +1,5 @@
 const { pool, ensureSeedData } = require('../../../controllers/eggCosteoLibra/shared');
+const { getRealRawEggMetrics } = require('../eggCostsSync.service');
 
 const calculateDynamicCost = async (req) => {
     const responseHeaders = {};
@@ -9,8 +10,10 @@ const calculateDynamicCost = async (req) => {
             product_type = 'Huevo Entero Pasteurizado',
             presentation = 'cubeta 30LB',
             raw_egg_box_cost = 38.00, // Costo de caja de 360 huevos
-            raw_egg_lbs_per_box = 43.50, // Peso aprox de caja
+            raw_egg_lbs_per_box = null, // Peso real de caja (fallback a métrica histórica)
             batch_size_lbs = 12000.00, // Batch estándar
+            shell_shrinkage_pct = 0, // % de merma de huevo en cáscara (bodega/contenedores/despacho)
+            process_loss_pct = 0, // % de merma adicional de proceso/envasado
             water_added_pct = null, // % Agua directa
             sugar_added_pct = null, // % Azúcar
             salt_added_pct = null,  // % Sal
@@ -45,10 +48,19 @@ const calculateDynamicCost = async (req) => {
         const [agreements] = await pool.query('SELECT * FROM egg_costing_customer_agreements WHERE company_id = ? AND status = "activo"', [req.company_id]);
 
         // A. CÁLCULO DE COSTO DE MATERIA PRIMA (HUEVO CÁSCARA -> LÍQUIDO)
-        const safeLbsPerBox = Math.max(parseFloat(raw_egg_lbs_per_box) || 43.50, 1);
+        let defaultRealLbsPerBox = 47.88;
+        if (raw_egg_lbs_per_box === null || raw_egg_lbs_per_box === undefined || raw_egg_lbs_per_box === '') {
+            try {
+                const realMetrics = await getRealRawEggMetrics(req.company_id);
+                if (realMetrics?.avg_lbs_per_box > 0) defaultRealLbsPerBox = realMetrics.avg_lbs_per_box;
+            } catch { /* fallback 47.88 */ }
+        }
+        const safeLbsPerBox = Math.max(parseFloat(raw_egg_lbs_per_box) || defaultRealLbsPerBox, 1);
         const safeBoxCost = Math.max(parseFloat(raw_egg_box_cost) || 0, 0);
         const costPerLbRawEgg = safeBoxCost / safeLbsPerBox;
         const safeBatchSize = Math.max(parseFloat(batch_size_lbs) || 12000, 1);
+        const safeShellShrinkagePct = Math.min(40, Math.max(0, parseFloat(shell_shrinkage_pct) || 0));
+        const safeProcessLossPct = Math.min(40, Math.max(0, parseFloat(process_loss_pct) || 0));
 
         // Rendimiento base de quebrado según producto
         let liquidYieldPct = 0.83; // 83% líquido para huevo entero (17% cáscara)
@@ -229,9 +241,20 @@ const calculateDynamicCost = async (req) => {
         const monthlyProjectedLbs = Math.max(custom_monthly_volume_lbs !== null ? custom_monthly_volume_lbs : (configs.monthly_projected_lbs ?? 100000.00), 1);
         const gifCostPerLb = monthlyGifTotal / monthlyProjectedLbs;
 
+        // E2. IMPACTO DE MERMA DE HUEVO EN CÁSCARA Y MERMA OPERATIVA DE PROCESO
+        const shellShrinkRate = safeShellShrinkagePct / 100;
+        const shellShrinkageCostPerLb = shellShrinkRate > 0
+            ? (mpCostPerLb * (shellShrinkRate / (1 - shellShrinkRate)))
+            : 0;
+        const processLossRate = safeProcessLossPct / 100;
+        const processLossCostPerLb = processLossRate > 0
+            ? ((mpCostPerLb + shellShrinkageCostPerLb) * (processLossRate / (1 - processLossRate)))
+            : 0;
+
         // F. COSTO BASE OPERACIONAL POR LIBRA (SIN EMPAQUE)
-        // La materia prima formulada, el lavado CIP, la caldera/energía, la MOD y los GIF aplican por igual al lote líquido
-        const baseOperatingCostPerLb = mpCostPerLb + cipCostPerLb + boilerEnergyCostPerLb + modCostPerLb + gifCostPerLb;
+        // La materia prima formulada, el lavado CIP, la caldera/energía, la MOD, los GIF y la merma absorbida aplican al lote líquido
+        const baseOperatingCostBeforeShrinkage = mpCostPerLb + cipCostPerLb + boilerEnergyCostPerLb + modCostPerLb + gifCostPerLb;
+        const baseOperatingCostPerLb = baseOperatingCostBeforeShrinkage + shellShrinkageCostPerLb + processLossCostPerLb;
 
         // G. CATÁLOGO COMPLETO DE PRESENTACIONES COMERCIALES Y EMPAQUES
         const presentationsCatalog = [
@@ -531,6 +554,8 @@ const calculateDynamicCost = async (req) => {
             breakdown: {
                 base_operating_cost_per_lb: baseOperatingCostPerLb,
                 mp_cost_per_lb: mpCostPerLb,
+                shell_shrinkage_cost_per_lb: shellShrinkageCostPerLb,
+                process_loss_cost_per_lb: processLossCostPerLb,
                 packaging_cost_per_lb: packagingCostPerLb,
                 packaging_cost_per_unit: packagingCostPerUnit,
                 cip_cost_per_lb: cipCostPerLb,
@@ -540,6 +565,7 @@ const calculateDynamicCost = async (req) => {
                 mod_cost_per_lb: modCostPerLb,
                 gif_cost_per_lb: gifCostPerLb,
                 gif_monthly_total: monthlyGifTotal,
+                total_cost_per_lb_without_shrinkage: baseOperatingCostBeforeShrinkage + packagingCostPerLb,
                 total_cost_per_lb: totalCostPerLb,
                 cost_per_unit: totalCostPerLb * presentationLbs
             },
@@ -549,7 +575,10 @@ const calculateDynamicCost = async (req) => {
             clients_comparison: clientsComparison,
             target_simulation: targetSimulation,
             parameters_used: {
+                raw_egg_lbs_per_box: safeLbsPerBox,
                 liquid_yield_pct: liquidYieldPct * 100,
+                shell_shrinkage_pct: safeShellShrinkagePct,
+                process_loss_pct: safeProcessLossPct,
                 water_added_pct: effectiveWaterPct * 100,
                 sugar_added_pct: effectiveSugarPct * 100,
                 salt_added_pct: effectiveSaltPct * 100,

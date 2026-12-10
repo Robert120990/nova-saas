@@ -1,5 +1,6 @@
 const { eggRules, pool } = require('./shared');
 const calendarBatchSync = require('../../../services/eggIndustrial/eggPlanning/calendarBatchSync.service');
+const { recalculateBatchCost } = require('../../../services/eggIndustrial/batchCosting.service');
 
 const deleteProductionBatch = async (req, res) => {
     const connection = await pool.getConnection();
@@ -59,6 +60,7 @@ const deleteProductionBatch = async (req, res) => {
         // Eliminar tablas dependientes
         await connection.query('DELETE FROM batch_raw_materials WHERE batch_id = ?', [id]);
         await connection.query('DELETE FROM egg_batch_variable_costs WHERE batch_id = ? AND company_id = ?', [id, company_id]);
+        await connection.query('DELETE FROM egg_industrial_costs WHERE batch_id = ? AND company_id = ?', [id, company_id]);
         await connection.query('DELETE FROM egg_batch_waste_logs WHERE batch_id = ? AND company_id = ?', [id, company_id]);
         await connection.query('DELETE FROM egg_batch_remanentes WHERE batch_id = ? AND company_id = ?', [id, company_id]);
         await connection.query('DELETE FROM egg_pasteurization_logs WHERE batch_id = ? AND company_id = ?', [id, company_id]);
@@ -243,6 +245,11 @@ const addTarimasToBatch = async (req, res) => {
         );
 
         await connection.commit();
+        try {
+            await recalculateBatchCost(company_id, id);
+        } catch (costErr) {
+            console.error('[batchCosting] Error recalculating after addTarimasToBatch:', costErr.message);
+        }
         res.json({
             success: true,
             message: `Se agregaron exitosamente ${totalAddedLbs.toFixed(2)} Lbs (${totalAddedBoxes} cjs) al lote ${batch.batch_code_display || batch.batch_uuid}.`,

@@ -4,7 +4,8 @@ import {
     Factory,
     Scale,
     ShoppingCart,
-    ArrowDownRight
+    ArrowDownRight,
+    AlertTriangle
 } from 'lucide-react';
 import Money from '../../ui/Money';
 
@@ -38,7 +39,7 @@ export default function CosteoPorLibraContent({ model }) {
                     </button>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4 mt-5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4 mt-5">
                     {/* 1. Entradas / Recepción */}
                     <div className="bg-white/5 border border-white/10 rounded-xl p-4 backdrop-blur-sm">
                         <div className="flex items-center justify-between text-indigo-300 text-[11px] font-bold uppercase mb-1">
@@ -71,14 +72,35 @@ export default function CosteoPorLibraContent({ model }) {
                         </div>
                         <div className="text-xl font-black text-white mt-1">
                             {opSummary.actual_shell_pct ? opSummary.actual_shell_pct.toFixed(1) : '17.0'}%
-                            <span className="text-xs font-normal text-indigo-300"> Merma Cáscara</span>
+                            <span className="text-xs font-normal text-indigo-300"> Cascarón</span>
                         </div>
                         <div className="text-[10px] text-indigo-200/70 mt-1">
                             {opSummary.total_batches || 0} lotes procesados
                         </div>
                     </div>
 
-                    {/* 3. Ventas / Precio Promedio */}
+                    {/* 3. Merma de Huevo en Cáscara (Impacto Real en Costo) */}
+                    <div className={`border rounded-xl p-4 backdrop-blur-sm ${(opBreakdown.shell_shrinkage_cost_per_lb || 0) > 0 ? 'bg-rose-500/15 border-rose-400/40' : 'bg-white/5 border-white/10'}`}>
+                        <div className="flex items-center justify-between text-rose-300 text-[11px] font-bold uppercase mb-1">
+                            <span className="flex items-center gap-1.5">
+                                <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
+                                Merma Cáscara
+                            </span>
+                            <span className="text-[10px] text-rose-200 font-bold">
+                                {(opSummary.shell_shrinkage_pct || 0).toFixed(2)}%
+                            </span>
+                        </div>
+                        <div className="text-xl font-black text-white mt-1">
+                            +<Money value={opBreakdown.shell_shrinkage_cost_per_lb || 0} digits={4} />
+                            <span className="text-xs font-normal text-rose-200"> /lb</span>
+                        </div>
+                        <div className="text-[10px] text-rose-200/80 mt-1 flex items-center justify-between gap-1">
+                            <span>{(opSummary.shell_shrinkage_lbs || 0).toLocaleString()} lbs</span>
+                            <span className="font-bold"><Money value={opSummary.shell_shrinkage_cost_usd || 0} /></span>
+                        </div>
+                    </div>
+
+                    {/* 4. Ventas / Precio Promedio */}
                     <div className="bg-white/5 border border-white/10 rounded-xl p-4 backdrop-blur-sm">
                         <div className="flex items-center justify-between text-indigo-300 text-[11px] font-bold uppercase mb-1">
                             <span className="flex items-center gap-1.5">
@@ -98,22 +120,24 @@ export default function CosteoPorLibraContent({ model }) {
                         </div>
                     </div>
 
-                    {/* 4. COSTO ACTUAL REAL */}
+                    {/* 5. COSTO ACTUAL REAL */}
                     <div className="bg-emerald-500/10 border border-emerald-400/30 rounded-xl p-4 backdrop-blur-sm">
                         <div className="flex items-center justify-between text-emerald-300 text-[11px] font-black uppercase mb-1">
                             <span>Costo Actual / Lb</span>
                             <span className="px-1.5 py-0.5 bg-emerald-500 text-slate-950 text-[9px] font-black rounded">EN VIVO</span>
                         </div>
                         <div className="text-2xl font-black text-white mt-1">
-                            <Money value={opBreakdown.total_actual_cost_per_lb ? opBreakdown.total_actual_cost_per_lb.toFixed(2) : '1.50'} />
+                            <Money value={opBreakdown.total_actual_cost_per_lb || 0} digits={4} />
                             <span className="text-xs font-normal text-emerald-300"> /lb</span>
                         </div>
                         <div className="text-[10px] text-emerald-200/70 mt-1">
-                            Base {opBreakdown.volume_basis_lbs ? opBreakdown.volume_basis_lbs.toLocaleString() : '100,000'} lbs
+                            {(opBreakdown.shell_shrinkage_cost_per_lb || 0) > 0
+                                ? <>Sin merma: <Money value={opBreakdown.total_cost_per_lb_without_shrinkage || 0} digits={4} /></>
+                                : <>Base {opBreakdown.volume_basis_lbs ? opBreakdown.volume_basis_lbs.toLocaleString() : '100,000'} lbs</>}
                         </div>
                     </div>
 
-                    {/* 5. Margen Actual Real */}
+                    {/* 6. Margen Actual Real */}
                     <div className="bg-white/5 border border-white/10 rounded-xl p-4 backdrop-blur-sm">
                         <div className="flex items-center justify-between text-indigo-300 text-[11px] font-bold uppercase mb-1">
                             <span>Margen Real</span>

@@ -69,7 +69,6 @@ const ensureAndLinkCostingCatalog = async (companyId, syncCostsFromCatalog = fal
         if (matchedProd) {
             const catCost = parseFloat(matchedProd.costo) || 0;
             const currentCost = parseFloat(pack.unit_cost) || 0;
-            // Actualizar si se pidió sincronizar o si aún tiene el costo semilla por defecto y el catálogo tiene costo real
             const stdItem = STANDARD_PACKAGING_ITEMS.find(s => s[0] === pack.item_code);
             const isDefaultSeedCost = stdItem && Math.abs(currentCost - stdItem[2]) < 0.0001;
             if (catCost > 0 && (syncCostsFromCatalog || isDefaultSeedCost) && Math.abs(currentCost - catCost) > 0.0001) {
@@ -245,7 +244,6 @@ const computeSystemCostsData = async (companyId, { month, year, projected_batche
         else otherOpsTotal += amount;
     });
 
-    // Si no hay facturas contables en expense_headers para ese rubro, calcular con los parámetros técnicos reales de planta
     const [cipRows] = await pool.query("SELECT * FROM egg_costing_cip_items WHERE company_id = ? AND status = 'activo'", [companyId]);
     const cipBatchCost = cipRows.reduce((s, item) => {
         const unitCost = (parseFloat(item.presentation_qty) || 0) > 0
@@ -271,6 +269,7 @@ const computeSystemCostsData = async (companyId, { month, year, projected_batche
     if (otherOpsTotal > 0) {
         categoryBreakdown.push({ categoria: 'Otros Gastos Indirectos Operativos', total: +otherOpsTotal.toFixed(2) });
     }
+
     let containersColdStorageTotal = 0;
     let containersDaysTotal = 0;
     try {
@@ -297,7 +296,31 @@ const computeSystemCostsData = async (companyId, { month, year, projected_batche
     } catch {
         // Ignorar si la tabla aún no existe
     }
-    if (true) {
+
+    let shellShrinkageMonthlyCost = 0;
+    let shellShrinkageMonthlyLbs = 0;
+    try {
+        const rawMetrics = await getRealRawEggMetrics(companyId);
+        const fallbackPerLb = rawMetrics.avg_lbs_per_box > 0 ? (rawMetrics.real_box_cost / rawMetrics.avg_lbs_per_box) : 0;
+        const [woRows] = await pool.query(
+            `SELECT COALESCE(SUM(quantity_lbs), 0) AS total_lbs,
+                    COALESCE(SUM(CASE WHEN estimated_cost_usd > 0 THEN estimated_cost_usd ELSE quantity_lbs * ? END), 0) AS total_cost
+             FROM egg_raw_material_writeoffs
+             WHERE company_id = ? AND reason_type = 'merma_dano' AND status = 'activo'
+               AND MONTH(created_at) = ? AND YEAR(created_at) = ?`,
+            [fallbackPerLb, companyId, currentMonth, currentYear]
+        );
+        shellShrinkageMonthlyLbs = +(parseFloat(woRows[0]?.total_lbs) || 0).toFixed(2);
+        shellShrinkageMonthlyCost = +(parseFloat(woRows[0]?.total_cost) || 0).toFixed(2);
+        if (shellShrinkageMonthlyCost > 0) {
+            categoryBreakdown.push({
+                categoria: `Merma de Huevo en Cáscara (${shellShrinkageMonthlyLbs} lbs)`,
+                total: shellShrinkageMonthlyCost
+            });
+            otherOpsTotal += shellShrinkageMonthlyCost;
+        }
+    } catch {
+        // Ignorar si la tabla aún no existe
     }
 
     const totalExpenses = +(energyTotal + boilerFuelTotal + waterAndCipTotal + maintenanceTotal + otherOpsTotal).toFixed(2);
@@ -366,18 +389,27 @@ const computeSystemCostsData = async (companyId, { month, year, projected_batche
         payrolls_summary: { count: employeeCount, total_perceptions: +totalPayroll.toFixed(2), total_base: +totalBaseSalary.toFixed(2), items: payrolls },
         expenses_summary: { count: categoryBreakdown.length, total: totalExpenses, breakdown: { energy: energyTotal, boiler_fuel: boilerFuelTotal, maintenance: maintenanceTotal, other_ops: waterAndCipTotal + otherOpsTotal } },
         production_basis: { monthly_projected_lbs: monthlyProjectedLbs, standard_batch_lbs: standardBatchLbs, estimated_batches: batchesCount },
-        suggested_concepts: containersColdStorageTotal > 0
-            ? [
-                ...suggestedConcepts,
-                {
-                    concept_name: 'Almacenamiento en Contenedores de Frío',
-                    monthly_total: +containersColdStorageTotal.toFixed(2),
-                    default_value: +(containersColdStorageTotal / batchesCount).toFixed(2),
-                    source_type: 'egg_storage_containers',
-                    details: `${containersDaysTotal} día(s) acumulados en contenedores de frío ($${containersColdStorageTotal.toFixed(2)} sin IVA).`
-                }
-            ]
-            : suggestedConcepts
+        suggested_concepts: [
+            ...suggestedConcepts,
+            ...(containersColdStorageTotal > 0 ? [{
+                concept_name: 'Almacenamiento en Contenedores de Frío',
+                monthly_total: +containersColdStorageTotal.toFixed(2),
+                default_value: +(containersColdStorageTotal / batchesCount).toFixed(2),
+                source_type: 'egg_storage_containers',
+                details: `${containersDaysTotal} día(s) acumulados en contenedores de frío ($${containersColdStorageTotal.toFixed(2)} sin IVA).`
+            }] : []),
+            ...(shellShrinkageMonthlyCost > 0 ? [{
+                concept_name: 'Merma de Huevo en Cáscara (Absorbida)',
+                monthly_total: +shellShrinkageMonthlyCost.toFixed(2),
+                default_value: +(shellShrinkageMonthlyCost / batchesCount).toFixed(2),
+                source_type: 'egg_raw_material_writeoffs',
+                details: `${shellShrinkageMonthlyLbs} lbs de merma de huevo en cáscara registradas en el mes ($${shellShrinkageMonthlyCost.toFixed(2)}).`
+            }] : [])
+        ],
+        shell_shrinkage_monthly: {
+            lbs: shellShrinkageMonthlyLbs,
+            cost_usd: shellShrinkageMonthlyCost
+        }
     };
 };
 
@@ -397,88 +429,25 @@ const ensureHistoricalBatchCosts = async (companyId, forceRecalculate = false) =
         }
     }
 
-    // 2. Sincronizar costos por lote en egg_industrial_costs y egg_batch_variable_costs
+    // 2. Sincronizar costos reales por lote mediante la fuente única batchCosting.service
     const [batches] = await pool.query(
-        "SELECT id, product_type, presentation, input_weight_lbs, yield_liquid_lbs, is_coproduct FROM egg_production_batches WHERE company_id = ? AND status != 'cancelado'",
+        "SELECT id FROM egg_production_batches WHERE company_id = ? AND status != 'cancelado'",
         [companyId]
     );
     if (batches.length === 0) return;
 
-    const [existingIndCosts] = await pool.query('SELECT batch_id FROM egg_industrial_costs WHERE company_id = ?', [companyId]);
-    const indBatchSet = new Set(existingIndCosts.map(r => r.batch_id));
-    if (!forceRecalculate && indBatchSet.size >= batches.length) return;
-
-    const rawMetrics = await getRealRawEggMetrics(companyId);
-    const mpCostPerLbInput = rawMetrics.avg_lbs_per_box > 0 ? (rawMetrics.real_box_cost / rawMetrics.avg_lbs_per_box) : (38 / 47.88);
-
-    const [packRows] = await pool.query('SELECT item_code, unit_cost FROM egg_costing_packaging WHERE company_id = ?', [companyId]);
-    const packMap = {};
-    packRows.forEach(p => { packMap[(p.item_code || '').toUpperCase()] = parseFloat(p.unit_cost) || 0; });
-
-    const [pkgRecords] = await pool.query(
-        'SELECT batch_id, presentation, units_packaged, total_batch_weight_lbs FROM egg_packaging_records WHERE company_id = ?',
+    const [existingIndCosts] = await pool.query(
+        'SELECT batch_id, last_recalculated_at FROM egg_industrial_costs WHERE company_id = ?',
         [companyId]
     );
+    const recalculatedBatchSet = new Set(
+        existingIndCosts.filter((r) => r.last_recalculated_at).map((r) => r.batch_id)
+    );
+    const hasMissingOrStale = batches.some((b) => !recalculatedBatchSet.has(b.id));
+    if (!forceRecalculate && !hasMissingOrStale) return;
 
-    const getUnitPackCost = (pres) => {
-        const p = (pres || '').toLowerCase();
-        if (p.includes('medio gal')) return (packMap['MEDIO-GALON'] || 0.2441) + (packMap['TAPA-MEDIO-GALON'] || 0.0215) + (packMap['ETIQ-4X2'] || 0.035);
-        if (p.includes('gal')) return (packMap['GALON-8LB'] || 0.3639) + (packMap['TAPA-GALON'] || 0.0215) + (packMap['ETIQ-4X2'] || 0.035);
-        if (p.includes('medio litro')) return (packMap['MEDIO-LITRO-1LB'] || 0.25) + (packMap['TAPA-MEDIO-LITRO'] || 0.0215) + (packMap['ETIQ-4X2'] || 0.035);
-        if (p.includes('litro')) return (packMap['LITRO-2LB'] || 0.1522) + (packMap['TAPA-LITRO'] || 0.0215) + (packMap['ETIQ-4X2'] || 0.035);
-        return (packMap['CUBETA-30LB'] || 2.40) + (packMap['TAPA-30LB'] || 0.65) + (packMap['LINER-30LB'] || 0.30) + (packMap['ETIQ-4X4'] || 0.05);
-    };
-
-    for (const b of batches) {
-        const yieldLbs = parseFloat(b.yield_liquid_lbs) || 0;
-        const inputLbs = parseFloat(b.input_weight_lbs) || yieldLbs;
-        const batchPkgs = pkgRecords.filter(r => r.batch_id === b.id);
-        let pkgCost = 0;
-        if (batchPkgs.length > 0) {
-            pkgCost = batchPkgs.reduce((s, r) => s + (parseFloat(r.units_packaged) || 0) * getUnitPackCost(r.presentation), 0);
-        } else {
-            const estUnits = Math.max(1, Math.round(yieldLbs / 30));
-            pkgCost = estUnits * getUnitPackCost(b.presentation || 'cubeta 30LB');
-        }
-
-        const scale = Math.max(0.25, Math.min(1.5, yieldLbs / 10000));
-        const dieselCost = +(86.28 * scale).toFixed(2);
-        const elecCost = +(386.00 * scale).toFixed(2);
-        const waterCost = +(17.34 * scale).toFixed(2);
-        const laborCost = +(yieldLbs * 0.05).toFixed(2);
-        const cipCost = +(50.45 * scale).toFixed(2);
-        const qualityCost = 25.00;
-        const rawMaterialCost = b.is_coproduct ? +(yieldLbs * mpCostPerLbInput * 0.85).toFixed(2) : +(inputLbs * mpCostPerLbInput).toFixed(2);
-
-        if (indBatchSet.has(b.id)) {
-            if (forceRecalculate) {
-                await pool.query(
-                    `UPDATE egg_industrial_costs
-                     SET diesel_cost = ?, electricity_cost = ?, water_cost = ?, labor_cost = ?, packaging_materials_cost = ?, chemicals_cip_cost = ?, quality_tests_cost = ?
-                     WHERE company_id = ? AND batch_id = ?`,
-                    [dieselCost, elecCost, waterCost, laborCost, +pkgCost.toFixed(2), cipCost, qualityCost, companyId, b.id]
-                );
-            }
-        } else {
-            await pool.query(
-                `INSERT INTO egg_industrial_costs (company_id, batch_id, diesel_cost, electricity_cost, water_cost, labor_cost, packaging_materials_cost, chemicals_cip_cost, quality_tests_cost)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                [companyId, b.id, dieselCost, elecCost, waterCost, laborCost, +pkgCost.toFixed(2), cipCost, qualityCost]
-            );
-        }
-
-        // Asegurar costos variables del lote (Materia Prima + Empaque) para Centro de Costos de Producción
-        const [vcCount] = await pool.query('SELECT COUNT(*) as c FROM egg_batch_variable_costs WHERE company_id = ? AND batch_id = ?', [companyId, b.id]);
-        if ((vcCount[0]?.c || 0) === 0 && rawMaterialCost > 0) {
-            await pool.query(
-                `INSERT INTO egg_batch_variable_costs (company_id, batch_id, concept_name, amount) VALUES (?, ?, ?, ?), (?, ?, ?, ?)`,
-                [
-                    companyId, b.id, 'Materia Prima (Huevo en Cáscara Procesado)', rawMaterialCost,
-                    companyId, b.id, 'Material de Empaque y Envasado del Lote', +pkgCost.toFixed(2)
-                ]
-            );
-        }
-    }
+    const { recalculateCompanyBatchCosts } = require('./batchCosting.service');
+    await recalculateCompanyBatchCosts(companyId);
 };
 
 module.exports = {

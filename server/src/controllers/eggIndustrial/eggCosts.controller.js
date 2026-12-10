@@ -7,6 +7,10 @@ const {
     computeSystemCostsData,
     ensureHistoricalBatchCosts
 } = require('../../services/eggIndustrial/eggCostsSync.service');
+const {
+    recalculateBatchCost,
+    recalculateCompanyBatchCosts
+} = require('../../services/eggIndustrial/batchCosting.service');
 
 // --- REGISTROS DE MANTENIMIENTO Y COSTOS INDUSTRIALES ---
 const getMaintenanceLogs = async (req, res) => {
@@ -218,6 +222,7 @@ const saveBatchVariableCost = async (req, res) => {
             'INSERT INTO egg_batch_variable_costs (company_id, batch_id, concept_name, amount) VALUES (?, ?, ?, ?)',
             [req.company_id, req.params.batchId, concept_name, amount]
         );
+        await recalculateBatchCost(req.company_id, req.params.batchId).catch(() => {});
         res.json({ id: result.insertId });
     } catch (error) {
         res.status(500).json({ message: error.message });
@@ -226,8 +231,24 @@ const saveBatchVariableCost = async (req, res) => {
 
 const deleteBatchVariableCost = async (req, res) => {
     try {
+        const [existing] = await pool.query(
+            'SELECT batch_id FROM egg_batch_variable_costs WHERE id = ? AND company_id = ?',
+            [req.params.id, req.company_id]
+        );
         await pool.query('DELETE FROM egg_batch_variable_costs WHERE id = ? AND company_id = ?', [req.params.id, req.company_id]);
+        if (existing[0]?.batch_id) {
+            await recalculateBatchCost(req.company_id, existing[0].batch_id).catch(() => {});
+        }
         res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+const recalculateAllBatchCosts = async (req, res) => {
+    try {
+        const result = await recalculateCompanyBatchCosts(req.company_id);
+        res.json({ success: true, ...result, message: `Costos reales recalculados para ${result.updated} lote(s) de producción.` });
     } catch (error) {
         res.status(500).json({ message: error.message });
     }
@@ -245,5 +266,6 @@ module.exports = {
     syncCostsSystemSources,
     getBatchVariableCosts,
     saveBatchVariableCost,
-    deleteBatchVariableCost
+    deleteBatchVariableCost,
+    recalculateAllBatchCosts
 };

@@ -96,17 +96,18 @@ export default function EggCosteoHistoryTab({
                                 </div>
                             ) : (
                                 <div className="overflow-x-auto rounded-xl border border-slate-200">
-                                    <table className="w-full text-left text-xs border-collapse min-w-[750px]">
+                                    <table className="w-full text-left text-xs border-collapse min-w-[880px]">
                                         <thead>
                                             <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase text-[10px]">
                                                 <th className="py-3 px-4">Período</th>
                                                 <th className="py-3 px-3">Producto</th>
                                                 <th className="py-3 px-3 text-right">Lotes</th>
                                                 <th className="py-3 px-3 text-right">Entrada MP (Lbs)</th>
-                                                <th className="py-3 px-3 text-right">Líquido Obtenido</th>
+                                                <th className="py-3 px-3 text-right">Lbs Vendibles</th>
                                                 <th className="py-3 px-3 text-center">Rendimiento Real</th>
-                                                <th className="py-3 px-3 text-right">Costo Total</th>
-                                                <th className="py-3 px-4 text-right font-black">Costo Promedio / Lb</th>
+                                                <th className="py-3 px-3 text-right">Merma Cáscara ($)</th>
+                                                <th className="py-3 px-3 text-right">Costo Total Real</th>
+                                                <th className="py-3 px-4 text-right font-black">Costo Real / Lb</th>
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-slate-100 font-semibold text-slate-800">
@@ -114,6 +115,9 @@ export default function EggCosteoHistoryTab({
                                                 const yieldPct = row.total_input_lbs > 0
                                                     ? ((row.total_yield_lbs / row.total_input_lbs) * 100).toFixed(1)
                                                     : '0.0';
+                                                const sellableLbs = parseFloat(row.total_sellable_lbs || row.total_yield_lbs || 0);
+                                                const shrinkCost = parseFloat(row.shell_shrinkage_cost || 0);
+                                                const shrinkImpact = parseFloat(row.shrinkage_impact_per_lb || 0);
                                                 return (
                                                     <tr key={idx} className="hover:bg-slate-50/80 transition-colors">
                                                         <td className="py-3 px-4 font-mono font-bold text-slate-900">
@@ -129,18 +133,36 @@ export default function EggCosteoHistoryTab({
                                                             {parseFloat(row.total_input_lbs || 0).toLocaleString()} lbs
                                                         </td>
                                                         <td className="py-3 px-3 text-right text-slate-900 font-bold">
-                                                            {parseFloat(row.total_yield_lbs || 0).toLocaleString()} lbs
+                                                            {sellableLbs.toLocaleString()} lbs
                                                         </td>
                                                         <td className="py-3 px-3 text-center">
                                                             <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-50 text-emerald-700 border border-emerald-200">
                                                                 {yieldPct}%
                                                             </span>
                                                         </td>
+                                                        <td className="py-3 px-3 text-right">
+                                                            {shrinkCost > 0 ? (
+                                                                <span className="font-bold text-rose-700">
+                                                                    <Money value={shrinkCost} />
+                                                                </span>
+                                                            ) : (
+                                                                <span className="text-slate-400">—</span>
+                                                            )}
+                                                        </td>
                                                         <td className="py-3 px-3 text-right text-slate-700">
                                                             <Money value={row.total_cost} />
                                                         </td>
-                                                        <td className="py-3 px-4 text-right font-black text-indigo-700">
-                                                            <Money value={row.avg_cost_per_lb} />
+                                                        <td className="py-3 px-4 text-right">
+                                                            <div className="flex flex-col items-end">
+                                                                <span className="font-black text-indigo-700">
+                                                                    <Money value={row.avg_cost_per_lb} digits={4} />
+                                                                </span>
+                                                                {shrinkImpact > 0 && (
+                                                                    <span className="text-[9px] font-bold text-rose-600">
+                                                                        +<Money value={shrinkImpact} digits={4} /> merma
+                                                                    </span>
+                                                                )}
+                                                            </div>
                                                         </td>
                                                     </tr>
                                                 );

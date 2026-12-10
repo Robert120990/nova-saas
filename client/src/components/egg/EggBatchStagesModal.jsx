@@ -4,6 +4,7 @@ import {
     Lock, Boxes, FlaskConical, Thermometer
 } from 'lucide-react';
 import { formatDate, formatTime } from '../../utils/dateUtils';
+import BatchRealCostCard from './BatchRealCostCard';
 
 const EggBatchStagesModal = ({
     isOpen,
@@ -102,6 +103,9 @@ const EggBatchStagesModal = ({
                         </div>
                     ) : (
                         <>
+                            {/* Resumen de Costo Real Consolidado del Lote */}
+                            <BatchRealCostCard costBreakdown={stagesModal.data?.cost_breakdown} />
+
                             {/* 5 Etapas Stepper / Timeline */}
                             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
                                 {/* ETAPA 1: QUEBRAJE */}
