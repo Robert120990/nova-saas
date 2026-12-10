@@ -16,12 +16,13 @@ import {
     X,
     Clock,
     Loader2,
-    Calendar
+    Calendar,
+    Printer
 } from 'lucide-react';
 
 
 export default function TraceabilityTraceTab({ model }) {
-    const { activeTab, trace360List, trace360Total, trace360Page, setTrace360Page, trace360TotalPages, traceStats, trace360Search, setTrace360Search, trace360Stage, setTrace360Stage, traceStartDate, setTraceStartDate, traceEndDate, setTraceEndDate, loadingTrace360, setQualityModal, fetchTrace360List, fetchTrace360Stats, handleOpenInspection, handleOpenQualityLetterModal } = model;
+    const { activeTab, trace360List, trace360Total, trace360Page, setTrace360Page, trace360TotalPages, traceStats, trace360Search, setTrace360Search, trace360Stage, setTrace360Stage, traceStartDate, setTraceStartDate, traceEndDate, setTraceEndDate, loadingTrace360, setQualityModal, fetchTrace360List, fetchTrace360Stats, handleOpenInspection, handleOpenQualityLetterModal, handlePrintRawLotReportPdf } = model;
 
     return (<>{activeTab === 'trace' && (
                 <div className="space-y-6">
@@ -249,21 +250,30 @@ export default function TraceabilityTraceTab({ model }) {
                                                     <td className="p-3.5">
                                                         {item.raw_material_id ? (
                                                             <div className="space-y-1">
-                                                                <div className="flex items-center gap-1.5">
+                                                                <div className="flex items-center gap-1.5 flex-wrap">
                                                                     <span className="font-bold text-slate-900">{item.provider_name}</span>
                                                                     <span className="font-mono text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.2 rounded">
                                                                         {item.raw_provider_lot}
                                                                     </span>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handlePrintRawLotReportPdf({ id: item.raw_material_id, provider_lot: item.raw_provider_lot, provider_name: item.provider_name })}
+                                                                        className="px-1.5 py-0.5 rounded bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white border border-indigo-200 text-[9px] font-bold inline-flex items-center gap-1 transition-all"
+                                                                        title="Imprimir reporte de trazabilidad PRO-002 de este lote"
+                                                                    >
+                                                                        <Printer size={10} />
+                                                                        PRO-002
+                                                                    </button>
                                                                 </div>
-                                                                <div className="text-[11px] text-slate-500 flex items-center gap-2">
+                                                                <div className="text-[11px] text-slate-500 flex items-center gap-2 flex-wrap">
                                                                     <span className="capitalize font-medium">{item.raw_egg_type}</span>
                                                                     <span>•</span>
                                                                     <span>{item.raw_weight_lbs ? `${item.raw_weight_lbs.toLocaleString()} Lbs` : '-'}</span>
-                                                                    {item.raw_total_boxes > 0 && (
-                                                                        <>
-                                                                            <span>•</span>
-                                                                            <span>{item.raw_total_boxes} caj.</span>
-                                                                        </>
+                                                                    <span>•</span>
+                                                                    {item.raw_total_boxes > 0 || (item.raw_stock_lbs || 0) > 0.05 ? (
+                                                                        <span className="font-bold text-amber-700">Stock: {item.raw_total_boxes} caj.</span>
+                                                                    ) : (
+                                                                        <span className="px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 font-bold text-[9px] uppercase">Stock: 0 (Agotado)</span>
                                                                     )}
                                                                     {item.raw_temp_c !== null && (
                                                                         <>

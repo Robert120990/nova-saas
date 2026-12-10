@@ -31,6 +31,11 @@ export default function useTraceabilityModel() {
     const [detailData, setDetailData] = useState(null);
     const [loadingDetail, setLoadingDetail] = useState(false);
 
+    // PRO-002 Raw Material Lot Detail & PDF Viewer Modals
+    const [rawLotDetailModal, setRawLotDetailModal] = useState({ open: false, loading: false, data: null });
+    const [rawLotPdfModal, setRawLotPdfModal] = useState({ open: false, loading: false, url: null, title: '', subtitle: '', fileName: '', error: null, lot: null });
+    const [exportingRawLotExcelId, setExportingRawLotExcelId] = useState(null);
+
     // Carta de Calidad Multi-formato (PDF, Word, Excel)
     const [isQualityLetterModalOpen, setIsQualityLetterModalOpen] = useState(false);
     const [qualityLetterBatch, setQualityLetterBatch] = useState(null);
@@ -742,5 +747,96 @@ export default function useTraceabilityModel() {
     }, [qualityParameters, batches]);
 
 
- return { activeTab, setActiveTab, trace360List, setTrace360List, trace360Total, setTrace360Total, trace360Page, setTrace360Page, trace360TotalPages, setTrace360TotalPages, trace360Limit, traceStats, setTraceStats, trace360Search, setTrace360Search, debouncedTraceSearch, setDebouncedTraceSearch, trace360Stage, setTrace360Stage, traceStartDate, setTraceStartDate, traceEndDate, setTraceEndDate, loadingTrace360, setLoadingTrace360, isDetailModalOpen, setIsDetailModalOpen, detailTarget, setDetailTarget, detailData, setDetailData, loadingDetail, setLoadingDetail, isQualityLetterModalOpen, setIsQualityLetterModalOpen, qualityLetterBatch, setQualityLetterBatch, letterCustomerName, setLetterCustomerName, letterCustomerContact, setLetterCustomerContact, letterScope, setLetterScope, exportingFormat, setExportingFormat, companyInfo, setCompanyInfo, customers, setCustomers, qualityParameters, setQualityParameters, _loadingParams, setLoadingParams, labLogs, setLabLogs, loadingLab, setLoadingLab, batches, setBatches, qualityModal, setQualityModal, labReleaseFilter, setLabReleaseFilter, selectedLogIds, setSelectedLogIds, isEmailModalOpen, setIsEmailModalOpen, sendingEmail, setSendingEmail, emailForm, setEmailForm, paramFilterProduct, setParamFilterProduct, paramSearch, setParamSearch, isParamModalOpen, setIsParamModalOpen, editingParam, setEditingParam, paramForm, setParamForm, solidsCalc, setSolidsCalc, calcResult, setCalcResult, fetchBatchesAndLab, fetchQualityParameters, fetchCompanyAndCustomers, runLocalSolidsCalc, fetchTrace360List, fetchTrace360Stats, handleOpenInspection, handleOpenQualityLetterModal, handleDownloadQualityLetter, downloadingOriginCert, setDownloadingOriginCert, handleDownloadOriginCertificate, handleOpenCreateLab, handleOpenEditLab, handleExportMarioExcel, handleGenerateCoaPdf, handleToggleSelectLog, handleSelectAllLogs, handleOpenUnifiedEmailModal, handleSendUnifiedEmail, handleOpenCreateParam, handleOpenEditParam, handleSaveParam, handleDeleteParam, filteredParameters, availableForms };
+    // PRO-002: Detalle interactivo, Vista Previa PDF e Impresión / Excel por Lote MP
+    const handleOpenRawLotDetail = async (lot) => {
+        const rmId = typeof lot === 'object' ? (lot.id || lot.raw_material_id) : lot;
+        if (!rmId) return;
+        setRawLotDetailModal({ open: true, loading: true, data: null });
+        try {
+            const res = await axios.get(`/api/egg-industrial/traceability-360/raw-lots/${rmId}`);
+            setRawLotDetailModal({ open: true, loading: false, data: res.data });
+        } catch (error) {
+            console.error('Error loading raw lot traceability detail:', error);
+            toast.error('Error al cargar el detalle de trazabilidad del lote.');
+            setRawLotDetailModal({ open: false, loading: false, data: null });
+        }
+    };
+
+    const handleCloseRawLotPdf = () => {
+        setRawLotPdfModal((prev) => {
+            if (prev.url) {
+                try { window.URL.revokeObjectURL(prev.url); } catch { /* noop */ }
+            }
+            return { open: false, loading: false, url: null, title: '', subtitle: '', fileName: '', error: null, lot: null };
+        });
+    };
+
+    const handlePrintRawLotReportPdf = async (lot) => {
+        const rmId = typeof lot === 'object' ? (lot.id || lot.raw_material_id) : lot;
+        if (!rmId) return;
+        const lotCode = (typeof lot === 'object' ? (lot.provider_lot || lot.raw_provider_lot) : null) || `MP-${rmId}`;
+        const safeCode = String(lotCode).replace(/[^a-zA-Z0-9_-]/g, '_');
+
+        setRawLotPdfModal((prev) => {
+            if (prev.url) {
+                try { window.URL.revokeObjectURL(prev.url); } catch { /* noop */ }
+            }
+            return {
+                open: true,
+                loading: true,
+                url: null,
+                title: `Trazabilidad de Lote MP — ${lotCode}`,
+                subtitle: typeof lot === 'object' && lot.provider_name ? `${lot.provider_name} • Formato Control PRO-002` : 'Control de Salidas de Materia Prima (PRO-002)',
+                fileName: `PRO-002_Trazabilidad_${safeCode}.pdf`,
+                error: null,
+                lot
+            };
+        });
+
+        try {
+            const res = await axios.get(`/api/egg-industrial/traceability-360/raw-lots/${rmId}/report`, {
+                params: { format: 'pdf' },
+                responseType: 'blob'
+            });
+            const blobUrl = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
+            setRawLotPdfModal((prev) => ({ ...prev, loading: false, url: blobUrl, error: null }));
+        } catch (error) {
+            console.error('Error generating PRO-002 PDF:', error);
+            setRawLotPdfModal((prev) => ({
+                ...prev,
+                loading: false,
+                error: error.response?.data?.message || 'Error al generar el reporte PDF PRO-002.'
+            }));
+        }
+    };
+
+    const handleExportRawLotReportExcel = async (lot) => {
+        const rmId = typeof lot === 'object' ? (lot.id || lot.raw_material_id) : lot;
+        if (!rmId) return;
+        const lotCode = (typeof lot === 'object' ? (lot.provider_lot || lot.raw_provider_lot) : null) || `MP-${rmId}`;
+        const safeCode = String(lotCode).replace(/[^a-zA-Z0-9_-]/g, '_');
+        setExportingRawLotExcelId(rmId);
+        try {
+            const res = await axios.get(`/api/egg-industrial/traceability-360/raw-lots/${rmId}/report`, {
+                params: { format: 'excel' },
+                responseType: 'blob'
+            });
+            const blobUrl = window.URL.createObjectURL(new Blob([res.data]));
+            const link = document.createElement('a');
+            link.href = blobUrl;
+            link.setAttribute('download', `PRO-002_Trazabilidad_${safeCode}.xlsx`);
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            window.URL.revokeObjectURL(blobUrl);
+            toast.success(`Reporte Excel PRO-002 del lote ${lotCode} descargado.`);
+        } catch (error) {
+            console.error('Error exporting PRO-002 Excel:', error);
+            toast.error('Error al exportar el reporte Excel PRO-002.');
+        } finally {
+            setExportingRawLotExcelId(null);
+        }
+    };
+
+ return { activeTab, setActiveTab, trace360List, setTrace360List, trace360Total, setTrace360Total, trace360Page, setTrace360Page, trace360TotalPages, setTrace360TotalPages, trace360Limit, traceStats, setTraceStats, trace360Search, setTrace360Search, debouncedTraceSearch, setDebouncedTraceSearch, trace360Stage, setTrace360Stage, traceStartDate, setTraceStartDate, traceEndDate, setTraceEndDate, loadingTrace360, setLoadingTrace360, isDetailModalOpen, setIsDetailModalOpen, detailTarget, setDetailTarget, detailData, setDetailData, loadingDetail, setLoadingDetail, rawLotDetailModal, setRawLotDetailModal, rawLotPdfModal, handleOpenRawLotDetail, handlePrintRawLotReportPdf, handleCloseRawLotPdf, handleExportRawLotReportExcel, exportingRawLotExcelId, isQualityLetterModalOpen, setIsQualityLetterModalOpen, qualityLetterBatch, setQualityLetterBatch, letterCustomerName, setLetterCustomerName, letterCustomerContact, setLetterCustomerContact, letterScope, setLetterScope, exportingFormat, setExportingFormat, companyInfo, setCompanyInfo, customers, setCustomers, qualityParameters, setQualityParameters, _loadingParams, setLoadingParams, labLogs, setLabLogs, loadingLab, setLoadingLab, batches, setBatches, qualityModal, setQualityModal, labReleaseFilter, setLabReleaseFilter, selectedLogIds, setSelectedLogIds, isEmailModalOpen, setIsEmailModalOpen, sendingEmail, setSendingEmail, emailForm, setEmailForm, paramFilterProduct, setParamFilterProduct, paramSearch, setParamSearch, isParamModalOpen, setIsParamModalOpen, editingParam, setEditingParam, paramForm, setParamForm, solidsCalc, setSolidsCalc, calcResult, setCalcResult, fetchBatchesAndLab, fetchQualityParameters, fetchCompanyAndCustomers, runLocalSolidsCalc, fetchTrace360List, fetchTrace360Stats, handleOpenInspection, handleOpenQualityLetterModal, handleDownloadQualityLetter, downloadingOriginCert, setDownloadingOriginCert, handleDownloadOriginCertificate, handleOpenCreateLab, handleOpenEditLab, handleExportMarioExcel, handleGenerateCoaPdf, handleToggleSelectLog, handleSelectAllLogs, handleOpenUnifiedEmailModal, handleSendUnifiedEmail, handleOpenCreateParam, handleOpenEditParam, handleSaveParam, handleDeleteParam, filteredParameters, availableForms };
 }

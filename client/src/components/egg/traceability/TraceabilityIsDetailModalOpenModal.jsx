@@ -16,12 +16,13 @@ import {
     UserCheck,
     X,
     Clock,
-    Loader2
+    Loader2,
+    Printer
 } from 'lucide-react';
 
 
 export default function TraceabilityIsDetailModalOpenModal({ model, open = model.isDetailModalOpen, onClose = () => model.setIsDetailModalOpen(false) }) {
-    const { isDetailModalOpen, setIsDetailModalOpen, detailTarget, detailData, loadingDetail, setQualityModal, handleOpenQualityLetterModal, downloadingOriginCert, handleDownloadOriginCertificate, handleGenerateCoaPdf } = model;
+    const { isDetailModalOpen, setIsDetailModalOpen, detailTarget, detailData, loadingDetail, setQualityModal, handleOpenQualityLetterModal, downloadingOriginCert, handleDownloadOriginCertificate, handleGenerateCoaPdf, handlePrintRawLotReportPdf } = model;
     if (!open) return null;
     return (<>{isDetailModalOpen && (
                 <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto animate-in fade-in duration-200">
@@ -64,6 +65,20 @@ export default function TraceabilityIsDetailModalOpenModal({ model, open = model
                                     >
                                         <Download size={14} />
                                         COA PDF
+                                    </button>
+                                )}
+                                {detailData?.rawMaterial?.id && (
+                                    <button
+                                        onClick={() => handlePrintRawLotReportPdf({
+                                            id: detailData.rawMaterial.id,
+                                            provider_lot: detailData.rawMaterial.provider_lot,
+                                            provider_name: detailData.rawMaterial.provider_name
+                                        })}
+                                        className="flex-1 sm:flex-none justify-center px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs"
+                                        title="Imprimir Reporte de Trazabilidad PRO-002 del Lote de Materia Prima"
+                                    >
+                                        <Printer size={14} />
+                                        PRO-002 PDF
                                     </button>
                                 )}
                                 {detailData && (
@@ -163,15 +178,29 @@ export default function TraceabilityIsDetailModalOpenModal({ model, open = model
                                                 </span>
                                             </div>
                                             {detailData.rawMaterial ? (
-                                                <div className="grid grid-cols-2 gap-2 text-xs">
-                                                    <div><span className="text-slate-400 text-[10px] uppercase block">Lote MP:</span><span className="font-bold text-slate-800">{detailData.rawMaterial.lot_number || `MP-${detailData.rawMaterial.id}`}</span></div>
-                                                    <div><span className="text-slate-400 text-[10px] uppercase block">Proveedor:</span><span className="font-bold text-slate-800">{detailData.rawMaterial.provider_name || 'Avícola Central'}</span></div>
-                                                    <div><span className="text-slate-400 text-[10px] uppercase block">Granja Origen:</span><span className="font-medium text-slate-700">{detailData.rawMaterial.farm_origin || 'Granja Matriz'}</span></div>
-                                                    <div><span className="text-slate-400 text-[10px] uppercase block">Fecha Recepción:</span><span className="font-medium text-slate-700">{detailData.rawMaterial.reception_date ? formatDate(detailData.rawMaterial.reception_date) : '-'}</span></div>
-                                                    <div><span className="text-slate-400 text-[10px] uppercase block">Cajas / Huevos:</span><span className="font-bold text-slate-800">{detailData.rawMaterial.cajas_total || 0} cajas ({(detailData.rawMaterial.total_eggs || (detailData.rawMaterial.cajas_total * 360) || 0).toLocaleString()} huevos)</span></div>
-                                                    <div><span className="text-slate-400 text-[10px] uppercase block">Peso Neto Total:</span><span className="font-bold text-indigo-600">{detailData.rawMaterial.peso_neto_total || detailData.rawMaterial.peso_total || '-'} Lb</span></div>
-                                                    <div><span className="text-slate-400 text-[10px] uppercase block">Temp Llegada:</span><span className="font-medium text-slate-700">{detailData.rawMaterial.temp_reception || detailData.rawMaterial.temp_llegada ? `${detailData.rawMaterial.temp_reception || detailData.rawMaterial.temp_llegada} °C` : 'Ambiente'}</span></div>
-                                                    <div><span className="text-slate-400 text-[10px] uppercase block">Tarimas:</span><span className="font-medium text-slate-700">{Array.isArray(detailData.rawMaterial.tarimas) ? `${detailData.rawMaterial.tarimas.length} tarimas` : '1 tarima'}</span></div>
+                                                <div className="space-y-2.5">
+                                                    <div className="grid grid-cols-2 gap-2 text-xs">
+                                                        <div><span className="text-slate-400 text-[10px] uppercase block">Lote MP:</span><span className="font-bold text-slate-800">{detailData.rawMaterial.provider_lot || detailData.rawMaterial.lot_number || `MP-${detailData.rawMaterial.id}`}</span></div>
+                                                        <div><span className="text-slate-400 text-[10px] uppercase block">Proveedor:</span><span className="font-bold text-slate-800">{detailData.rawMaterial.provider_name || 'Avícola Central'}</span></div>
+                                                        <div><span className="text-slate-400 text-[10px] uppercase block">Fecha Recepción:</span><span className="font-medium text-slate-700">{(detailData.rawMaterial.fecha || detailData.rawMaterial.created_at) ? formatDate(detailData.rawMaterial.fecha || detailData.rawMaterial.created_at) : '-'}</span></div>
+                                                        <div><span className="text-slate-400 text-[10px] uppercase block">Clasificación:</span><span className="font-medium text-slate-700">{detailData.rawMaterial.egg_classification || detailData.rawMaterial.egg_size || 'Grado A'}</span></div>
+                                                        <div><span className="text-slate-400 text-[10px] uppercase block">Recibido / Stock:</span><span className="font-bold text-slate-800">{detailData.rawMaterial.initial_boxes || detailData.rawMaterial.total_boxes || 0} cjs · Stock: <span className={(detailData.rawMaterial.total_boxes || 0) <= 0 ? 'text-emerald-700' : 'text-amber-700'}>{detailData.rawMaterial.total_boxes || 0} cjs</span></span></div>
+                                                        <div><span className="text-slate-400 text-[10px] uppercase block">Peso Recibido / Stock:</span><span className="font-bold text-indigo-600">{parseFloat(detailData.rawMaterial.weight_lbs || 0).toLocaleString()} / {parseFloat(detailData.rawMaterial.stock_lbs || 0).toLocaleString()} Lb</span></div>
+                                                    </div>
+                                                    {Array.isArray(detailData.rawMaterialTrace?.productions_summary) && detailData.rawMaterialTrace.productions_summary.length > 0 && (
+                                                        <div className="pt-2 border-t border-slate-100">
+                                                            <span className="text-[10px] font-bold text-slate-500 uppercase block mb-1.5">
+                                                                Producciones que utilizaron este Lote ({detailData.rawMaterialTrace.productions_summary.length}):
+                                                            </span>
+                                                            <div className="flex flex-wrap gap-1">
+                                                                {detailData.rawMaterialTrace.productions_summary.map((p) => (
+                                                                    <span key={p.root_batch_id} className="px-2 py-0.5 rounded-lg bg-indigo-50 border border-indigo-200 text-[10px] font-bold text-indigo-800">
+                                                                        {p.batch_code} ({p.boxes_used} cjs)
+                                                                    </span>
+                                                                ))}
+                                                            </div>
+                                                        </div>
+                                                    )}
                                                 </div>
                                             ) : (
                                                 <p className="text-xs text-slate-400 italic">Materia prima ingresada directamente a tolva o no catalogada.</p>

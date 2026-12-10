@@ -1,4 +1,5 @@
 const { pool } = require('./shared');
+const { getRawMaterialLotTraceabilityDetail } = require('../../../services/eggIndustrial/rawMaterialTraceability.service');
 
 const getTraceability360Detail = async (req, res) => {
     try {
@@ -179,8 +180,18 @@ const getTraceability360Detail = async (req, res) => {
             auditTrail = evts;
         }
 
+        let rawMaterialTrace = null;
+        if (rawMaterial?.id) {
+            try {
+                rawMaterialTrace = await getRawMaterialLotTraceabilityDetail(company_id, rawMaterial.id);
+            } catch (traceErr) {
+                console.warn('[getTraceability360Detail] Notice loading rawMaterialTrace:', traceErr.message);
+            }
+        }
+
         res.json({
             rawMaterial,
+            rawMaterialTrace,
             batch,
             cipLogs,
             pasteurizations,

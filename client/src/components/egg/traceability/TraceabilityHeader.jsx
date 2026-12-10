@@ -3,7 +3,8 @@ import {
     ShieldCheck,
     FlaskConical,
     Calculator,
-    SlidersHorizontal
+    SlidersHorizontal,
+    Layers
 } from 'lucide-react';
 
 
@@ -36,7 +37,15 @@ export default function TraceabilityHeader({ model }) {
                             }`}
                     >
                         <Search size={14} />
-                        Trazabilidad de Lotes
+                        Trazabilidad 360°
+                    </button>
+                    <button
+                        onClick={() => setActiveTab('raw_lots')}
+                        className={`px-2.5 sm:px-3 py-1.5 rounded-lg font-bold transition-all flex items-center gap-1.5 shrink-0 ${activeTab === 'raw_lots' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                    >
+                        <Layers size={14} />
+                        Por Lote MP (PRO-002)
                     </button>
                     <button
                         onClick={() => setActiveTab('lab')}

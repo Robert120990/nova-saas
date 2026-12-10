@@ -6,5 +6,7 @@ export { default as TraceabilityParamsTab } from './tabs/TraceabilityParamsTab';
 export { default as TraceabilityIsQualityLetterModalOpenModal } from './TraceabilityIsQualityLetterModalOpenModal';
 export { default as TraceabilityLabTab } from './tabs/TraceabilityLabTab';
 export { default as TraceabilityTraceTab } from './tabs/TraceabilityTraceTab';
+export { default as TraceabilityRawLotsTab } from './tabs/TraceabilityRawLotsTab';
+export { default as RawLotTraceabilityDetailModal } from './RawLotTraceabilityDetailModal';
 export { default as TraceabilityIsDetailModalOpenModal } from './TraceabilityIsDetailModalOpenModal';
 export { default as TraceabilityHeader } from './TraceabilityHeader';
