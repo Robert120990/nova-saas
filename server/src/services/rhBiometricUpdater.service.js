@@ -21,15 +21,16 @@ const AGENT_CHANGELOG = [
     'Auto-actualización verificada por SHA-256 con respaldo automático (.bak) y modo automático o bajo confirmación',
     'Sincronización de catálogo de usuarios del reloj (zk.getUsers) y soporte para 50,000+ registros sin timeout',
     'Filtro anti-CMOS automático (descarta fechas corruptas como año 2000 o 2118)',
-    'Soporte BOM UTF-8 en config.json/sync-state.json y auto-reparación de serverUrl en actualizador 1-clic'
+    'Soporte BOM UTF-8 en config.json/sync-state.json y auto-reparación de serverUrl en actualizador 1-clic',
+    'Compatibilidad total con Node.js v24 en verificación de sintaxis (--check) durante auto-actualización'
 ];
 
 let cachedManifest = {
     mtimeMs: 0,
-    version: '2.2.1',
+    version: '2.2.2',
     sha256: null,
     filePath: null,
-    release_date: '2026-11-26'
+    release_date: '2026-12-10'
 };
 
 function isPrivateOrLocalHostname(hostname) {
@@ -353,23 +354,25 @@ function buildOneClickUpdaterBat(device, serverUrl) {
         '',
         `echo [3/5] Descargando conector mas reciente (v${manifest.version}) desde ${cleanUrl}...`,
         'if exist "biometric-agent.js" copy /y "biometric-agent.js" "biometric-agent.js.bak" >nul 2>nul',
-        `powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri '${cleanUrl}/api/rh/biometric/agent-script' -Headers @{'x-agent-key'='${agentKey}'} -OutFile 'biometric-agent.js.new'"`,
+        'if exist "biometric-agent.js.update.tmp" del /f /q "biometric-agent.js.update.tmp" >nul 2>nul',
+        'if exist "biometric-agent.js.new" del /f /q "biometric-agent.js.new" >nul 2>nul',
+        `powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri '${cleanUrl}/api/rh/biometric/agent-script' -Headers @{'x-agent-key'='${agentKey}'} -OutFile 'biometric-agent.new.cjs'"`,
         'if %errorlevel% neq 0 (',
         '  color 0C',
         '  echo [ERROR] No se pudo descargar la actualizacion desde el servidor.',
-        '  if exist "biometric-agent.js.new" del /f /q "biometric-agent.js.new"',
+        '  if exist "biometric-agent.new.cjs" del /f /q "biometric-agent.new.cjs"',
         '  pause',
         '  exit /b 1',
         ')',
-        '"%NODE_CMD%" --check "biometric-agent.js.new" >nul 2>nul',
+        '"%NODE_CMD%" --check "biometric-agent.new.cjs" >nul 2>nul',
         'if %errorlevel% neq 0 (',
         '  color 0C',
         '  echo [ERROR] El archivo descargado no supero la verificacion de sintaxis.',
-        '  del /f /q "biometric-agent.js.new"',
+        '  del /f /q "biometric-agent.new.cjs"',
         '  pause',
         '  exit /b 1',
         ')',
-        'move /y "biometric-agent.js.new" "biometric-agent.js" >nul',
+        'move /y "biometric-agent.new.cjs" "biometric-agent.js" >nul',
         `echo [OK] biometric-agent.js actualizado a v${manifest.version}.`,
         '',
         'echo [4/5] Sincronizando configuracion (config.json) y reparando cursor CMOS...',

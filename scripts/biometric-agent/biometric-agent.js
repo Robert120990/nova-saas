@@ -19,7 +19,7 @@ const https = require('https');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
-const AGENT_VERSION = '2.2.1';
+const AGENT_VERSION = '2.2.2';
 const USERS_SYNC_INTERVAL_MS = 10 * 60 * 1000; // Sincronizar catálogo de usuarios del reloj cada 10 min
 const SELF_UPDATE_CHECK_MS = 15 * 60 * 1000;   // Revisar auto-actualización cada 15 min
 
@@ -360,8 +360,11 @@ async function handleHeartbeatUpdate(hb) {
             throw new Error('Hash SHA-256 no coincide; actualización abortada por seguridad.');
         }
 
-        const tmpPath = `${__filename}.update.tmp`;
+        // Extensión .cjs obligatoria para compatibilidad con `node --check` en Node.js v22.12+ / v24+
+        const tmpPath = path.join(path.dirname(__filename), 'biometric-agent.update.tmp.cjs');
+        const legacyTmpPath = `${__filename}.update.tmp`;
         const bakPath = `${__filename}.bak`;
+        try { if (fs.existsSync(legacyTmpPath)) fs.unlinkSync(legacyTmpPath); } catch { /* ignore */ }
         fs.writeFileSync(tmpPath, newScript, 'utf8');
         const check = spawnSync(process.execPath, ['--check', tmpPath], { encoding: 'utf8' });
         if (check.status !== 0) {
