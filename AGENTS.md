@@ -219,6 +219,14 @@ La matriz de asignación de permisos para los roles (`Roles.jsx`) se construye d
   - Visibilidad general/Módulos: `view_<modulo>`.
 - **Migraciones con Herencia**: Al agregar un nuevo ítem en `menu_items` mediante migración, se debe actualizar la tabla `roles` para añadir la nueva clave a los roles administrativos (`SuperAdmin`, `Admin`) y a los roles que ya tengan acceso al módulo padre, evitando que los usuarios pierdan el acceso de forma imprevista.
 
+### Costeo Real Unificado en Huevo Industrial (per .opencode/skills/huevo-industrial-costeo/EGG_COSTING_RULES.md) — OBLIGATORIO
+Todo desarrollo, modificación o nuevo sub-módulo dentro de **Huevo Industrial** (Recepción, Baja de Tarimas/Mermas, Producción, Pasteurización, Empaque, Calidad, Contenedores, Costos y Mantenimiento, Costeo por Libra, Reportes y Despacho) **DEBE** mantener congruencia absoluta con el motor único de costeo real:
+- **Fuente Única de Verdad**: Toda consolidación de costos por lote reside exclusivamente en `server/src/services/eggIndustrial/batchCosting.service.js`, persistida en `egg_industrial_costs` (1 fila única por `(company_id, batch_id)`). Queda estrictamente prohibido crear fórmulas alternas de costo/libra en controladores o componentes React.
+- **Métrica Única de Materia Prima**: Consultar siempre `getRealRawEggMetrics(companyId)` en `eggCostsSync.service.js`; prohibido hardcodear pesos de caja (`43.5`, `46`) o precios de caja distintos entre módulos.
+- **Recálculo Automático Obligatorio**: Toda mutación en producción (crear lote, agregar tarimas, cerrar pasteurización, completar/corregir balance, mermas de proceso), empaque (crear/editar/eliminar/cerrar/reabrir), mermas de huevo en cáscara (`egg_raw_material_writeoffs` con `reason_type = 'merma_dano'`), costos variables manuales o configuración/insumos de planta **DEBE** disparar post-`commit` `recalculateBatchCost`, `recalculateBatchesForRawMaterial` o `recalculateCompanyBatchCosts`.
+- **Absorción Exacta y Cero Doble Conteo**: Las mermas activas de huevo en cáscara se absorben directamente en los lotes que consumieron ese `raw_material_id` (o en la bolsa mensual `YYYY-MM` si el lote MP aún no entra a producción). Los co-productos prorratean la MP compartida por `net_sellable_lbs`, y los conceptos autogenerados en `egg_batch_variable_costs` se excluyen de `extra_variable_cost`.
+- **Visualización Consistente**: Mostrar siempre `real_cost_per_lb`, `cost_per_lb_base` y `shrinkage_impact_per_lb` usando `<Money digits={4} />` / `<Money />` / `<MoneyInput />` y consumiendo `batch.cost_summary` o `cost_breakdown` desde el backend.
+
 ## Environment Configuration
 
 ### Main Server (`.env`)
