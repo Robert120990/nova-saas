@@ -1,7 +1,8 @@
 const { pool, ensureEggSchema } = require('./shared');
 const {
     getConsumedWriteOffsByCompany,
-    getProductionConsumptionByCompany
+    getProductionConsumptionByCompany,
+    getShellEggShrinkageRecords
 } = require('../../../services/eggIndustrial/eggRawMaterialWriteOff.service');
 
 /**
@@ -256,54 +257,63 @@ const getInventoryOverview = async (req, res) => {
             lots: lotsDetail
         };
 
-        // 3. MERMAS Y PÉRDIDAS DEL PROCESO
-        const [wasteLogs] = await pool.query(`
-            SELECT 
-                w.id,
-                w.batch_id,
-                w.stage,
-                w.waste_type,
-                w.quantity_lbs,
-                w.reason,
-                w.operator_name,
-                w.created_at,
-                b.batch_code_display,
-                b.product_type as batch_product_type,
-                b.input_weight_lbs as batch_input_lbs
-            FROM egg_batch_waste_logs w
-            JOIN egg_production_batches b ON w.batch_id = b.id
-            WHERE w.company_id = ?
-            ORDER BY w.created_at DESC, w.id DESC
-        `, [company_id]);
+        // 3. MERMAS Y PÉRDIDAS DEL PROCESO + MERMAS DE HUEVO EN CÁSCARA (BODEGA/CONTENEDOR/VENTA)
+        const [wasteLogsResult, shellShrinkageLogs, batchWastesResult] = await Promise.all([
+            pool.query(`
+                SELECT 
+                    w.id,
+                    w.batch_id,
+                    w.stage,
+                    w.waste_type,
+                    w.quantity_lbs,
+                    w.reason,
+                    w.operator_name,
+                    w.created_at,
+                    b.batch_code_display,
+                    b.product_type as batch_product_type,
+                    b.input_weight_lbs as batch_input_lbs
+                FROM egg_batch_waste_logs w
+                JOIN egg_production_batches b ON w.batch_id = b.id
+                WHERE w.company_id = ?
+                ORDER BY w.created_at DESC, w.id DESC
+            `, [company_id]),
+            getShellEggShrinkageRecords(company_id, {}, pool),
+            pool.query(`
+                SELECT 
+                    b.id,
+                    b.batch_code_display,
+                    b.product_type,
+                    b.presentation,
+                    b.input_weight_lbs,
+                    b.yield_liquid_lbs,
+                    b.waste_shell_lbs,
+                    b.waste_loss_lbs,
+                    b.packaging_loss_lbs,
+                    b.started_at,
+                    b.completed_at
+                FROM egg_production_batches b
+                WHERE b.company_id = ? 
+                  AND (b.waste_shell_lbs > 0 OR b.waste_loss_lbs > 0 OR b.packaging_loss_lbs > 0)
+                ORDER BY b.id DESC
+                LIMIT 50
+            `, [company_id])
+        ]);
 
-        const [batchWastes] = await pool.query(`
-            SELECT 
-                b.id,
-                b.batch_code_display,
-                b.product_type,
-                b.presentation,
-                b.input_weight_lbs,
-                b.yield_liquid_lbs,
-                b.waste_shell_lbs,
-                b.waste_loss_lbs,
-                b.packaging_loss_lbs,
-                b.started_at,
-                b.completed_at
-            FROM egg_production_batches b
-            WHERE b.company_id = ? 
-              AND (b.waste_shell_lbs > 0 OR b.waste_loss_lbs > 0 OR b.packaging_loss_lbs > 0)
-            ORDER BY b.id DESC
-            LIMIT 50
-        `, [company_id]);
+        const [wasteLogs] = wasteLogsResult;
+        const [batchWastes] = batchWastesResult;
 
         let totalWasteLbs = 0;
         let shellWasteLbs = 0;
         let processWasteLbs = 0;
         let packagingWasteLbs = 0;
         let otherWasteLbs = 0;
+        let shellEggShrinkageLbs = 0;
+        let shellEggShrinkageBoxes = 0;
+        let shellEggShrinkageCartons = 0;
+        let shellEggShrinkageCostUsd = 0;
         const byStageMap = {};
 
-        const formattedLogs = wasteLogs.map(w => {
+        const formattedProdLogs = wasteLogs.map(w => {
             const qty = parseFloat(w.quantity_lbs || 0);
             totalWasteLbs += qty;
             const stage = (w.stage || 'otro').toLowerCase();
@@ -321,6 +331,7 @@ const getInventoryOverview = async (req, res) => {
 
             return {
                 id: w.id,
+                source: 'produccion',
                 batch_id: w.batch_id,
                 batch_code_display: w.batch_code_display,
                 batch_product_type: w.batch_product_type,
@@ -329,11 +340,26 @@ const getInventoryOverview = async (req, res) => {
                 waste_type: w.waste_type,
                 quantity_lbs: Math.round(qty * 100) / 100,
                 quantity_kg: Math.round(qty * 0.453592 * 100) / 100,
+                estimated_cost_usd: 0,
                 reason: w.reason || 'Sin justificación registrada',
                 operator_name: w.operator_name || 'Operador de Planta',
                 created_at: w.created_at
             };
         });
+
+        for (const sw of shellShrinkageLogs) {
+            const qty = parseFloat(sw.quantity_lbs || 0);
+            totalWasteLbs += qty;
+            shellEggShrinkageLbs += qty;
+            shellEggShrinkageBoxes += parseInt(sw.boxes_count || 0, 10);
+            shellEggShrinkageCartons += parseInt(sw.cartons_count || 0, 10);
+            shellEggShrinkageCostUsd += parseFloat(sw.estimated_cost_usd || 0);
+            byStageMap.huevo_cascara = (byStageMap.huevo_cascara || 0) + qty;
+        }
+
+        const formattedLogs = [...formattedProdLogs, ...shellShrinkageLogs].sort(
+            (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+        );
 
         const byStageList = Object.entries(byStageMap).map(([stage, lbs]) => ({
             stage,
@@ -350,10 +376,17 @@ const getInventoryOverview = async (req, res) => {
                 process_waste_lbs: Math.round(processWasteLbs * 100) / 100,
                 packaging_waste_lbs: Math.round(packagingWasteLbs * 100) / 100,
                 other_waste_lbs: Math.round(otherWasteLbs * 100) / 100,
-                total_logs_count: wasteLogs.length
+                shell_egg_shrinkage_lbs: Math.round(shellEggShrinkageLbs * 100) / 100,
+                shell_egg_shrinkage_kg: Math.round(shellEggShrinkageLbs * 0.453592 * 100) / 100,
+                shell_egg_shrinkage_boxes: shellEggShrinkageBoxes,
+                shell_egg_shrinkage_cartons: shellEggShrinkageCartons,
+                shell_egg_shrinkage_cost_usd: Math.round(shellEggShrinkageCostUsd * 100) / 100,
+                shell_egg_shrinkage_count: shellShrinkageLogs.length,
+                total_logs_count: formattedLogs.length
             },
             by_stage: byStageList,
             logs: formattedLogs,
+            shell_shrinkage_logs: shellShrinkageLogs,
             batch_wastes: batchWastes.map(b => {
                 const inputLbs = parseFloat(b.input_weight_lbs || 0);
                 const shellLbs = parseFloat(b.waste_shell_lbs || 0);

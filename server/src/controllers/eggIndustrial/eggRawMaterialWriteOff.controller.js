@@ -9,12 +9,36 @@ const getTarimaWriteOffs = async (req, res) => {
     }
 };
 
+const getTarimaWriteOffMeta = async (req, res) => {
+    try {
+        const meta = await writeOffService.getWriteOffMetadata(req.company_id);
+        res.json(meta);
+    } catch (error) {
+        res.status(error.status || 500).json({ message: error.message || 'Error al obtener configuración de bajas y contenedores.' });
+    }
+};
+
 const searchTarimaWriteOffInvoices = async (req, res) => {
     try {
         const invoices = await writeOffService.searchAvailableInvoices(req.company_id, req.query);
         res.json({ data: invoices });
     } catch (error) {
         res.status(error.status || 500).json({ message: error.message || 'Error al buscar facturas disponibles.' });
+    }
+};
+
+const uploadTarimaWriteOffEvidence = async (req, res) => {
+    try {
+        if (!req.file) {
+            return res.status(400).json({ message: 'Debe adjuntar una imagen o PDF como evidencia.' });
+        }
+        res.status(201).json({
+            url: `/uploads/${req.file.filename}`,
+            filename: req.file.filename,
+            originalname: req.file.originalname
+        });
+    } catch (error) {
+        res.status(error.status || 500).json({ message: error.message || 'Error al subir evidencia de merma.' });
     }
 };
 
@@ -44,7 +68,9 @@ const revertTarimaWriteOff = async (req, res) => {
 
 module.exports = {
     getTarimaWriteOffs,
+    getTarimaWriteOffMeta,
     searchTarimaWriteOffInvoices,
+    uploadTarimaWriteOffEvidence,
     createTarimaWriteOff,
     revertTarimaWriteOff
 };

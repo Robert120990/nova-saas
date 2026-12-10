@@ -7,9 +7,11 @@ export default function TarimaPickerSection({
     tarimaFilter,
     setTarimaFilter,
     onToggleTarima,
+    onSelectFullTarima,
     onSelectAllVisible,
     onClearSelection,
-    onUpdateTarimaField
+    onUpdateTarimaField,
+    showCartons = false
 }) {
     const selectedCount = Object.keys(selectedTarimas).length;
 
@@ -17,7 +19,7 @@ export default function TarimaPickerSection({
         <div className="space-y-2.5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                    3. Seleccione Tarimas a Dar de Baja ({selectedCount} seleccionadas)
+                    3. Seleccione Tarimas ({selectedCount} seleccionadas)
                 </label>
                 <div className="flex items-center gap-2 flex-wrap">
                     <div className="relative">
@@ -63,7 +65,9 @@ export default function TarimaPickerSection({
                                 key={t.tarima_number}
                                 className={`rounded-xl border p-3 transition-all ${
                                     isChecked
-                                        ? 'bg-indigo-50/70 border-indigo-400 ring-1 ring-indigo-400/30'
+                                        ? showCartons
+                                            ? 'bg-rose-50/70 border-rose-400 ring-1 ring-rose-400/30'
+                                            : 'bg-indigo-50/70 border-indigo-400 ring-1 ring-indigo-400/30'
                                         : 'bg-white border-slate-200 hover:border-slate-300'
                                 }`}
                             >
@@ -74,7 +78,7 @@ export default function TarimaPickerSection({
                                 >
                                     <div className="flex items-center gap-2 min-w-0">
                                         {isChecked ? (
-                                            <CheckSquare size={17} className="text-indigo-600 shrink-0" />
+                                            <CheckSquare size={17} className={showCartons ? 'text-rose-600 shrink-0' : 'text-indigo-600 shrink-0'} />
                                         ) : (
                                             <Square size={17} className="text-slate-300 shrink-0" />
                                         )}
@@ -98,34 +102,60 @@ export default function TarimaPickerSection({
                                 </div>
 
                                 {isChecked && (
-                                    <div className="mt-2.5 pt-2 border-t border-indigo-200/70 grid grid-cols-2 gap-2">
-                                        <div>
-                                            <label className="block text-[9px] font-bold text-indigo-700 uppercase">
-                                                Cajas Baja
-                                            </label>
-                                            <input
-                                                type="number"
-                                                min="0"
-                                                max={t.available_boxes}
-                                                value={sel.boxes_count}
-                                                onChange={(e) => onUpdateTarimaField(t, 'boxes_count', e.target.value)}
-                                                className="w-full mt-0.5 px-2 py-1 bg-white border border-indigo-200 rounded-lg text-xs font-bold text-slate-900 outline-none focus:border-indigo-500"
-                                            />
+                                    <div className="mt-2.5 pt-2 border-t border-slate-200/80 space-y-1.5">
+                                        <div className={`grid ${showCartons ? 'grid-cols-3' : 'grid-cols-2'} gap-1.5`}>
+                                            <div>
+                                                <label className="block text-[9px] font-bold text-slate-600 uppercase">
+                                                    Cajas
+                                                </label>
+                                                <input
+                                                    type="number"
+                                                    min="0"
+                                                    max={t.available_boxes}
+                                                    value={sel.boxes_count}
+                                                    onChange={(e) => onUpdateTarimaField(t, 'boxes_count', e.target.value)}
+                                                    className="w-full mt-0.5 px-2 py-1 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900 outline-none focus:border-indigo-500"
+                                                />
+                                            </div>
+                                            {showCartons && (
+                                                <div>
+                                                    <label className="block text-[9px] font-bold text-rose-700 uppercase" title="Cartones de 30 huevos (12 cartones = 1 caja)">
+                                                        Cart. (30u)
+                                                    </label>
+                                                    <input
+                                                        type="number"
+                                                        min="0"
+                                                        max={11}
+                                                        value={sel.cartons_count ?? 0}
+                                                        onChange={(e) => onUpdateTarimaField(t, 'cartons_count', e.target.value)}
+                                                        className="w-full mt-0.5 px-2 py-1 bg-white border border-rose-300 rounded-lg text-xs font-bold text-slate-900 outline-none focus:border-rose-500"
+                                                    />
+                                                </div>
+                                            )}
+                                            <div>
+                                                <label className="block text-[9px] font-bold text-slate-600 uppercase">
+                                                    Lbs
+                                                </label>
+                                                <input
+                                                    type="number"
+                                                    step="0.01"
+                                                    min="0"
+                                                    max={t.available_lbs}
+                                                    value={sel.quantity_lbs}
+                                                    onChange={(e) => onUpdateTarimaField(t, 'quantity_lbs', e.target.value)}
+                                                    className="w-full mt-0.5 px-2 py-1 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900 outline-none focus:border-indigo-500"
+                                                />
+                                            </div>
                                         </div>
-                                        <div>
-                                            <label className="block text-[9px] font-bold text-indigo-700 uppercase">
-                                                Lbs Baja
-                                            </label>
-                                            <input
-                                                type="number"
-                                                step="0.01"
-                                                min="0"
-                                                max={t.available_lbs}
-                                                value={sel.quantity_lbs}
-                                                onChange={(e) => onUpdateTarimaField(t, 'quantity_lbs', e.target.value)}
-                                                className="w-full mt-0.5 px-2 py-1 bg-white border border-indigo-200 rounded-lg text-xs font-bold text-slate-900 outline-none focus:border-indigo-500"
-                                            />
-                                        </div>
+                                        {showCartons && onSelectFullTarima && (sel.boxes_count !== t.available_boxes) && (
+                                            <button
+                                                type="button"
+                                                onClick={() => onSelectFullTarima(t)}
+                                                className="w-full py-0.5 text-[10px] font-bold text-rose-700 hover:bg-rose-100 rounded-md transition-colors"
+                                            >
+                                                Usar tarima completa ({t.available_boxes} cjs)
+                                            </button>
+                                        )}
                                     </div>
                                 )}
                             </div>

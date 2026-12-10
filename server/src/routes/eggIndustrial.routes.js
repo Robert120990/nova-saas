@@ -89,6 +89,7 @@ router.get('/costs', permit('manage_industrial_costs'), eggController.getIndustr
 router.post('/costs', permit('manage_industrial_costs'), eggController.createIndustrialCosts);
 router.get('/costs/system-sources', permit('manage_industrial_costs'), eggController.getCostsSystemSources);
 router.post('/costs/sync-system-sources', permit('manage_industrial_costs'), eggController.syncCostsSystemSources);
+router.post('/costs/recalculate', permit('manage_industrial_costs', 'manage_industrial_costeo_libra'), eggController.recalculateAllBatchCosts);
 
 // 10. Forecasting
 router.get('/forecast', permit('manage_industrial_costs', 'manage_production_calendar', 'manage_production', 'manage_egg_dispatch'), eggController.getForecasting);
@@ -307,9 +308,12 @@ router.put('/supplies/:id', suppliesPermits, eggSuppliesController.saveSupplyIte
 router.delete('/supplies/:id', suppliesPermits, eggSuppliesController.deleteSupplyItem);
 
 // 29. Vinculación de Facturas y Baja de Tarimas de Materia Prima (No Producción)
+const uploadEvidence = require('../config/upload');
 const tarimaWriteOffPermits = permit('manage_egg_tarima_writeoffs', 'manage_mp_reception', 'manage_production', 'view_egg_inventory');
 router.get('/tarima-writeoffs', tarimaWriteOffPermits, eggController.getTarimaWriteOffs);
+router.get('/tarima-writeoffs/meta', tarimaWriteOffPermits, eggController.getTarimaWriteOffMeta);
 router.get('/tarima-writeoffs/invoices', tarimaWriteOffPermits, eggController.searchTarimaWriteOffInvoices);
+router.post('/tarima-writeoffs/upload-evidence', permit('manage_egg_tarima_writeoffs', 'manage_mp_reception'), uploadEvidence.single('evidence'), eggController.uploadTarimaWriteOffEvidence);
 router.post('/tarima-writeoffs', permit('manage_egg_tarima_writeoffs', 'manage_mp_reception'), eggController.createTarimaWriteOff);
 router.put('/tarima-writeoffs/:id/revert', permit('manage_egg_tarima_writeoffs', 'manage_mp_reception'), eggController.revertTarimaWriteOff);
 

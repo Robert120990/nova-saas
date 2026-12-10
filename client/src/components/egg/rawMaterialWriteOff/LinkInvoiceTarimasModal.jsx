@@ -1,13 +1,24 @@
-import { useState, useEffect, useMemo } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { useQuery, useMutation } from '@tanstack/react-query';
 import axios from 'axios';
 import { toast } from 'sonner';
 import { X, Layers, AlertCircle, Send } from 'lucide-react';
+import Money from '../../ui/Money';
 import InvoicePickerSection from './InvoicePickerSection';
+import ShrinkageDetailsSection from './ShrinkageDetailsSection';
 import TarimaPickerSection from './TarimaPickerSection';
-import { REASON_OPTIONS, formatLbs, lbsToKg } from './constants';
+import { REASON_OPTIONS, CARTONS_PER_BOX, formatLbs, lbsToKg } from './constants';
 import { getApiErrorMessage } from '../../../utils/apiUtils';
 import { formatDate } from '../../../utils/dateUtils';
+
+function calcProportionalLbs(tarima, boxes, cartons) {
+    const b = Math.max(0, parseInt(boxes, 10) || 0);
+    const c = Math.max(0, parseInt(cartons, 10) || 0);
+    if (b === tarima.available_boxes && c === 0) return tarima.available_lbs;
+    const avgPerBox = tarima.available_boxes > 0 ? tarima.available_lbs / tarima.available_boxes : 46;
+    const equivBoxes = b + c / CARTONS_PER_BOX;
+    return Math.min(tarima.available_lbs, Math.round(avgPerBox * equivBoxes * 100) / 100);
+}
 
 export default function LinkInvoiceTarimasModal({
     open,
@@ -15,9 +26,15 @@ export default function LinkInvoiceTarimasModal({
     onSuccess,
     lots = [],
     initialLot = null,
-    initialTarimaNumber = null
+    initialTarimaNumber = null,
+    initialReasonType = 'venta_factura'
 }) {
     const [reasonType, setReasonType] = useState('venta_factura');
+    const [wasteSubtype, setWasteSubtype] = useState('averia_contenedor');
+    const [containerLocation, setContainerLocation] = useState('');
+    const [unitCostPerLb, setUnitCostPerLb] = useState('');
+    const [referenceDoc, setReferenceDoc] = useState('');
+    const [evidenceUrl, setEvidenceUrl] = useState('');
     const [invoiceMode, setInvoiceMode] = useState('system');
     const [selectedInvoice, setSelectedInvoice] = useState(null);
     const [manualInvoice, setManualInvoice] = useState({ invoice_number: '', customer_name: '' });
@@ -25,6 +42,15 @@ export default function LinkInvoiceTarimasModal({
     const [tarimaFilter, setTarimaFilter] = useState('');
     const [selectedTarimas, setSelectedTarimas] = useState({});
     const [notes, setNotes] = useState('');
+    const costPrefilledRef = useRef(false);
+    const wasOpenRef = useRef(false);
+
+    const { data: meta = {} } = useQuery({
+        queryKey: ['egg-tarima-writeoff-meta'],
+        queryFn: async () => (await axios.get('/api/egg-industrial/tarima-writeoffs/meta')).data || {},
+        enabled: open,
+        staleTime: 5 * 60 * 1000
+    });
 
     const availableLots = useMemo(() => {
         const list = Array.isArray(lots) ? lots : [];
@@ -34,8 +60,21 @@ export default function LinkInvoiceTarimasModal({
     }, [lots]);
 
     useEffect(() => {
-        if (!open) return;
-        setReasonType('venta_factura');
+        if (!open) {
+            wasOpenRef.current = false;
+            costPrefilledRef.current = false;
+            return;
+        }
+        if (wasOpenRef.current) return;
+        wasOpenRef.current = true;
+
+        const startReason = initialReasonType || 'venta_factura';
+        setReasonType(startReason);
+        setWasteSubtype('averia_contenedor');
+        setContainerLocation('');
+        setUnitCostPerLb('');
+        setReferenceDoc('');
+        setEvidenceUrl('');
         setInvoiceMode('system');
         setSelectedInvoice(null);
         setManualInvoice({ invoice_number: '', customer_name: '' });
@@ -49,11 +88,17 @@ export default function LinkInvoiceTarimasModal({
                 const list = Array.isArray(defaultLot.tarimas_available) ? defaultLot.tarimas_available : [];
                 const target = list.find((t) => Number(t.tarima_number) === Number(initialTarimaNumber) && !t.is_depleted);
                 if (target) {
+                    const isMerma = startReason === 'merma_dano';
+                    const initBoxes = isMerma ? Math.min(1, target.available_boxes) : target.available_boxes;
+                    const initLbs = target.available_boxes > 0
+                        ? calcProportionalLbs(target, initBoxes, 0)
+                        : target.available_lbs;
                     setSelectedTarimas({
                         [target.tarima_number]: {
                             tarima_number: target.tarima_number,
-                            boxes_count: target.available_boxes,
-                            quantity_lbs: target.available_lbs
+                            boxes_count: initBoxes,
+                            cartons_count: 0,
+                            quantity_lbs: initLbs
                         }
                     });
                     return;
@@ -63,7 +108,14 @@ export default function LinkInvoiceTarimasModal({
             setSelectedLotId('');
         }
         setSelectedTarimas({});
-    }, [open, initialLot, initialTarimaNumber, availableLots]);
+    }, [open, initialLot, initialTarimaNumber, initialReasonType, availableLots]);
+
+    useEffect(() => {
+        if (open && !costPrefilledRef.current && meta.default_cost_per_lb > 0) {
+            costPrefilledRef.current = true;
+            setUnitCostPerLb(String(meta.default_cost_per_lb));
+        }
+    }, [open, meta.default_cost_per_lb]);
 
     const currentLot = useMemo(
         () => availableLots.find((l) => String(l.id) === String(selectedLotId)) || null,
@@ -84,26 +136,37 @@ export default function LinkInvoiceTarimasModal({
         });
     }, [currentLot, tarimaFilter]);
 
-    const handleLotChange = (nextLotId) => {
-        setSelectedLotId(nextLotId);
-        setSelectedTarimas({});
-        setTarimaFilter('');
-    };
-
     const toggleTarima = (t) => {
         setSelectedTarimas((prev) => {
             const next = { ...prev };
             if (next[t.tarima_number]) {
                 delete next[t.tarima_number];
             } else {
+                const initBoxes = reasonType === 'merma_dano' ? Math.min(1, t.available_boxes) : t.available_boxes;
+                const initLbs = t.available_boxes > 0
+                    ? calcProportionalLbs(t, initBoxes, 0)
+                    : t.available_lbs;
                 next[t.tarima_number] = {
                     tarima_number: t.tarima_number,
-                    boxes_count: t.available_boxes,
-                    quantity_lbs: t.available_lbs
+                    boxes_count: initBoxes,
+                    cartons_count: 0,
+                    quantity_lbs: initLbs
                 };
             }
             return next;
         });
+    };
+
+    const selectFullTarima = (t) => {
+        setSelectedTarimas((prev) => ({
+            ...prev,
+            [t.tarima_number]: {
+                tarima_number: t.tarima_number,
+                boxes_count: t.available_boxes,
+                cartons_count: 0,
+                quantity_lbs: t.available_lbs
+            }
+        }));
     };
 
     const selectAllVisible = () => {
@@ -112,6 +175,7 @@ export default function LinkInvoiceTarimasModal({
             next[t.tarima_number] = {
                 tarima_number: t.tarima_number,
                 boxes_count: t.available_boxes,
+                cartons_count: 0,
                 quantity_lbs: t.available_lbs
             };
         });
@@ -125,15 +189,30 @@ export default function LinkInvoiceTarimasModal({
             if (!existing) return prev;
             if (field === 'boxes_count') {
                 const boxes = numVal === '' ? '' : Math.max(0, Math.min(t.available_boxes, Math.floor(numVal)));
-                let computedLbs = existing.quantity_lbs;
-                if (boxes !== '' && t.available_boxes > 0) {
-                    computedLbs = boxes === t.available_boxes
-                        ? t.available_lbs
-                        : Math.round(((t.available_lbs / t.available_boxes) * boxes) * 100) / 100;
-                }
+                const cartons = boxes === t.available_boxes ? 0 : (existing.cartons_count || 0);
                 return {
                     ...prev,
-                    [t.tarima_number]: { ...existing, boxes_count: boxes, quantity_lbs: computedLbs }
+                    [t.tarima_number]: {
+                        ...existing,
+                        boxes_count: boxes,
+                        cartons_count: cartons,
+                        quantity_lbs: boxes === '' && cartons === 0 ? 0 : calcProportionalLbs(t, boxes, cartons)
+                    }
+                };
+            }
+            if (field === 'cartons_count') {
+                const cartons = numVal === '' ? '' : Math.max(0, Math.min(CARTONS_PER_BOX - 1, Math.floor(numVal)));
+                const curBoxes = existing.boxes_count === t.available_boxes && cartons > 0
+                    ? Math.max(0, t.available_boxes - 1)
+                    : existing.boxes_count;
+                return {
+                    ...prev,
+                    [t.tarima_number]: {
+                        ...existing,
+                        boxes_count: curBoxes,
+                        cartons_count: cartons,
+                        quantity_lbs: calcProportionalLbs(t, curBoxes, cartons)
+                    }
                 };
             }
             const lbs = numVal === '' ? '' : Math.max(0, Math.min(t.available_lbs, numVal));
@@ -151,58 +230,50 @@ export default function LinkInvoiceTarimasModal({
             (acc, t) => ({
                 tarimas: acc.tarimas + 1,
                 boxes: acc.boxes + (parseInt(t.boxes_count, 10) || 0),
+                cartons: acc.cartons + (parseInt(t.cartons_count, 10) || 0),
                 lbs: Math.round((acc.lbs + (parseFloat(t.quantity_lbs) || 0)) * 100) / 100
             }),
-            { tarimas: 0, boxes: 0, lbs: 0 }
+            { tarimas: 0, boxes: 0, cartons: 0, lbs: 0 }
         );
     }, [selectedList]);
 
+    const estimatedCostUsd = Math.round(totals.lbs * (parseFloat(unitCostPerLb) || 0) * 100) / 100;
+
     const createMutation = useMutation({
-        mutationFn: async (payload) => {
-            const res = await axios.post('/api/egg-industrial/tarima-writeoffs', payload);
-            return res.data;
-        },
+        mutationFn: async (payload) => (await axios.post('/api/egg-industrial/tarima-writeoffs', payload)).data,
         onSuccess: (data) => {
+            const cartonTxt = data.cartons_count > 0 ? ` + ${data.cartons_count} cart.` : '';
             toast.success(
-                `Baja registrada: ${data.tarimas_count} tarima(s) (${data.boxes_count} cajas / ${formatLbs(data.quantity_lbs)} lbs).`
+                `Movimiento registrado: ${data.tarimas_count} tarima(s) (${data.boxes_count} cajas${cartonTxt} / ${formatLbs(data.quantity_lbs)} lbs).`
             );
             onSuccess?.(data);
             onClose();
         },
-        onError: (err) => {
-            toast.error(getApiErrorMessage(err, 'No se pudo registrar la baja de tarimas.'));
-        }
+        onError: (err) => toast.error(getApiErrorMessage(err, 'No se pudo registrar la baja de tarimas.'))
     });
 
     const handleSubmit = (e) => {
         e.preventDefault();
-        if (!currentLot) {
-            toast.error('Seleccione un lote de huevo con existencias.');
-            return;
-        }
-        if (selectedList.length === 0) {
-            toast.error('Seleccione al menos una tarima para dar de baja.');
-            return;
-        }
+        if (!currentLot) return toast.error('Seleccione un lote de huevo con existencias.');
+        if (selectedList.length === 0) return toast.error('Seleccione al menos una tarima.');
         if (reasonType === 'venta_factura') {
-            if (invoiceMode === 'system' && !selectedInvoice) {
-                toast.error('Seleccione una factura del sistema o cambie a Referencia Manual.');
-                return;
-            }
-            if (invoiceMode === 'manual' && !manualInvoice.invoice_number.trim()) {
-                toast.error('Ingrese el número de factura o DTE.');
-                return;
-            }
+            if (invoiceMode === 'system' && !selectedInvoice) return toast.error('Seleccione una factura del sistema o cambie a Referencia Manual.');
+            if (invoiceMode === 'manual' && !manualInvoice.invoice_number.trim()) return toast.error('Ingrese el número de factura o DTE.');
         }
 
-        const payload = {
+        const isMerma = reasonType === 'merma_dano';
+        createMutation.mutate({
             raw_material_id: currentLot.id,
             reason_type: reasonType,
+            waste_subtype: isMerma ? wasteSubtype : null,
+            container_location: isMerma ? (containerLocation || null) : null,
+            unit_cost_per_lb: isMerma && unitCostPerLb !== '' ? parseFloat(unitCostPerLb) : undefined,
+            evidence_url: isMerma ? (evidenceUrl || null) : null,
             sale_id: reasonType === 'venta_factura' && invoiceMode === 'system' ? selectedInvoice?.id : null,
             invoice_number:
                 reasonType === 'venta_factura' && invoiceMode === 'manual'
                     ? manualInvoice.invoice_number.trim()
-                    : undefined,
+                    : (isMerma && referenceDoc.trim() ? referenceDoc.trim() : undefined),
             customer_name:
                 reasonType === 'venta_factura' && invoiceMode === 'manual'
                     ? manualInvoice.customer_name.trim() || null
@@ -210,15 +281,16 @@ export default function LinkInvoiceTarimasModal({
             tarimas: selectedList.map((t) => ({
                 tarima_number: t.tarima_number,
                 boxes_count: parseInt(t.boxes_count, 10) || 0,
+                cartons_count: isMerma ? (parseInt(t.cartons_count, 10) || 0) : 0,
                 quantity_lbs: parseFloat(t.quantity_lbs) || 0
             })),
             notes: notes.trim() || null
-        };
-
-        createMutation.mutate(payload);
+        });
     };
 
     if (!open) return null;
+
+    const isMerma = reasonType === 'merma_dano';
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
@@ -226,33 +298,28 @@ export default function LinkInvoiceTarimasModal({
                 onSubmit={handleSubmit}
                 className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[93vh] flex flex-col overflow-hidden"
             >
-                {/* Header */}
                 <div className="px-4 sm:px-6 py-4 border-b border-slate-100 bg-slate-50/80 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
-                        <div className="p-2.5 bg-indigo-100 text-indigo-700 rounded-xl shrink-0">
+                        <div className={`p-2.5 rounded-xl shrink-0 ${isMerma ? 'bg-rose-100 text-rose-700' : 'bg-indigo-100 text-indigo-700'}`}>
                             <Layers size={20} />
                         </div>
                         <div className="min-w-0">
                             <h2 className="text-base sm:text-lg font-black text-slate-900 truncate">
-                                Vincular Factura y Dar de Baja Tarimas
+                                {isMerma ? 'Registrar Merma de Huevo en Cáscara' : 'Vincular Factura y Dar de Baja Tarimas'}
                             </h2>
                             <p className="text-xs text-slate-500 font-medium">
-                                Descuenta tarimas no utilizadas en producción del inventario de materia prima
+                                {isMerma
+                                    ? 'Descuenta cajas, cartones (30 u.) o libras dañadas en contenedor, bodega o venta y consolida en Reporte de Mermas'
+                                    : 'Descuenta tarimas no utilizadas en producción del inventario de materia prima'}
                             </p>
                         </div>
                     </div>
-                    <button
-                        type="button"
-                        onClick={onClose}
-                        className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 rounded-xl transition-colors"
-                    >
+                    <button type="button" onClick={onClose} className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 rounded-xl transition-colors">
                         <X size={18} />
                     </button>
                 </div>
 
-                {/* Body */}
                 <div className="p-4 sm:p-6 overflow-y-auto flex-1 space-y-5">
-                    {/* 1. Motivo */}
                     <div>
                         <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-2">
                             1. Tipo de Baja / Movimiento
@@ -265,7 +332,9 @@ export default function LinkInvoiceTarimasModal({
                                     onClick={() => setReasonType(opt.value)}
                                     className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
                                         reasonType === opt.value
-                                            ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                                            ? opt.value === 'merma_dano'
+                                                ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
+                                                : 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
                                             : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
                                     }`}
                                 >
@@ -275,7 +344,6 @@ export default function LinkInvoiceTarimasModal({
                         </div>
                     </div>
 
-                    {/* 2. Factura */}
                     {reasonType === 'venta_factura' && (
                         <InvoicePickerSection
                             mode={invoiceMode}
@@ -287,10 +355,26 @@ export default function LinkInvoiceTarimasModal({
                         />
                     )}
 
-                    {/* 3. Lote de Huevo */}
+                    {isMerma && (
+                        <ShrinkageDetailsSection
+                            wasteSubtype={wasteSubtype}
+                            setWasteSubtype={setWasteSubtype}
+                            containerLocation={containerLocation}
+                            setContainerLocation={setContainerLocation}
+                            unitCostPerLb={unitCostPerLb}
+                            setUnitCostPerLb={setUnitCostPerLb}
+                            referenceDoc={referenceDoc}
+                            setReferenceDoc={setReferenceDoc}
+                            evidenceUrl={evidenceUrl}
+                            setEvidenceUrl={setEvidenceUrl}
+                            totalLbs={totals.lbs}
+                            meta={meta}
+                        />
+                    )}
+
                     <div>
                         <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
-                            {reasonType === 'venta_factura' ? '2.' : '2.'} Lote de Huevo (Materia Prima)
+                            2. Lote de Huevo (Materia Prima)
                         </label>
                         {availableLots.length === 0 ? (
                             <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold flex items-center gap-2">
@@ -299,7 +383,7 @@ export default function LinkInvoiceTarimasModal({
                         ) : (
                             <select
                                 value={selectedLotId}
-                                onChange={(e) => handleLotChange(e.target.value)}
+                                onChange={(e) => { setSelectedLotId(e.target.value); setSelectedTarimas({}); setTarimaFilter(''); }}
                                 className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-[13px] font-semibold text-slate-800 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none"
                             >
                                 {availableLots.map((lot) => (
@@ -311,7 +395,6 @@ export default function LinkInvoiceTarimasModal({
                         )}
                     </div>
 
-                    {/* 4. Selección de Tarimas */}
                     {currentLot && (
                         <TarimaPickerSection
                             availTarimas={availTarimas}
@@ -319,55 +402,58 @@ export default function LinkInvoiceTarimasModal({
                             tarimaFilter={tarimaFilter}
                             setTarimaFilter={setTarimaFilter}
                             onToggleTarima={toggleTarima}
+                            onSelectFullTarima={selectFullTarima}
                             onSelectAllVisible={selectAllVisible}
                             onClearSelection={() => setSelectedTarimas({})}
                             onUpdateTarimaField={updateTarimaField}
+                            showCartons={isMerma}
                         />
                     )}
 
-                    {/* 5. Observaciones */}
                     <div>
                         <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                            Observaciones / Comentario (Opcional)
+                            Observaciones / Detalle del Incidente (Opcional)
                         </label>
                         <textarea
                             rows={2}
                             value={notes}
                             onChange={(e) => setNotes(e.target.value)}
-                            placeholder="Ej. Venta directa en cáscara retirada por cliente / entrega en bodega..."
+                            placeholder={isMerma ? 'Ej. Se quebraron 4 cartones al mover tarima en contenedor #3...' : 'Ej. Venta directa en cáscara retirada por cliente...'}
                             className="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-[13px] font-medium focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none resize-none"
                         />
                     </div>
                 </div>
 
-                {/* Sticky Footer */}
                 <div className="px-4 sm:px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 flex-wrap text-xs">
-                        <span className="px-2.5 py-1 rounded-lg bg-indigo-100 text-indigo-800 font-black">
+                    <div className="flex items-center gap-2.5 flex-wrap text-xs">
+                        <span className={`px-2.5 py-1 rounded-lg font-black ${isMerma ? 'bg-rose-100 text-rose-800' : 'bg-indigo-100 text-indigo-800'}`}>
                             {totals.tarimas} tarima(s)
                         </span>
                         <span className="font-bold text-slate-700">
-                            {totals.boxes.toLocaleString('en-US')} cajas
+                            {totals.boxes.toLocaleString('en-US')} cjs{totals.cartons > 0 ? ` + ${totals.cartons} cart.` : ''}
                         </span>
                         <span className="font-bold text-slate-700">
                             {formatLbs(totals.lbs)} Lbs <span className="text-slate-400 font-medium">({lbsToKg(totals.lbs)} Kg)</span>
                         </span>
+                        {isMerma && estimatedCostUsd > 0 && (
+                            <span className="px-2 py-0.5 rounded-lg bg-white border border-rose-200 font-black text-rose-700">
+                                <Money value={estimatedCostUsd} />
+                            </span>
+                        )}
                     </div>
                     <div className="flex items-center justify-end gap-2">
-                        <button
-                            type="button"
-                            onClick={onClose}
-                            className="px-4 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold transition-colors"
-                        >
+                        <button type="button" onClick={onClose} className="px-4 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold transition-colors">
                             Cancelar
                         </button>
                         <button
                             type="submit"
                             disabled={createMutation.isPending || selectedList.length === 0}
-                            className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm transition-all inline-flex items-center gap-1.5"
+                            className={`px-4 py-2 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm transition-all inline-flex items-center gap-1.5 ${
+                                isMerma ? 'bg-rose-600 hover:bg-rose-700' : 'bg-indigo-600 hover:bg-indigo-700'
+                            }`}
                         >
                             <Send size={14} />
-                            {createMutation.isPending ? 'Registrando...' : 'Confirmar Baja de Tarimas'}
+                            {createMutation.isPending ? 'Registrando...' : isMerma ? 'Confirmar Merma Cáscara' : 'Confirmar Baja de Tarimas'}
                         </button>
                     </div>
                 </div>

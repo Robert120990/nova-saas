@@ -1,11 +1,38 @@
 const pool = require('../../config/db');
+const { getRealRawEggMetrics } = require('./eggCostsSync.service');
+const { recalculateBatchesForRawMaterial } = require('./batchCosting.service');
 
 const VALID_REASONS = new Set(['venta_factura', 'merma_dano', 'donacion', 'ajuste_inventario', 'otro']);
+const CARTONS_PER_BOX = 12;
+
+const WASTE_SUBTYPE_LABELS = {
+    averia_contenedor: 'Avería en Contenedor / Frío',
+    mal_manejo_bodega: 'Mal Manejo en Bodega / Estiba',
+    averia_venta_despacho: 'Avería en Carga / Venta / Despacho',
+    mal_manejo_preproceso: 'Mal Manejo Pre-Proceso / Traslado',
+    vencimiento_calidad: 'Vencimiento / Deterioro de Calidad',
+    defecto_proveedor: 'Defecto de Origen (Proveedor)',
+    otro_dano: 'Otro Daño / Quebrado'
+};
+
+const VALID_WASTE_SUBTYPES = new Set(Object.keys(WASTE_SUBTYPE_LABELS));
+
+const STANDARD_LOCATIONS = [
+    'Bodega Abajo',
+    'Bodega Arriba',
+    'Área de Carga / Despacho',
+    'Área de Pre-Quebraje',
+    'Recepción / Andén'
+];
 
 let schemaReadyPromise = null;
 
 function round2(val) {
     return Math.round((Number(val) || 0) * 100) / 100;
+}
+
+function round4(val) {
+    return Math.round((Number(val) || 0) * 10000) / 10000;
 }
 
 function parseJsonSafe(val, fallback = []) {
@@ -40,11 +67,17 @@ async function ensureWriteOffSchema() {
                 customer_id INT NULL,
                 customer_name VARCHAR(200) NULL,
                 reason_type ENUM('venta_factura', 'merma_dano', 'donacion', 'ajuste_inventario', 'otro') NOT NULL DEFAULT 'venta_factura',
+                waste_subtype VARCHAR(60) NULL,
                 tarimas_json JSON NOT NULL,
                 tarimas_count INT NOT NULL DEFAULT 0,
                 boxes_count INT NOT NULL DEFAULT 0,
+                cartons_count INT NOT NULL DEFAULT 0,
                 quantity_lbs DECIMAL(14, 2) NOT NULL DEFAULT 0.00,
+                unit_cost_per_lb DECIMAL(12, 4) NOT NULL DEFAULT 0.0000,
+                estimated_cost_usd DECIMAL(14, 2) NOT NULL DEFAULT 0.00,
                 notes TEXT NULL,
+                container_location VARCHAR(100) NULL,
+                evidence_url VARCHAR(500) NULL,
                 status ENUM('activo', 'revertido') NOT NULL DEFAULT 'activo',
                 created_by INT NULL,
                 operator_name VARCHAR(150) NULL,
@@ -193,7 +226,8 @@ async function computeLotTarimaAvailability(conn, companyId, rm) {
         const wo = woByTarima[tarimaNum] || { boxes: 0, lbs: 0, refs: [] };
         const availBoxes = Math.max(0, origBoxes - prod.boxes - wo.boxes);
         const availLbs = Math.max(0, round2(origLbs - prod.lbs - wo.lbs));
-        const isDepleted = (availBoxes <= 0 && availLbs <= 0.01) || parseFloat(rm.stock_lbs || 0) <= 0.01;
+        const isDepleted = (origLbs > 0 ? availLbs <= 0.01 : availBoxes <= 0) || parseFloat(rm.stock_lbs || 0) <= 0.01;
+        const effectiveAvailBoxes = isDepleted ? 0 : availBoxes;
 
         return {
             tarima_number: tarimaNum,
@@ -203,7 +237,7 @@ async function computeLotTarimaAvailability(conn, companyId, rm) {
             prod_lbs: prod.lbs,
             writeoff_boxes: wo.boxes,
             writeoff_lbs: wo.lbs,
-            available_boxes: availBoxes,
+            available_boxes: effectiveAvailBoxes,
             available_lbs: availLbs,
             barcode: `TAR-${lotCode}-${String(tarimaNum).padStart(2, '0')}`,
             storage_location: t.storage_location || rm.storage_location || 'abajo',
@@ -316,6 +350,164 @@ async function searchAvailableInvoices(companyId, query = {}) {
 }
 
 /**
+ * Obtiene catálogos auxiliares para bajas/mermas: contenedores físicos y costo referencial de huevo en cáscara.
+ */
+async function getWriteOffMetadata(companyId) {
+    let containers = [];
+    try {
+        const [rows] = await pool.query(
+            `SELECT id, container_number, code, name, is_active_power
+             FROM egg_storage_containers
+             WHERE company_id = ?
+             ORDER BY container_number ASC`,
+            [companyId]
+        );
+        containers = rows.map((c) => ({
+            id: c.id,
+            code: c.code || `CONT-${String(c.container_number).padStart(2, '0')}`,
+            name: c.name || `Contenedor #${c.container_number}`,
+            label: `${c.code || `CONT-${String(c.container_number).padStart(2, '0')}`} — ${c.name || `Contenedor #${c.container_number}`}`,
+            is_active_power: Boolean(c.is_active_power)
+        }));
+    } catch {
+        containers = [];
+    }
+
+    let defaultBoxCost = 0;
+    let avgLbsPerBox = 47.88;
+    try {
+        const rawMetrics = await getRealRawEggMetrics(companyId);
+        defaultBoxCost = parseFloat(rawMetrics?.real_box_cost) || 0;
+        avgLbsPerBox = parseFloat(rawMetrics?.avg_lbs_per_box) || 47.88;
+    } catch { /* fallback */ }
+
+    if (defaultBoxCost <= 0) {
+        try {
+            const [scenRows] = await pool.query(
+                `SELECT base_raw_egg_cost_per_box
+                 FROM egg_costing_scenarios
+                 WHERE company_id = ? AND base_raw_egg_cost_per_box > 0
+                 ORDER BY id DESC LIMIT 1`,
+                [companyId]
+            );
+            if (scenRows.length > 0) {
+                defaultBoxCost = parseFloat(scenRows[0].base_raw_egg_cost_per_box) || 0;
+            }
+        } catch { /* sin escenarios */ }
+    }
+
+    const defaultCostPerLb = defaultBoxCost > 0 && avgLbsPerBox > 0 ? round4(defaultBoxCost / avgLbsPerBox) : 0;
+
+    return {
+        containers,
+        standard_locations: STANDARD_LOCATIONS,
+        waste_subtypes: Object.entries(WASTE_SUBTYPE_LABELS).map(([value, label]) => ({ value, label })),
+        avg_lbs_per_box: round2(avgLbsPerBox),
+        default_box_cost_usd: round2(defaultBoxCost),
+        default_cost_per_lb: defaultCostPerLb
+    };
+}
+
+/**
+ * Obtiene mermas activas de huevo en cáscara para consolidar en Inventario Industrial y Reporte de Mermas.
+ */
+async function getShellEggShrinkageRecords(companyId, filters = {}, conn = pool) {
+    await ensureWriteOffSchema();
+    const { startDate, endDate, wasteSubtype } = filters;
+    const where = ["w.company_id = ?", "w.reason_type = 'merma_dano'", "w.status = 'activo'"];
+    const params = [companyId];
+
+    if (startDate) {
+        where.push('DATE(w.created_at) >= ?');
+        params.push(startDate);
+    }
+    if (endDate) {
+        where.push('DATE(w.created_at) <= ?');
+        params.push(endDate);
+    }
+    if (wasteSubtype && VALID_WASTE_SUBTYPES.has(wasteSubtype)) {
+        where.push('w.waste_subtype = ?');
+        params.push(wasteSubtype);
+    }
+
+    const [rows] = await conn.query(
+        `SELECT
+            w.id,
+            w.raw_material_id,
+            w.waste_subtype,
+            w.invoice_number,
+            w.customer_name,
+            w.tarimas_json,
+            w.tarimas_count,
+            w.boxes_count,
+            w.cartons_count,
+            w.quantity_lbs,
+            w.unit_cost_per_lb,
+            w.estimated_cost_usd,
+            w.container_location,
+            w.evidence_url,
+            w.notes,
+            w.operator_name,
+            w.created_at,
+            rm.provider_lot,
+            rm.egg_type,
+            rm.egg_size,
+            rm.egg_color,
+            COALESCE(p.nombre, p.nombre_comercial, 'Proveedor') AS provider_name
+         FROM egg_raw_material_writeoffs w
+         LEFT JOIN egg_raw_materials rm ON rm.id = w.raw_material_id
+         LEFT JOIN providers p ON p.id = rm.provider_id
+         WHERE ${where.join(' AND ')}
+         ORDER BY w.created_at DESC, w.id DESC`,
+        params
+    );
+
+    return rows.map((r) => {
+        const qtyLbs = round2(r.quantity_lbs);
+        const subtypeKey = r.waste_subtype || 'otro_dano';
+        const subtypeLabel = WASTE_SUBTYPE_LABELS[subtypeKey] || 'Merma / Daño Huevo Cáscara';
+        const parts = [];
+        if (r.container_location) parts.push(`[${r.container_location}]`);
+        if (r.boxes_count > 0 || r.cartons_count > 0) {
+            const qtyPieces = [];
+            if (r.boxes_count > 0) qtyPieces.push(`${r.boxes_count} cjs`);
+            if (r.cartons_count > 0) qtyPieces.push(`${r.cartons_count} cart.`);
+            parts.push(`(${qtyPieces.join(' + ')})`);
+        }
+        if (r.invoice_number) parts.push(`Ref: ${r.invoice_number}`);
+        if (r.notes) parts.push(r.notes);
+
+        return {
+            id: `wo-${r.id}`,
+            writeoff_id: r.id,
+            source: 'huevo_cascara',
+            batch_id: null,
+            raw_material_id: r.raw_material_id,
+            batch_code_display: r.provider_lot || `Lote MP #${r.raw_material_id}`,
+            batch_product_type: `Huevo Cáscara (${r.egg_type || 'Blanco'})`,
+            provider_name: r.provider_name,
+            stage: 'huevo_cascara',
+            waste_type: subtypeKey,
+            waste_subtype: subtypeKey,
+            waste_subtype_label: subtypeLabel,
+            tarimas_count: parseInt(r.tarimas_count, 10) || 0,
+            boxes_count: parseInt(r.boxes_count, 10) || 0,
+            cartons_count: parseInt(r.cartons_count, 10) || 0,
+            quantity_lbs: qtyLbs,
+            quantity_kg: round2(qtyLbs * 0.453592),
+            unit_cost_per_lb: round4(r.unit_cost_per_lb),
+            estimated_cost_usd: round2(r.estimated_cost_usd),
+            container_location: r.container_location || null,
+            evidence_url: r.evidence_url || null,
+            invoice_number: r.invoice_number || null,
+            reason: parts.join(' · ') || subtypeLabel,
+            operator_name: r.operator_name || 'Operador de Bodega',
+            created_at: r.created_at
+        };
+    });
+}
+
+/**
  * Lista paginada del historial de bajas y vinculaciones de facturas con lotes de huevo.
  */
 async function listWriteOffs(companyId, query = {}) {
@@ -323,6 +515,7 @@ async function listWriteOffs(companyId, query = {}) {
     const search = String(query.search || '').trim();
     const status = String(query.status || '').trim();
     const reasonType = String(query.reason_type || '').trim();
+    const wasteSubtype = String(query.waste_subtype || '').trim();
     const rawMaterialId = query.raw_material_id ? parseInt(query.raw_material_id, 10) : null;
     const page = Math.max(parseInt(query.page, 10) || 1, 1);
     const limit = Math.min(Math.max(parseInt(query.limit, 10) || 15, 1), 100);
@@ -339,6 +532,10 @@ async function listWriteOffs(companyId, query = {}) {
         where.push('w.reason_type = ?');
         params.push(reasonType);
     }
+    if (wasteSubtype && VALID_WASTE_SUBTYPES.has(wasteSubtype)) {
+        where.push('w.waste_subtype = ?');
+        params.push(wasteSubtype);
+    }
     if (rawMaterialId) {
         where.push('w.raw_material_id = ?');
         params.push(rawMaterialId);
@@ -349,11 +546,13 @@ async function listWriteOffs(companyId, query = {}) {
             COALESCE(w.invoice_number, '') LIKE ?
             OR COALESCE(w.customer_name, '') LIKE ?
             OR COALESCE(w.notes, '') LIKE ?
+            OR COALESCE(w.container_location, '') LIKE ?
+            OR COALESCE(w.waste_subtype, '') LIKE ?
             OR COALESCE(w.operator_name, '') LIKE ?
             OR COALESCE(rm.provider_lot, '') LIKE ?
             OR COALESCE(p.nombre, '') LIKE ?
         )`);
-        params.push(like, like, like, like, like, like);
+        params.push(like, like, like, like, like, like, like, like);
     }
 
     const whereSql = where.join(' AND ');
@@ -391,9 +590,15 @@ async function listWriteOffs(companyId, query = {}) {
             SUM(CASE WHEN status = 'revertido' THEN 1 ELSE 0 END) AS reverted_writeoffs,
             COALESCE(SUM(CASE WHEN status = 'activo' THEN tarimas_count ELSE 0 END), 0) AS total_tarimas_written_off,
             COALESCE(SUM(CASE WHEN status = 'activo' THEN boxes_count ELSE 0 END), 0) AS total_boxes_written_off,
+            COALESCE(SUM(CASE WHEN status = 'activo' THEN cartons_count ELSE 0 END), 0) AS total_cartons_written_off,
             COALESCE(SUM(CASE WHEN status = 'activo' THEN quantity_lbs ELSE 0 END), 0) AS total_lbs_written_off,
             COUNT(DISTINCT CASE WHEN status = 'activo' AND (sale_id IS NOT NULL OR NULLIF(TRIM(invoice_number), '') IS NOT NULL)
-                THEN COALESCE(CAST(sale_id AS CHAR), invoice_number) END) AS linked_invoices_count
+                THEN COALESCE(CAST(sale_id AS CHAR), invoice_number) END) AS linked_invoices_count,
+            SUM(CASE WHEN status = 'activo' AND reason_type = 'merma_dano' THEN 1 ELSE 0 END) AS merma_writeoffs_count,
+            COALESCE(SUM(CASE WHEN status = 'activo' AND reason_type = 'merma_dano' THEN boxes_count ELSE 0 END), 0) AS merma_boxes,
+            COALESCE(SUM(CASE WHEN status = 'activo' AND reason_type = 'merma_dano' THEN cartons_count ELSE 0 END), 0) AS merma_cartons,
+            COALESCE(SUM(CASE WHEN status = 'activo' AND reason_type = 'merma_dano' THEN quantity_lbs ELSE 0 END), 0) AS merma_lbs,
+            COALESCE(SUM(CASE WHEN status = 'activo' AND reason_type = 'merma_dano' THEN estimated_cost_usd ELSE 0 END), 0) AS merma_estimated_cost_usd
          FROM egg_raw_material_writeoffs
          WHERE company_id = ?`,
         [companyId]
@@ -403,6 +608,11 @@ async function listWriteOffs(companyId, query = {}) {
     return {
         data: rows.map((r) => ({
             ...r,
+            waste_subtype: r.waste_subtype || null,
+            waste_subtype_label: r.waste_subtype ? (WASTE_SUBTYPE_LABELS[r.waste_subtype] || r.waste_subtype) : null,
+            cartons_count: parseInt(r.cartons_count, 10) || 0,
+            unit_cost_per_lb: round4(r.unit_cost_per_lb),
+            estimated_cost_usd: round2(r.estimated_cost_usd),
             invoice_total: round2(r.invoice_total),
             quantity_lbs: round2(r.quantity_lbs),
             quantity_kg: round2((parseFloat(r.quantity_lbs) || 0) * 0.453592),
@@ -417,8 +627,14 @@ async function listWriteOffs(companyId, query = {}) {
             reverted_writeoffs: parseInt(summaryRow?.reverted_writeoffs, 10) || 0,
             total_tarimas_written_off: parseInt(summaryRow?.total_tarimas_written_off, 10) || 0,
             total_boxes_written_off: parseInt(summaryRow?.total_boxes_written_off, 10) || 0,
+            total_cartons_written_off: parseInt(summaryRow?.total_cartons_written_off, 10) || 0,
             total_lbs_written_off: round2(summaryRow?.total_lbs_written_off),
-            linked_invoices_count: parseInt(summaryRow?.linked_invoices_count, 10) || 0
+            linked_invoices_count: parseInt(summaryRow?.linked_invoices_count, 10) || 0,
+            merma_writeoffs_count: parseInt(summaryRow?.merma_writeoffs_count, 10) || 0,
+            merma_boxes: parseInt(summaryRow?.merma_boxes, 10) || 0,
+            merma_cartons: parseInt(summaryRow?.merma_cartons, 10) || 0,
+            merma_lbs: round2(summaryRow?.merma_lbs),
+            merma_estimated_cost_usd: round2(summaryRow?.merma_estimated_cost_usd)
         }
     };
 }
@@ -433,6 +649,22 @@ async function createWriteOff(companyId, branchId, user, payload = {}) {
     if (!rawMaterialId) throw httpError('Debe seleccionar un lote de huevo (materia prima).');
 
     const reasonType = VALID_REASONS.has(payload.reason_type) ? payload.reason_type : 'venta_factura';
+    const rawSubtype = payload.waste_subtype ? String(payload.waste_subtype).trim() : null;
+    const wasteSubtype = reasonType === 'merma_dano'
+        ? (rawSubtype && VALID_WASTE_SUBTYPES.has(rawSubtype) ? rawSubtype : 'otro_dano')
+        : null;
+    const containerLocation = payload.container_location ? String(payload.container_location).trim().slice(0, 100) : null;
+    const evidenceUrl = payload.evidence_url ? String(payload.evidence_url).trim().slice(0, 500) : null;
+
+    let unitCostPerLb = payload.unit_cost_per_lb !== undefined && payload.unit_cost_per_lb !== '' && payload.unit_cost_per_lb !== null
+        ? Math.max(0, round4(payload.unit_cost_per_lb))
+        : null;
+    if (unitCostPerLb === null && reasonType === 'merma_dano') {
+        const meta = await getWriteOffMetadata(companyId);
+        unitCostPerLb = meta.default_cost_per_lb || 0;
+    }
+    unitCostPerLb = unitCostPerLb || 0;
+
     const rawTarimas = Array.isArray(payload.tarimas) ? payload.tarimas : [];
     if (rawTarimas.length === 0) {
         throw httpError('Debe seleccionar al menos una tarima para dar de baja.');
@@ -499,6 +731,7 @@ async function createWriteOff(companyId, branchId, user, payload = {}) {
         const seenNums = new Set();
         const normalizedTarimas = [];
         let totalBoxes = 0;
+        let totalCartons = 0;
         let totalLbs = 0;
 
         for (const item of rawTarimas) {
@@ -516,26 +749,39 @@ async function createWriteOff(companyId, branchId, user, payload = {}) {
                 throw httpError(`La tarima #${num} ya se encuentra agotada.`);
             }
 
-            const reqBoxes = item.boxes_count !== undefined && item.boxes_count !== ''
-                ? parseInt(item.boxes_count, 10)
-                : avail.available_boxes;
+            const hasExplicitBoxes = item.boxes_count !== undefined && item.boxes_count !== '';
+            const hasExplicitCartons = item.cartons_count !== undefined && item.cartons_count !== '';
+            const hasExplicitLbs = item.quantity_lbs !== undefined && item.quantity_lbs !== '' && !Number.isNaN(Number(item.quantity_lbs));
+
+            const rawBoxes = hasExplicitBoxes
+                ? Math.max(0, parseInt(item.boxes_count, 10) || 0)
+                : (!hasExplicitCartons && !hasExplicitLbs ? avail.available_boxes : 0);
+            const rawCartons = hasExplicitCartons ? Math.max(0, parseInt(item.cartons_count, 10) || 0) : 0;
+
+            const extraBoxesFromCartons = Math.floor(rawCartons / CARTONS_PER_BOX);
+            const looseCartons = rawCartons % CARTONS_PER_BOX;
+            const reqBoxes = rawBoxes + extraBoxesFromCartons;
+            const totalBoxesEquiv = rawBoxes + (rawCartons / CARTONS_PER_BOX);
 
             let reqLbs;
-            if (item.quantity_lbs !== undefined && item.quantity_lbs !== '' && !Number.isNaN(Number(item.quantity_lbs))) {
+            if (hasExplicitLbs && Number(item.quantity_lbs) > 0) {
                 reqLbs = round2(item.quantity_lbs);
-            } else if (avail.available_boxes > 0) {
-                reqLbs = reqBoxes === avail.available_boxes
+            } else if (avail.available_boxes > 0 && totalBoxesEquiv > 0) {
+                const avgLbsPerBox = avail.available_lbs / avail.available_boxes;
+                reqLbs = reqBoxes === avail.available_boxes && looseCartons === 0
                     ? avail.available_lbs
-                    : round2((avail.available_lbs / avail.available_boxes) * reqBoxes);
-            } else {
+                    : round2(avgLbsPerBox * totalBoxesEquiv);
+            } else if (!hasExplicitBoxes && !hasExplicitCartons && !hasExplicitLbs) {
                 reqLbs = avail.available_lbs;
+            } else {
+                reqLbs = 0;
             }
 
-            if (reqBoxes < 0 || reqLbs < 0 || (reqBoxes === 0 && reqLbs <= 0)) {
+            if (reqBoxes < 0 || reqLbs < 0 || (reqBoxes === 0 && looseCartons === 0 && reqLbs <= 0)) {
                 throw httpError(`La cantidad a dar de baja en tarima #${num} debe ser mayor a cero.`);
             }
-            if (reqBoxes > avail.available_boxes) {
-                throw httpError(`Tarima #${num}: solo dispone de ${avail.available_boxes} cajas (solicitado: ${reqBoxes}).`);
+            if (reqBoxes > avail.available_boxes || (reqBoxes === avail.available_boxes && looseCartons > 0)) {
+                throw httpError(`Tarima #${num}: solo dispone de ${avail.available_boxes} cajas (solicitado: ${reqBoxes} cajas${looseCartons > 0 ? ` + ${looseCartons} cartones` : ''}).`);
             }
             if (reqLbs > avail.available_lbs + 0.05) {
                 throw httpError(`Tarima #${num}: solo dispone de ${avail.available_lbs} lbs (solicitado: ${reqLbs} lbs).`);
@@ -547,10 +793,12 @@ async function createWriteOff(companyId, branchId, user, payload = {}) {
                 barcode: avail.barcode,
                 storage_location: avail.storage_location,
                 boxes_count: reqBoxes,
+                cartons_count: looseCartons,
                 quantity_lbs: finalLbs,
                 full_tarima: reqBoxes === avail.available_boxes && Math.abs(finalLbs - avail.available_lbs) <= 0.05
             });
             totalBoxes += reqBoxes;
+            totalCartons += looseCartons;
             totalLbs = round2(totalLbs + finalLbs);
         }
 
@@ -564,19 +812,23 @@ async function createWriteOff(companyId, branchId, user, payload = {}) {
         }
 
         const effectiveLbs = Math.min(totalLbs, currentLotLbs);
+        const estimatedCostUsd = round2(effectiveLbs * unitCostPerLb);
         const resolvedBranch = branchId || rm.branch_id || null;
 
         const [insertRes] = await conn.query(
             `INSERT INTO egg_raw_material_writeoffs (
                 company_id, branch_id, raw_material_id, sale_id, invoice_number, invoice_dte_type,
-                invoice_date, invoice_total, customer_id, customer_name, reason_type,
-                tarimas_json, tarimas_count, boxes_count, quantity_lbs, notes, status, created_by, operator_name
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'activo', ?, ?)`,
+                invoice_date, invoice_total, customer_id, customer_name, reason_type, waste_subtype,
+                tarimas_json, tarimas_count, boxes_count, cartons_count, quantity_lbs,
+                unit_cost_per_lb, estimated_cost_usd, notes, container_location, evidence_url,
+                status, created_by, operator_name
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'activo', ?, ?)`,
             [
                 companyId, resolvedBranch, rawMaterialId, saleId, invoiceNumber, invoiceDteType,
-                invoiceDate, invoiceTotal, customerId, customerName, reasonType,
-                JSON.stringify(normalizedTarimas), normalizedTarimas.length, totalBoxes, effectiveLbs,
-                notes, user?.id || null, operatorName
+                invoiceDate, invoiceTotal, customerId, customerName, reasonType, wasteSubtype,
+                JSON.stringify(normalizedTarimas), normalizedTarimas.length, totalBoxes, totalCartons, effectiveLbs,
+                unitCostPerLb, estimatedCostUsd, notes, containerLocation, evidenceUrl,
+                user?.id || null, operatorName
             ]
         );
 
@@ -589,15 +841,19 @@ async function createWriteOff(companyId, branchId, user, payload = {}) {
         );
 
         const tarimaLabels = normalizedTarimas.map((t) => `#${t.tarima_number}`).join(', ');
-        const desc = invoiceNumber
-            ? `Baja de ${normalizedTarimas.length} tarima(s) (${tarimaLabels} / ${totalBoxes} cajas / ${effectiveLbs} lbs) del lote ${rm.provider_lot || '#' + rm.id} vinculada a factura ${invoiceNumber}.`
-            : `Baja no productiva (${reasonType}) de ${normalizedTarimas.length} tarima(s) (${tarimaLabels} / ${totalBoxes} cajas / ${effectiveLbs} lbs) del lote ${rm.provider_lot || '#' + rm.id}.`;
+        const qtySummary = `${totalBoxes} cajas${totalCartons > 0 ? ` + ${totalCartons} cart.` : ''} / ${effectiveLbs} lbs`;
+        const subtypeDesc = wasteSubtype ? ` [${WASTE_SUBTYPE_LABELS[wasteSubtype] || wasteSubtype}]` : '';
+        const locDesc = containerLocation ? ` en ${containerLocation}` : '';
+        const desc = invoiceNumber && reasonType === 'venta_factura'
+            ? `Baja de ${normalizedTarimas.length} tarima(s) (${tarimaLabels} / ${qtySummary}) del lote ${rm.provider_lot || '#' + rm.id} vinculada a factura ${invoiceNumber}.`
+            : `Baja no productiva (${reasonType}${subtypeDesc})${locDesc} de ${normalizedTarimas.length} tarima(s) (${tarimaLabels} / ${qtySummary}) del lote ${rm.provider_lot || '#' + rm.id}.`;
 
         await conn.query(
             `INSERT INTO egg_industrial_events (company_id, event_type, severity, description, payload, operator_name)
-             VALUES (?, 'raw_material.tarima_writeoff', 'info', ?, ?, ?)`,
+             VALUES (?, 'raw_material.tarima_writeoff', ?, ?, ?, ?)`,
             [
                 companyId,
+                reasonType === 'merma_dano' ? 'warning' : 'info',
                 desc,
                 JSON.stringify({
                     writeoff_id: insertRes.insertId,
@@ -605,15 +861,28 @@ async function createWriteOff(companyId, branchId, user, payload = {}) {
                     sale_id: saleId,
                     invoice_number: invoiceNumber,
                     reason_type: reasonType,
+                    waste_subtype: wasteSubtype,
+                    container_location: containerLocation,
+                    evidence_url: evidenceUrl,
                     tarimas: normalizedTarimas,
                     boxes_count: totalBoxes,
-                    quantity_lbs: effectiveLbs
+                    cartons_count: totalCartons,
+                    quantity_lbs: effectiveLbs,
+                    unit_cost_per_lb: unitCostPerLb,
+                    estimated_cost_usd: estimatedCostUsd
                 }),
                 operatorName
             ]
         );
 
         await conn.commit();
+        if (reasonType === 'merma_dano') {
+            try {
+                await recalculateBatchesForRawMaterial(companyId, rawMaterialId);
+            } catch (costErr) {
+                console.error('[batchCosting] Error recalculating after shell shrinkage create:', costErr.message);
+            }
+        }
         return {
             id: insertRes.insertId,
             raw_material_id: rawMaterialId,
@@ -621,9 +890,16 @@ async function createWriteOff(companyId, branchId, user, payload = {}) {
             invoice_number: invoiceNumber,
             customer_name: customerName,
             reason_type: reasonType,
+            waste_subtype: wasteSubtype,
+            waste_subtype_label: wasteSubtype ? (WASTE_SUBTYPE_LABELS[wasteSubtype] || wasteSubtype) : null,
+            container_location: containerLocation,
+            evidence_url: evidenceUrl,
             tarimas_count: normalizedTarimas.length,
             boxes_count: totalBoxes,
+            cartons_count: totalCartons,
             quantity_lbs: effectiveLbs,
+            unit_cost_per_lb: unitCostPerLb,
+            estimated_cost_usd: estimatedCostUsd,
             tarimas: normalizedTarimas,
             remaining_lot_stock_lbs: newStockLbs,
             remaining_lot_boxes: newTotalBoxes
@@ -710,6 +986,13 @@ async function revertWriteOff(companyId, id, user, revertReason = null) {
         }
 
         await conn.commit();
+        if (wo.reason_type === 'merma_dano') {
+            try {
+                await recalculateBatchesForRawMaterial(companyId, wo.raw_material_id, wo.created_at);
+            } catch (costErr) {
+                console.error('[batchCosting] Error recalculating after shell shrinkage revert:', costErr.message);
+            }
+        }
         return {
             id: writeOffId,
             status: 'revertido',
@@ -725,10 +1008,14 @@ async function revertWriteOff(companyId, id, user, revertReason = null) {
 }
 
 module.exports = {
+    CARTONS_PER_BOX,
+    WASTE_SUBTYPE_LABELS,
     ensureWriteOffSchema,
     getConsumedWriteOffsByCompany,
     getProductionConsumptionByCompany,
     computeLotTarimaAvailability,
+    getWriteOffMetadata,
+    getShellEggShrinkageRecords,
     searchAvailableInvoices,
     listWriteOffs,
     createWriteOff,

@@ -28,6 +28,7 @@ const initialFilters = () => {
         provider_id: '',
         product_type: '',
         batch_id: '',
+        stage: '',
         customer_id: '',
         remissionMode: 'facturado_pendiente',
         includeCreditNotes: true
@@ -228,6 +229,20 @@ export default function EggReports() {
                                 <label className="block">
                                     Tipo de producto
                                     <input className="w-full rounded border p-2 text-xs" value={filters.product_type} onChange={e => field('product_type', e.target.value)} placeholder="Todos" />
+                                </label>
+                            )}
+
+                            {activeTab === 'wastes' && (
+                                <label className="block">
+                                    Etapa / Origen
+                                    <select className="w-full rounded border p-2 text-xs" value={filters.stage} onChange={e => field('stage', e.target.value)}>
+                                        <option value="">Todas (Producción + Cáscara)</option>
+                                        <option value="huevo_cascara">Huevo en Cáscara (Contenedor / Bodega / Venta)</option>
+                                        <option value="quebraje">Quebraje</option>
+                                        <option value="pasteurizacion">Pasteurización</option>
+                                        <option value="envasado">Envasado</option>
+                                        <option value="tuberias">Tuberías</option>
+                                    </select>
                                 </label>
                             )}
 

@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
-import { Receipt, Layers, History, Plus, RefreshCw } from 'lucide-react';
+import { Receipt, Layers, History, Plus, RefreshCw, AlertTriangle } from 'lucide-react';
 import {
     WriteOffSummaryCards,
     LinkInvoiceTarimasModal,
@@ -16,7 +16,8 @@ export default function RawMaterialInvoiceWriteOff() {
     const [modalState, setModalState] = useState({
         open: false,
         initialLot: null,
-        initialTarimaNumber: null
+        initialTarimaNumber: null,
+        initialReasonType: 'venta_factura'
     });
 
     const { data: lots = [], isLoading: loadingLots, isFetching: fetchingLots } = useQuery({
@@ -63,16 +64,17 @@ export default function RawMaterialInvoiceWriteOff() {
         queryClient.invalidateQueries({ queryKey: ['egg-raw-materials'] });
     };
 
-    const openWriteOffModal = (lot = null, tarimaNumber = null) => {
+    const openWriteOffModal = (lot = null, tarimaNumber = null, reasonType = 'venta_factura') => {
         setModalState({
             open: true,
             initialLot: lot,
-            initialTarimaNumber: tarimaNumber
+            initialTarimaNumber: tarimaNumber,
+            initialReasonType: reasonType
         });
     };
 
     const closeWriteOffModal = () => {
-        setModalState({ open: false, initialLot: null, initialTarimaNumber: null });
+        setModalState({ open: false, initialLot: null, initialTarimaNumber: null, initialReasonType: 'venta_factura' });
     };
 
     return (
@@ -104,7 +106,15 @@ export default function RawMaterialInvoiceWriteOff() {
                     </button>
                     <button
                         type="button"
-                        onClick={() => openWriteOffModal(null, null)}
+                        onClick={() => openWriteOffModal(null, null, 'merma_dano')}
+                        className="px-3.5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all inline-flex items-center gap-1.5"
+                    >
+                        <AlertTriangle size={15} />
+                        Registrar Merma Cáscara
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => openWriteOffModal(null, null, 'venta_factura')}
                         className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all inline-flex items-center gap-1.5"
                     >
                         <Plus size={15} />
@@ -172,6 +182,7 @@ export default function RawMaterialInvoiceWriteOff() {
                 lots={safeLots}
                 initialLot={modalState.initialLot}
                 initialTarimaNumber={modalState.initialTarimaNumber}
+                initialReasonType={modalState.initialReasonType}
             />
         </div>
     );

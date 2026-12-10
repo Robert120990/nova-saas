@@ -1,5 +1,7 @@
 import { useState, useMemo } from 'react';
-import { Scale, Search, AlertOctagon, TrendingDown, Layers, User, FileText } from 'lucide-react';
+import { Scale, Search, AlertOctagon, TrendingDown, Layers, User, FileText, AlertTriangle } from 'lucide-react';
+import Money from '../../../ui/Money';
+import ShellEggShrinkagePanel from '../ShellEggShrinkagePanel';
 import { formatDateTime } from '../../../../utils/dateUtils';
 
 export default function WasteLossesInventoryTab({ model }) {
@@ -10,13 +12,14 @@ export default function WasteLossesInventoryTab({ model }) {
         unitOfMeasure
     } = model;
 
-    const [wasteViewMode, setWasteViewMode] = useState('logs'); // 'logs' | 'batch_balance'
+    const [wasteViewMode, setWasteViewMode] = useState('logs'); // 'logs' | 'shell_shrinkage' | 'batch_balance'
     const [selectedStage, setSelectedStage] = useState('todas');
 
-    const wastes = overviewData?.wastes || { summary: {}, by_stage: [], logs: [], batch_wastes: [] };
+    const wastes = overviewData?.wastes || { summary: {}, by_stage: [], logs: [], shell_shrinkage_logs: [], batch_wastes: [] };
     const summary = wastes.summary || {};
     const byStage = Array.isArray(wastes.by_stage) ? wastes.by_stage : [];
     const logs = Array.isArray(wastes.logs) ? wastes.logs : [];
+    const shellShrinkageLogs = Array.isArray(wastes.shell_shrinkage_logs) ? wastes.shell_shrinkage_logs : [];
     const batchWastes = Array.isArray(wastes.batch_wastes) ? wastes.batch_wastes : [];
 
     // Etapas disponibles
@@ -56,17 +59,24 @@ export default function WasteLossesInventoryTab({ model }) {
 
     const getStageBadge = (stage) => {
         const s = (stage || '').toLowerCase();
+        if (s === 'huevo_cascara') return 'bg-rose-100 text-rose-800 border-rose-300';
         if (s === 'quebraje') return 'bg-amber-100 text-amber-800 border-amber-200';
-        if (s === 'pasteurizacion') return 'bg-rose-100 text-rose-800 border-rose-200';
+        if (s === 'pasteurizacion') return 'bg-orange-100 text-orange-800 border-orange-200';
         if (s === 'envasado' || s === 'tuberias') return 'bg-purple-100 text-purple-800 border-purple-200';
         if (s === 'calidad') return 'bg-blue-100 text-blue-800 border-blue-200';
         return 'bg-slate-100 text-slate-800 border-slate-200';
     };
 
+    const formatStageLabel = (stage) => {
+        const s = (stage || '').toLowerCase();
+        if (s === 'huevo_cascara') return 'Huevo Cáscara (MP)';
+        return s.replace(/_/g, ' ');
+    };
+
     return (
         <div className="space-y-4 sm:space-y-6">
             {/* KPI Cards */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+            <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 sm:gap-4">
                 <div className="bg-white p-3 sm:p-4 rounded-2xl border border-slate-200 shadow-xs">
                     <div className="flex items-center justify-between text-slate-500 mb-1">
                         <span className="text-[10px] font-bold uppercase tracking-wider truncate">Total Mermas</span>
@@ -77,6 +87,22 @@ export default function WasteLossesInventoryTab({ model }) {
                     </span>
                     <span className="text-[10px] sm:text-[11px] text-slate-400 block font-medium mt-0.5 truncate">
                         Lbs ({parseFloat(summary.total_waste_kg || 0).toLocaleString()} Kg)
+                    </span>
+                </div>
+
+                <div className="bg-rose-50/40 p-3 sm:p-4 rounded-2xl border border-rose-200 shadow-xs">
+                    <div className="flex items-center justify-between text-rose-700 mb-1">
+                        <span className="text-[10px] font-bold uppercase tracking-wider truncate">Merma Huevo Cáscara</span>
+                        <AlertTriangle size={15} className="text-rose-600 shrink-0" />
+                    </div>
+                    <span className="text-xl sm:text-2xl font-black text-rose-700">
+                        {parseFloat(summary.shell_egg_shrinkage_lbs || 0).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
+                    </span>
+                    <span className="text-[10px] sm:text-[11px] text-rose-800 font-bold block mt-0.5 truncate">
+                        {summary.shell_egg_shrinkage_boxes || 0} cjs{summary.shell_egg_shrinkage_cartons > 0 ? `+${summary.shell_egg_shrinkage_cartons}ct` : ''}
+                        {summary.shell_egg_shrinkage_cost_usd > 0 && (
+                            <> · <Money value={summary.shell_egg_shrinkage_cost_usd} /></>
+                        )}
                     </span>
                 </div>
 
@@ -166,7 +192,7 @@ export default function WasteLossesInventoryTab({ model }) {
                             return (
                                 <div key={st.stage} className="flex items-center gap-1.5 text-xs text-slate-700">
                                     <span className={`w-2.5 h-2.5 rounded-full ${dotColors[i % dotColors.length]}`} />
-                                    <span className="font-semibold capitalize">{st.stage}:</span>
+                                    <span className="font-semibold capitalize">{formatStageLabel(st.stage)}:</span>
                                     <span className="font-black">{st.total_lbs.toLocaleString()} Lbs</span>
                                     <span className="text-slate-400 text-[11px]">({st.percentage}%)</span>
                                 </div>
@@ -178,23 +204,35 @@ export default function WasteLossesInventoryTab({ model }) {
 
             {/* Sub-view Navigation & Filters Bar */}
             <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row items-center justify-between gap-3">
-                <div className="bg-slate-100 p-1 rounded-xl flex items-center gap-1 border border-slate-200 text-xs font-bold w-full md:w-auto">
+                <div className="bg-slate-100 p-1 rounded-xl flex items-center gap-1 border border-slate-200 text-xs font-bold w-full md:w-auto overflow-x-auto">
                     <button
                         type="button"
                         onClick={() => setWasteViewMode('logs')}
-                        className={`flex-1 md:flex-initial px-3 py-1.5 rounded-lg transition-all flex items-center justify-center gap-1.5 ${
+                        className={`flex-1 md:flex-initial px-3 py-1.5 rounded-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap ${
                             wasteViewMode === 'logs'
                                 ? 'bg-white text-rose-700 shadow-xs'
                                 : 'text-slate-600 hover:text-slate-900'
                         }`}
                     >
                         <FileText size={14} />
-                        <span>Bitácora de Mermas</span>
+                        <span>Bitácora General</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setWasteViewMode('shell_shrinkage')}
+                        className={`flex-1 md:flex-initial px-3 py-1.5 rounded-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                            wasteViewMode === 'shell_shrinkage'
+                                ? 'bg-white text-rose-700 shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                    >
+                        <AlertTriangle size={14} />
+                        <span>Huevo Cáscara ({shellShrinkageLogs.length})</span>
                     </button>
                     <button
                         type="button"
                         onClick={() => setWasteViewMode('batch_balance')}
-                        className={`flex-1 md:flex-initial px-3 py-1.5 rounded-lg transition-all flex items-center justify-center gap-1.5 ${
+                        className={`flex-1 md:flex-initial px-3 py-1.5 rounded-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap ${
                             wasteViewMode === 'batch_balance'
                                 ? 'bg-white text-rose-700 shadow-xs'
                                 : 'text-slate-600 hover:text-slate-900'
@@ -225,7 +263,7 @@ export default function WasteLossesInventoryTab({ model }) {
                         >
                             <option value="todas">Todas las Etapas ({availableStages.length})</option>
                             {availableStages.map(s => (
-                                <option key={s} value={s}>{s.toUpperCase()}</option>
+                                <option key={s} value={s}>{formatStageLabel(s).toUpperCase()}</option>
                             ))}
                         </select>
                     )}
@@ -279,11 +317,11 @@ export default function WasteLossesInventoryTab({ model }) {
                                             </td>
                                             <td className="p-3 text-center">
                                                 <span className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase border ${getStageBadge(w.stage)}`}>
-                                                    {w.stage}
+                                                    {formatStageLabel(w.stage)}
                                                 </span>
                                             </td>
                                             <td className="p-3 capitalize text-slate-800">
-                                                {(w.waste_type || '').replace(/_/g, ' ')}
+                                                {w.waste_subtype_label || (w.waste_type || '').replace(/_/g, ' ')}
                                             </td>
                                             <td className="p-3 text-right font-black text-rose-700">
                                                 {unitOfMeasure === 'kg'
@@ -307,6 +345,14 @@ export default function WasteLossesInventoryTab({ model }) {
                         </div>
                     )}
                 </div>
+            )}
+
+            {wasteViewMode === 'shell_shrinkage' && (
+                <ShellEggShrinkagePanel
+                    logs={shellShrinkageLogs}
+                    searchTerm={searchTerm}
+                    unitOfMeasure={unitOfMeasure}
+                />
             )}
 
             {wasteViewMode === 'batch_balance' && (

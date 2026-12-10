@@ -103,7 +103,8 @@ const getRawMaterials = async (req, res) => {
                 const availLbs = Math.max(0, Math.round((origLbs - totalUsedLbs) * 100) / 100);
 
                 const barcode = `TAR-${lotCode}-${String(tarimaNum).padStart(2, '0')}`;
-                const isDepleted = (availBoxes <= 0 && availLbs <= 0.01) || parseFloat(rm.stock_lbs) <= 0.01;
+                const isDepleted = (origLbs > 0 ? availLbs <= 0.01 : availBoxes <= 0) || parseFloat(rm.stock_lbs) <= 0.01;
+                const effectiveAvailBoxes = isDepleted ? 0 : availBoxes;
 
                 return {
                     tarima_number: tarimaNum,
@@ -116,7 +117,7 @@ const getRawMaterials = async (req, res) => {
                     writeoff_refs: woUsed.refs || [],
                     consumed_boxes: totalUsedBoxes,
                     consumed_lbs: totalUsedLbs,
-                    available_boxes: availBoxes,
+                    available_boxes: effectiveAvailBoxes,
                     available_lbs: availLbs,
                     barcode: barcode,
                     storage_location: t.storage_location || rm.storage_location || 'abajo',

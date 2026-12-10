@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { Search, Layers, Receipt, MapPin, PackageCheck, RefreshCw, ArrowDownCircle } from 'lucide-react';
+import { Search, Layers, Receipt, MapPin, PackageCheck, RefreshCw, ArrowDownCircle, AlertTriangle } from 'lucide-react';
 import { LOT_STATUS_STYLES, formatLbs, lbsToKg } from '../constants';
 import { formatDate } from '../../../../utils/dateUtils';
 
@@ -161,15 +161,26 @@ export default function ActiveLotsTarimasTab({ lots = [], isLoading, onOpenWrite
                                             )}
                                         </div>
 
-                                        <button
-                                            type="button"
-                                            disabled={availCount === 0}
-                                            onClick={() => onOpenWriteOff(lot, null)}
-                                            className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400 text-white rounded-xl text-xs font-bold shadow-xs transition-all inline-flex items-center justify-center gap-1.5 shrink-0"
-                                        >
-                                            <Receipt size={14} />
-                                            Vincular Factura / Baja
-                                        </button>
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            <button
+                                                type="button"
+                                                disabled={availCount === 0}
+                                                onClick={() => onOpenWriteOff(lot, null, 'merma_dano')}
+                                                className="px-3 py-2 bg-rose-50 hover:bg-rose-100 disabled:bg-slate-100 disabled:text-slate-400 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition-all inline-flex items-center justify-center gap-1.5 shrink-0"
+                                            >
+                                                <AlertTriangle size={14} />
+                                                Merma
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={availCount === 0}
+                                                onClick={() => onOpenWriteOff(lot, null, 'venta_factura')}
+                                                className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400 text-white rounded-xl text-xs font-bold shadow-xs transition-all inline-flex items-center justify-center gap-1.5 shrink-0"
+                                            >
+                                                <Receipt size={14} />
+                                                Vincular Factura / Baja
+                                            </button>
+                                        </div>
                                     </div>
                                 </div>
 
@@ -177,8 +188,8 @@ export default function ActiveLotsTarimasTab({ lots = [], isLoading, onOpenWrite
                                 <div className="p-3.5 sm:p-4">
                                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-7 gap-2">
                                         {tarimas.map((t) => {
-                                            const hasWriteOff = (t.writeoff_boxes || 0) > 0;
-                                            const hasProd = (t.prod_boxes || 0) > 0;
+                                            const hasWriteOff = (t.writeoff_boxes || 0) > 0 || (t.writeoff_lbs || 0) > 0.01;
+                                            const hasProd = (t.prod_boxes || 0) > 0 || (t.prod_lbs || 0) > 0.01;
                                             const isPartial = !t.is_depleted && (hasWriteOff || hasProd);
                                             const firstRef = Array.isArray(t.writeoff_refs) && t.writeoff_refs[0];
 

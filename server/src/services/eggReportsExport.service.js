@@ -718,32 +718,64 @@ async function generateQualityReportPdf(companyId, filters = {}) {
 }
 
 /**
- * 5. REPORTE DE MERMAS E INVENTARIO POR PRODUCCIÓN Y PERÍODO
+ * 5. REPORTE CONSOLIDADO DE MERMAS (PRODUCCIÓN + HUEVO EN CÁSCARA EN CONTENEDOR/BODEGA/VENTA)
  */
 async function getWastesReportData(companyId, filters = {}) {
     const { startDate, endDate, stage, batchId } = filters;
-    let query = `
-        SELECT w.*, b.batch_code_display, b.batch_uuid, b.product_type, b.input_weight_lbs
-        FROM egg_batch_waste_logs w
-        JOIN egg_production_batches b ON w.batch_id = b.id
-        WHERE w.company_id = ?
-    `;
-    const params = [companyId];
+    const { getShellEggShrinkageRecords } = require('./eggIndustrial/eggRawMaterialWriteOff.service');
 
-    if (startDate) { query += ' AND DATE(w.created_at) >= ?'; params.push(startDate); }
-    if (endDate) { query += ' AND DATE(w.created_at) <= ?'; params.push(endDate); }
-    if (stage) { query += ' AND w.stage = ?'; params.push(stage); }
-    if (batchId) { query += ' AND w.batch_id = ?'; params.push(batchId); }
+    let prodRows = [];
+    if (!stage || stage !== 'huevo_cascara') {
+        let query = `
+            SELECT w.*, b.batch_code_display, b.batch_uuid, b.product_type, b.input_weight_lbs
+            FROM egg_batch_waste_logs w
+            JOIN egg_production_batches b ON w.batch_id = b.id
+            WHERE w.company_id = ?
+        `;
+        const params = [companyId];
 
-    query += ' ORDER BY w.created_at DESC, w.id DESC';
+        if (startDate) { query += ' AND DATE(w.created_at) >= ?'; params.push(startDate); }
+        if (endDate) { query += ' AND DATE(w.created_at) <= ?'; params.push(endDate); }
+        if (stage) { query += ' AND w.stage = ?'; params.push(stage); }
+        if (batchId) { query += ' AND w.batch_id = ?'; params.push(batchId); }
 
-    const [rows] = await pool.query(query, params);
-    const totalWasteLbs = rows.reduce((s, r) => s + parseFloat(r.quantity_lbs || 0), 0);
+        query += ' ORDER BY w.created_at DESC, w.id DESC';
+        const [fetched] = await pool.query(query, params);
+        prodRows = fetched.map((r) => ({
+            ...r,
+            source: 'produccion',
+            stage_label: (r.stage || 'PRODUCCIÓN').toUpperCase(),
+            weight_lbs: parseFloat(r.quantity_lbs || 0),
+            notes: r.reason || '—',
+            estimated_cost_usd: 0
+        }));
+    }
+
+    let shellRows = [];
+    if (!batchId && (!stage || stage === 'huevo_cascara')) {
+        const rawShell = await getShellEggShrinkageRecords(companyId, { startDate, endDate }, pool);
+        shellRows = rawShell.map((s) => ({
+            ...s,
+            stage_label: 'HUEVO CÁSCARA (MP)',
+            product_type: s.batch_product_type,
+            waste_type: s.waste_subtype_label,
+            weight_lbs: s.quantity_lbs,
+            notes: s.reason
+        }));
+    }
+
+    const rows = [...prodRows, ...shellRows].sort(
+        (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+    );
+
+    const totalWasteLbs = Math.round(rows.reduce((s, r) => s + parseFloat(r.quantity_lbs || 0), 0) * 100) / 100;
+    const shellShrinkageLbs = Math.round(shellRows.reduce((s, r) => s + parseFloat(r.quantity_lbs || 0), 0) * 100) / 100;
+    const shellShrinkageCostUsd = Math.round(shellRows.reduce((s, r) => s + parseFloat(r.estimated_cost_usd || 0), 0) * 100) / 100;
 
     const byStage = {};
     for (const r of rows) {
         const st = r.stage || 'otro';
-        byStage[st] = (byStage[st] || 0) + parseFloat(r.quantity_lbs || 0);
+        byStage[st] = Math.round(((byStage[st] || 0) + parseFloat(r.quantity_lbs || 0)) * 100) / 100;
     }
 
     return {
@@ -751,6 +783,9 @@ async function getWastesReportData(companyId, filters = {}) {
         summary: {
             totalLogs: rows.length,
             totalWasteLbs,
+            shellShrinkageCount: shellRows.length,
+            shellShrinkageLbs,
+            shellShrinkageCostUsd,
             byStage
         }
     };
@@ -771,69 +806,66 @@ async function generateWastesReportPdf(companyId, filters = {}) {
 
     const periodText = filters.startDate && filters.endDate
         ? `Período: ${filters.startDate} al ${filters.endDate}`
-        : `Historial General de Mermas Industriales y Tuberías`;
+        : `Historial Consolidado de Mermas (Producción y Huevo en Cáscara)`;
+
+    const renderTableHead = (y) => {
+        doc.rect(30, y, 732, 14).fill('#f1f5f9');
+        doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(6.5);
+        doc.text('FECHA', colX.fecha, y + 3.5);
+        doc.text('LOTE / MP', colX.lote, y + 3.5);
+        doc.text('PRODUCTO', colX.prod, y + 3.5);
+        doc.text('ETAPA', colX.etapa, y + 3.5);
+        doc.text('TIPO / SUB-CAUSA', colX.tipo, y + 3.5);
+        doc.text('MERMA (LBS)', colX.lbs, y + 3.5, { width: colW.lbs, align: 'right' });
+        doc.text('COSTO EST.', colX.costo, y + 3.5, { width: colW.costo, align: 'right' });
+        doc.text('MOTIVO / UBICACIÓN', colX.motivo, y + 3.5);
+        doc.text('RESPONSABLE', colX.operador, y + 3.5);
+        return y + 16;
+    };
+
+    const colX = { fecha: 30, lote: 92, prod: 180, etapa: 262, tipo: 334, lbs: 432, costo: 492, motivo: 552, operador: 678 };
+    const colW = { fecha: 58, lote: 84, prod: 78, etapa: 68, tipo: 94, lbs: 56, costo: 54, motivo: 122, operador: 84 };
 
     let currentY = reportPdfHelper.renderHeader(
-        doc, company, 'REPORTE DE MERMAS OPERATIVAS DE PRODUCCIÓN Y ENVASADO',
-        periodText, 'landscape', 'Control de Pérdidas por Quebraje, Tuberías, Desperdicios y Envasado'
+        doc, company, 'REPORTE CONSOLIDADO DE MERMAS — PRODUCCIÓN Y HUEVO EN CÁSCARA',
+        periodText, 'landscape', 'Control de Pérdidas por Quebraje, Proceso, Envasado, Contenedores, Bodega y Venta'
     );
 
-    const colX = { fecha: 30, lote: 100, prod: 200, etapa: 290, tipo: 380, lbs: 480, motivo: 560, operador: 670 };
-    const colW = { fecha: 65, lote: 95, prod: 85, etapa: 85, tipo: 95, lbs: 75, motivo: 105, operador: 90 };
-
-    doc.rect(30, currentY, 732, 14).fill('#f1f5f9');
-    doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(6.5);
-    doc.text('FECHA', colX.fecha, currentY + 3.5);
-    doc.text('LOTE PROD.', colX.lote, currentY + 3.5);
-    doc.text('PRODUCTO', colX.prod, currentY + 3.5);
-    doc.text('ETAPA', colX.etapa, currentY + 3.5);
-    doc.text('TIPO DE MERMA', colX.tipo, currentY + 3.5);
-    doc.text('MERMA (LBS)', colX.lbs, currentY + 3.5, { align: 'right' });
-    doc.text('MOTIVO / OBSERVACIÓN', colX.motivo, currentY + 3.5);
-    doc.text('RESPONSABLE', colX.operador, currentY + 3.5);
-    currentY += 16;
-
-    doc.font('Helvetica').fontSize(6.5).fillColor('#1e293b');
+    currentY = renderTableHead(currentY);
+    doc.font('Helvetica').fontSize(6.3).fillColor('#1e293b');
 
     for (const r of data.rows) {
-        if (currentY > 520) {
+        if (currentY > 515) {
             doc.addPage();
             currentY = reportPdfHelper.renderHeader(
-                doc, company, 'REPORTE DE MERMAS OPERATIVAS DE PRODUCCIÓN Y ENVASADO',
-                periodText, 'landscape', 'Control de Pérdidas por Quebraje, Tuberías, Desperdicios y Envasado'
+                doc, company, 'REPORTE CONSOLIDADO DE MERMAS — PRODUCCIÓN Y HUEVO EN CÁSCARA',
+                periodText, 'landscape', 'Control de Pérdidas por Quebraje, Proceso, Envasado, Contenedores, Bodega y Venta'
             );
-            doc.rect(30, currentY, 732, 14).fill('#f1f5f9');
-            doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(6.5);
-            doc.text('FECHA', colX.fecha, currentY + 3.5);
-            doc.text('LOTE PROD.', colX.lote, currentY + 3.5);
-            doc.text('PRODUCTO', colX.prod, currentY + 3.5);
-            doc.text('ETAPA', colX.etapa, currentY + 3.5);
-            doc.text('TIPO DE MERMA', colX.tipo, currentY + 3.5);
-            doc.text('MERMA (LBS)', colX.lbs, currentY + 3.5, { align: 'right' });
-            doc.text('MOTIVO / OBSERVACIÓN', colX.motivo, currentY + 3.5);
-            doc.text('RESPONSABLE', colX.operador, currentY + 3.5);
-            currentY += 16;
-            doc.font('Helvetica').fontSize(6.5).fillColor('#1e293b');
+            currentY = renderTableHead(currentY);
+            doc.font('Helvetica').fontSize(6.3).fillColor('#1e293b');
         }
 
-        doc.text(new Date(r.created_at).toLocaleDateString(), colX.fecha, currentY, { width: colW.fecha });
-        doc.text(r.batch_code_display || r.batch_uuid, colX.lote, currentY, { width: colW.lote });
-        doc.text(r.product_type || 'Huevo Entero', colX.prod, currentY, { width: colW.prod });
-        doc.text((r.stage || '').toUpperCase(), colX.etapa, currentY, { width: colW.etapa });
-        doc.text(r.waste_type || 'Merma', colX.tipo, currentY, { width: colW.tipo });
-        doc.text(parseFloat(r.quantity_lbs || 0).toLocaleString(), colX.lbs, currentY, { width: colW.lbs, align: 'right' });
-        doc.text(r.reason || '-', colX.motivo, currentY, { width: colW.motivo });
-        doc.text(r.operator_name || 'N/A', colX.operador, currentY, { width: colW.operador });
+        const stageLabel = r.stage === 'huevo_cascara' ? 'CÁSCARA MP' : (r.stage || '').toUpperCase();
+        doc.text(reportPdfHelper.formatDate(r.created_at), colX.fecha, currentY, { width: colW.fecha, lineBreak: false });
+        doc.text(r.batch_code_display || r.batch_uuid || '-', colX.lote, currentY, { width: colW.lote, lineBreak: false });
+        doc.text(r.product_type || 'Huevo Entero', colX.prod, currentY, { width: colW.prod, lineBreak: false });
+        doc.text(stageLabel, colX.etapa, currentY, { width: colW.etapa, lineBreak: false });
+        doc.text((r.waste_type || 'Merma').replace(/_/g, ' '), colX.tipo, currentY, { width: colW.tipo, lineBreak: false });
+        doc.text(parseFloat(r.quantity_lbs || 0).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 2 }), colX.lbs, currentY, { width: colW.lbs, align: 'right', lineBreak: false });
+        doc.text(r.estimated_cost_usd > 0 ? reportPdfHelper.fmt(r.estimated_cost_usd) : '-', colX.costo, currentY, { width: colW.costo, align: 'right', lineBreak: false });
+        doc.text((r.reason || '-').slice(0, 48), colX.motivo, currentY, { width: colW.motivo, lineBreak: false });
+        doc.text(r.operator_name || 'N/A', colX.operador, currentY, { width: colW.operador, lineBreak: false });
 
-        currentY += 11;
+        currentY += 11.5;
     }
 
     doc.rect(30, currentY, 732, 1).fill('#cbd5e1');
-    currentY += 3;
+    currentY += 4;
 
-    doc.font('Helvetica-Bold').fontSize(7).fillColor('#0f172a');
-    doc.text('TOTAL MERMAS REGISTRADAS:', colX.tipo, currentY, { width: colW.tipo, align: 'right' });
-    doc.text(`${data.summary.totalWasteLbs.toLocaleString()} Lbs`, colX.lbs, currentY, { width: colW.lbs, align: 'right' });
+    doc.font('Helvetica-Bold').fontSize(6.8).fillColor('#0f172a');
+    doc.text('TOTAL MERMAS CONSOLIDADAS:', colX.tipo, currentY, { width: colW.tipo, align: 'right' });
+    doc.text(`${data.summary.totalWasteLbs.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 2 })} Lbs`, colX.lbs, currentY, { width: colW.lbs, align: 'right' });
+    doc.text(data.summary.shellShrinkageCostUsd > 0 ? reportPdfHelper.fmt(data.summary.shellShrinkageCostUsd) : '$ -', colX.costo, currentY, { width: colW.costo, align: 'right' });
     currentY += 16;
 
     reportPdfHelper.renderClosingFooter(doc, 30, currentY, data.rows.length, 'Registros de Mermas');
@@ -1008,26 +1040,36 @@ async function generateWastesReportExcel(companyId, filters = {}) {
     const excelService = require('./excel.service');
     const columns = [
         { header: 'Fecha', key: 'fecha', width: 14 },
-        { header: 'Lote Producción', key: 'lote', width: 20 },
+        { header: 'Origen', key: 'origen', width: 18 },
+        { header: 'Lote / MP', key: 'lote', width: 20 },
         { header: 'Producto', key: 'producto', width: 22 },
-        { header: 'Etapa', key: 'etapa', width: 18 },
-        { header: 'Tipo Merma', key: 'tipo', width: 20 },
+        { header: 'Etapa', key: 'etapa', width: 16 },
+        { header: 'Tipo / Sub-Causa', key: 'tipo', width: 26 },
+        { header: 'Cajas', key: 'cajas', width: 10 },
+        { header: 'Cartones (30u)', key: 'cartones', width: 14 },
         { header: 'Libras', key: 'libras', width: 14 },
+        { header: 'Costo Est. ($)', key: 'costo', width: 15 },
+        { header: 'Ubicación / Contenedor', key: 'ubicacion', width: 24 },
         { header: 'Motivo / Causa', key: 'motivo', width: 35 },
         { header: 'Responsable', key: 'operador', width: 22 }
     ];
     const rows = data.rows.map(r => ({
-        fecha: new Date(r.created_at).toLocaleDateString(),
+        fecha: reportPdfHelper.formatDate(r.created_at),
+        origen: r.source === 'huevo_cascara' ? 'Huevo en Cáscara' : 'Producción',
         lote: r.batch_code_display || r.batch_uuid,
         producto: r.product_type || 'Huevo Entero',
-        etapa: (r.stage || '').toUpperCase(),
-        tipo: r.waste_type || 'Merma',
+        etapa: r.stage === 'huevo_cascara' ? 'CÁSCARA MP' : (r.stage || '').toUpperCase(),
+        tipo: (r.waste_type || 'Merma').replace(/_/g, ' '),
+        cajas: parseInt(r.boxes_count || 0, 10),
+        cartones: parseInt(r.cartons_count || 0, 10),
         libras: parseFloat(r.quantity_lbs || 0),
+        costo: parseFloat(r.estimated_cost_usd || 0),
+        ubicacion: r.container_location || '-',
         motivo: r.reason || '-',
         operador: r.operator_name || 'N/A'
     }));
     return await excelService.createExcelBuffer({
-        title: 'REPORTE DE MERMAS OPERATIVAS DE PRODUCCIÓN Y ENVASADO',
+        title: 'REPORTE CONSOLIDADO DE MERMAS — PRODUCCIÓN Y HUEVO EN CÁSCARA',
         sheets: [{ name: 'Mermas', columns, data: rows }]
     });
 }
