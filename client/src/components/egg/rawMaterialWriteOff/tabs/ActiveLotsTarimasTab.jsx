@@ -239,6 +239,12 @@ export default function ActiveLotsTarimasTab({ lots = [], isLoading, onOpenWrite
                                                         {t.is_depleted
                                                             ? `${t.original_boxes} cjs`
                                                             : `${t.available_boxes}/${t.original_boxes} cjs`}
+                                                        {!t.is_depleted && ((t.available_loose_cartons || 0) > 0 || (t.available_loose_units || 0) > 0) && (
+                                                            <span className="block text-[9.5px] font-bold text-amber-700">
+                                                                {(t.available_loose_cartons || 0) > 0 ? `+ ${t.available_loose_cartons} ct ` : ''}
+                                                                {(t.available_loose_units || 0) > 0 ? `+ ${t.available_loose_units} u` : ''}
+                                                            </span>
+                                                        )}
                                                     </div>
                                                     <div className="text-[10px] font-medium text-slate-500">
                                                         {formatLbs(t.is_depleted ? t.original_lbs : t.available_lbs)} lbs

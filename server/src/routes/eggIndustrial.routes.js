@@ -61,6 +61,11 @@ router.put('/batches/:id/remanentes/:remanenteId', permit('manage_production'), 
 router.delete('/remanentes/:id', permit('manage_production'), eggController.deleteBatchRemanente);
 router.delete('/batches/:id/remanentes/:remanenteId', permit('manage_production'), eggController.deleteBatchRemanente);
 
+// 3.3 Insumos y Aditivos Consumidos por Lote de Producción
+router.get('/batches/:id/supplies', permit('manage_production', 'manage_packaging', 'manage_egg_quality', 'manage_production_calendar', 'view_egg_reports', 'manage_industrial_costs', 'manage_egg_supplies'), eggController.getBatchSuppliesHandler);
+router.post('/batches/:id/supplies', permit('manage_production', 'manage_egg_supplies'), eggController.addBatchSuppliesHandler);
+router.delete('/batches/:id/supplies/:supplyUsageId', permit('manage_production', 'manage_egg_supplies'), eggController.deleteBatchSupplyHandler);
+
 // 4. Pasteurización
 router.post('/pasteurize', permit('manage_production'), eggController.createPasteurizationLog);
 
@@ -101,7 +106,8 @@ router.get('/traceability-360/detail/:type/:id', permit('manage_traceability', '
 router.get('/traceability-360/raw-lots', permit('manage_traceability', 'manage_production', 'manage_packaging', 'manage_egg_dispatch', 'view_industrial_dashboard', 'manage_mp_reception', 'view_egg_inventory'), eggController.getRawMaterialLotsTraceability);
 router.get('/traceability-360/raw-lots/:id', permit('manage_traceability', 'manage_production', 'manage_packaging', 'manage_egg_dispatch', 'view_industrial_dashboard', 'manage_mp_reception', 'view_egg_inventory'), eggController.getRawMaterialLotDetail);
 router.get('/traceability-360/raw-lots/:id/report', permit('manage_traceability', 'manage_production', 'manage_packaging', 'manage_egg_dispatch', 'view_industrial_dashboard', 'manage_mp_reception', 'view_egg_inventory'), eggController.exportRawMaterialLotReport);
-router.get('/traceability-360/available-lots', permit('manage_traceability', 'manage_production', 'manage_packaging', 'manage_egg_dispatch', 'view_industrial_dashboard'), eggController.getAvailableSalesLots);
+router.get('/traceability-360/available-lots', permit('manage_pos_terminal', 'manage_pos', 'manage_traceability', 'manage_production', 'manage_packaging', 'manage_egg_dispatch', 'view_industrial_dashboard'), eggController.getAvailableSalesLots);
+router.get('/traceability-360/available-shell-lots', permit('manage_pos_terminal', 'manage_pos', 'manage_traceability', 'manage_production', 'manage_packaging', 'manage_egg_dispatch', 'manage_mp_reception', 'manage_egg_tarima_writeoffs', 'view_egg_inventory', 'view_industrial_dashboard'), eggController.getAvailableShellEggLots);
 router.get('/traceability-360/batch/:batchId/origin-certificate', permit('manage_traceability', 'manage_production', 'manage_packaging', 'manage_egg_dispatch', 'view_industrial_dashboard'), eggController.getOriginCertificateByBatch);
 router.post('/traceability-360/batch/:batchId/origin-certificate', permit('manage_traceability'), eggController.getOriginCertificateByBatch);
 router.get('/trace/:code', permit('manage_traceability', 'manage_production', 'manage_packaging', 'manage_egg_dispatch', 'view_industrial_dashboard'), eggController.getTraceability);

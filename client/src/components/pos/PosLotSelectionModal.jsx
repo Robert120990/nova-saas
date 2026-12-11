@@ -1,17 +1,22 @@
-import { 
-    Layers, 
-    X, 
-    Search, 
-    Loader2, 
-    Package, 
-    AlertTriangle, 
-    CheckCircle2, 
-    Plus 
+import { useState, useEffect } from 'react';
+import {
+    Layers,
+    X,
+    Search,
+    Loader2,
+    Package,
+    AlertTriangle,
+    CheckCircle2,
+    Plus,
+    Egg
 } from 'lucide-react';
+import { formatDate } from '../../utils/dateUtils';
+import PosShellEggTab from './PosShellEggTab';
 
 /**
  * PosLotSelectionModal Component
- * Modal for selecting egg production lots (Alt + Shift + L) with out-of-stock warning.
+ * Modal for selecting egg production lots (Alt + Shift + L) with out-of-stock warning,
+ * and shell egg tarimas (full/partial tarima, box, carton 30u, or individual egg unit).
  */
 const PosLotSelectionModal = ({
     isOpen,
@@ -25,8 +30,22 @@ const PosLotSelectionModal = ({
     handleSelectLot,
     lotWarningTarget,
     setLotWarningTarget,
-    executeAddLot
+    executeAddLot,
+    shellEggLots = [],
+    isLoadingShellLots = false,
+    onSelectShellEgg
 }) => {
+    const [activeTab, setActiveTab] = useState('packaged');
+
+    useEffect(() => {
+        if (!isOpen) return;
+        if (availableLots.length === 0 && shellEggLots.length > 0) {
+            setActiveTab('shell');
+        } else if (availableLots.length > 0) {
+            setActiveTab('packaged');
+        }
+    }, [isOpen, availableLots.length, shellEggLots.length]);
+
     if (!isOpen) return null;
 
     return (
@@ -58,6 +77,32 @@ const PosLotSelectionModal = ({
                         </button>
                     </div>
 
+                    {/* Tabs */}
+                    <div className="px-4 md:px-6 pt-3 bg-slate-50 border-b border-slate-200 flex flex-wrap gap-2">
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab('packaged')}
+                            className={`px-3.5 py-2 rounded-t-xl text-xs font-black uppercase tracking-wider border-b-2 transition-all flex items-center gap-1.5 ${
+                                activeTab === 'packaged'
+                                    ? 'border-amber-500 text-amber-700 bg-white'
+                                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                            }`}
+                        >
+                            <Layers size={14} /> Ovoproductos Envasados ({availableLots.length})
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab('shell')}
+                            className={`px-3.5 py-2 rounded-t-xl text-xs font-black uppercase tracking-wider border-b-2 transition-all flex items-center gap-1.5 ${
+                                activeTab === 'shell'
+                                    ? 'border-amber-500 text-amber-700 bg-white'
+                                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                            }`}
+                        >
+                            <Egg size={14} /> Huevo en Cáscara ({shellEggLots.length})
+                        </button>
+                    </div>
+
                     {/* Search and Filters Bar */}
                     <div className="p-4 md:p-6 bg-slate-50 border-b border-slate-100 flex flex-col md:flex-row gap-3 items-center justify-between">
                         <div className="relative flex-1 w-full">
@@ -67,7 +112,7 @@ const PosLotSelectionModal = ({
                                 type="text"
                                 value={lotSearch}
                                 onChange={e => setLotSearch(e.target.value)}
-                                placeholder="Buscar por lote, código de barras, producto o presentación..."
+                                placeholder={activeTab === 'shell' ? 'Buscar por lote proveedor, tarima, tamaño o código...' : 'Buscar por lote, código de barras, producto o presentación...'}
                                 className="w-full pl-10 pr-8 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-400 transition-all"
                             />
                             {lotSearch && (
@@ -77,20 +122,29 @@ const PosLotSelectionModal = ({
                             )}
                         </div>
                         
-                        <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer select-none bg-white px-3 py-2 rounded-xl border border-slate-200 hover:border-amber-300 transition-all shrink-0">
-                            <input 
-                                type="checkbox" 
-                                checked={showAllLots} 
-                                onChange={e => setShowAllLots(e.target.checked)}
-                                className="rounded text-amber-600 focus:ring-amber-500 w-4 h-4 accent-amber-600"
-                            />
-                            <span>Mostrar lotes sin existencias (Stock: 0)</span>
-                        </label>
+                        {activeTab === 'packaged' && (
+                            <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer select-none bg-white px-3 py-2 rounded-xl border border-slate-200 hover:border-amber-300 transition-all shrink-0">
+                                <input 
+                                    type="checkbox" 
+                                    checked={showAllLots} 
+                                    onChange={e => setShowAllLots(e.target.checked)}
+                                    className="rounded text-amber-600 focus:ring-amber-500 w-4 h-4 accent-amber-600"
+                                />
+                                <span>Mostrar lotes sin existencias (Stock: 0)</span>
+                            </label>
+                        )}
                     </div>
 
                     {/* Lots List / Cards */}
                     <div className="flex-1 overflow-y-auto p-4 md:p-6 custom-scrollbar">
-                        {isLoadingLots ? (
+                        {activeTab === 'shell' ? (
+                            <PosShellEggTab
+                                shellLots={shellEggLots}
+                                isLoading={isLoadingShellLots}
+                                search={lotSearch}
+                                onSelectShellEgg={onSelectShellEgg}
+                            />
+                        ) : isLoadingLots ? (
                             <div className="py-16 flex flex-col items-center justify-center text-slate-400 gap-3">
                                 <Loader2 size={32} className="animate-spin text-amber-500" />
                                 <span className="text-xs font-bold uppercase tracking-wider">Cargando inventario de lotes...</span>
@@ -138,7 +192,7 @@ const PosLotSelectionModal = ({
                                                     <div>
                                                         <span className="text-[9px] font-bold uppercase text-slate-400 block">Vencimiento</span>
                                                         <span className={`font-semibold ${lot.is_expired ? 'text-rose-600 font-bold' : 'text-slate-700'}`}>
-                                                            {lot.expiry_date ? new Date(lot.expiry_date).toLocaleDateString('es-SV') : 'N/A'}
+                                                            {lot.expiry_date ? formatDate(lot.expiry_date) : 'N/A'}
                                                             {lot.is_expired && ' (Vencido)'}
                                                         </span>
                                                     </div>
@@ -173,7 +227,11 @@ const PosLotSelectionModal = ({
 
                     {/* Footer */}
                     <div className="p-4 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 font-medium">
-                        <span>Mostrando {availableLots.length} lotes encontrados</span>
+                        <span>
+                            {activeTab === 'shell'
+                                ? `Mostrando ${shellEggLots.length} lote(s) de huevo en cáscara con saldo`
+                                : `Mostrando ${availableLots.length} lotes encontrados`}
+                        </span>
                         <button 
                             type="button"
                             onClick={onClose}

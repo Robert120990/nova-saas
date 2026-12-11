@@ -753,7 +753,25 @@ const SalesTerminal = () => {
         retry: false
     });
 
-    const hasEggLots = companyEggLots.length > 0;
+    const {
+        data: companyShellEggLots = [],
+        isLoading: isLoadingShellLots,
+        refetch: refetchShellLots
+    } = useQuery({
+        queryKey: ['sales-company-shell-egg-lots', user?.company_id],
+        queryFn: async () => {
+            try {
+                const res = await axios.get('/api/egg-industrial/traceability-360/available-shell-lots');
+                return Array.isArray(res.data?.data) ? res.data.data : (Array.isArray(res.data) ? res.data : []);
+            } catch {
+                return [];
+            }
+        },
+        staleTime: 60 * 1000,
+        retry: false
+    });
+
+    const hasEggLots = companyEggLots.length > 0 || companyShellEggLots.length > 0;
 
     const availableLots = useMemo(() => {
         if (!companyEggLots || companyEggLots.length === 0) return [];
@@ -776,8 +794,9 @@ const SalesTerminal = () => {
     useEffect(() => {
         if (isLotModalOpen && hasEggLots) {
             refetchLots();
+            refetchShellLots();
         }
-    }, [isLotModalOpen, hasEggLots, refetchLots]);
+    }, [isLotModalOpen, hasEggLots, refetchLots, refetchShellLots]);
 
     const { data: customerDiscounts = [] } = useQuery({
         queryKey: ['customer-discounts', sellerSession?.branch_id],
@@ -1999,6 +2018,8 @@ const SalesTerminal = () => {
 
             localStorage.removeItem(DRAFT_KEY);
             queryClient.invalidateQueries({ queryKey: ['sales'] });
+            queryClient.invalidateQueries({ queryKey: ['sales-company-egg-lots'] });
+            queryClient.invalidateQueries({ queryKey: ['sales-company-shell-egg-lots'] });
             queryClient.invalidateQueries({ queryKey: ['products'] });
             queryClient.invalidateQueries({ queryKey: ['terminal-products'] });
             queryClient.invalidateQueries({ queryKey: ['inventory'] });
@@ -2404,7 +2425,8 @@ const SalesTerminal = () => {
                     venta_exenta: itemVentaExenta,
                     tributos: fuelTributos,
                     exento: isItemExento,
-                    referencedDoc: (tipoDte === '05' && linkedDocs.length > 0) ? linkedDocs[0].doc_number : (item.referencedDoc || null)
+                    referencedDoc: (tipoDte === '05' && linkedDocs.length > 0) ? linkedDocs[0].doc_number : (item.referencedDoc || null),
+                    egg_shell_sale: item.egg_shell_sale || null
                 };
             }),
             payments: (tipoDte === '05' || tipoDte === '07') ? [] : payments.map(p => ({
@@ -2959,6 +2981,33 @@ const SalesTerminal = () => {
         setTimeout(() => barcodeInputRef.current?.focus(), 100);
     };
 
+    const handleSelectShellEgg = (selection) => {
+        if (!selection || !selection.egg_shell_sale) return;
+        let finalPrice = parseFloat(selection.precio) || 0;
+        if (tipoDte === '04' && !remisionConValores) finalPrice = 0.00001;
+
+        setCart(prev => [...prev, {
+            id: `egg-shell-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            combo_id: null,
+            nombre: selection.nombre,
+            codigo: selection.codigo,
+            tipo_combustible: 0,
+            precio: finalPrice,
+            cantidad: Math.max(1, parseInt(selection.cantidad, 10) || 1),
+            descuento: 0,
+            exento: false,
+            isManual: true,
+            isEggShellSale: true,
+            discountRule: null,
+            egg_shell_sale: selection.egg_shell_sale
+        }]);
+
+        setIsLotModalOpen(false);
+        setLotWarningTarget(null);
+        toast.success(`Huevo en cáscara agregado (${selection.egg_shell_sale.breakdown_label}).`);
+        setTimeout(() => barcodeInputRef.current?.focus(), 100);
+    };
+
     const handleAddFuelToCart = () => {
         const qty = parseFloat(fuelQty);
         const discountRule = getCustomerDiscount(fuelProd?.id);
@@ -3420,6 +3469,43 @@ const SalesTerminal = () => {
 
                 if (field === 'cantidad') {
                     const newQty = parseFloat(value) || 0;
+                    if (item.isEggShellSale && item.egg_shell_sale) {
+                        const shell = item.egg_shell_sale;
+                        if (shell.sale_unit_mode === 'mixto' || shell.sale_unit_mode === 'tarima_completa') {
+                            toast.info('Para modificar tarima completa o desglose mixto, vuelve a seleccionarlo en Lotes.');
+                            return item;
+                        }
+                        const intQty = Math.max(1, Math.floor(newQty));
+                        const unitMult = shell.sale_unit_mode === 'carton' ? 30 : (shell.sale_unit_mode === 'unidad' ? 1 : 360);
+                        const newTotalUnits = intQty * unitMult;
+                        if (shell.max_avail_units > 0 && newTotalUnits > shell.max_avail_units) {
+                            toast.error(`Solo hay ${shell.max_avail_units} huevos disponibles en la tarima #${shell.tarima_number}.`);
+                            return item;
+                        }
+                        const newBoxes = Math.floor(newTotalUnits / 360);
+                        const newCartons = Math.floor((newTotalUnits % 360) / 30);
+                        const newUnits = newTotalUnits % 30;
+                        const newLbs = shell.max_avail_units > 0
+                            ? Math.min(shell.max_avail_lbs || 0, Math.round(((shell.max_avail_lbs || 0) / shell.max_avail_units) * newTotalUnits * 100) / 100)
+                            : shell.quantity_lbs;
+                        const bParts = [];
+                        if (newBoxes > 0) bParts.push(`${newBoxes} cjs`);
+                        if (newCartons > 0) bParts.push(`${newCartons} cart.`);
+                        if (newUnits > 0) bParts.push(`${newUnits} u.`);
+                        return {
+                            ...item,
+                            cantidad: intQty,
+                            egg_shell_sale: {
+                                ...shell,
+                                boxes_count: newBoxes,
+                                cartons_count: newCartons,
+                                units_count: newUnits,
+                                total_units: newTotalUnits,
+                                quantity_lbs: newLbs,
+                                breakdown_label: bParts.join(' + ')
+                            }
+                        };
+                    }
                     const res = computeItemDiscount(item, newQty);
                     return { 
                         ...item, 
@@ -4087,6 +4173,12 @@ const SalesTerminal = () => {
                                                             <span className="inline-flex items-center gap-1 text-[8px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded-full" title={`Precio pactado en acuerdo con cliente: $${parseFloat(item.precio || 0).toFixed(2)}`}>
                                                                 <Handshake size={9} className="text-indigo-600" />
                                                                 Pactado
+                                                            </span>
+                                                        )}
+                                                        {item.isEggShellSale && item.egg_shell_sale && (
+                                                            <span className="inline-flex items-center gap-1 text-[8px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded-full">
+                                                                <Layers size={9} className="text-amber-600" />
+                                                                T#{item.egg_shell_sale.tarima_number} ({item.egg_shell_sale.breakdown_label})
                                                             </span>
                                                         )}
                                                     </div>
@@ -4878,7 +4970,7 @@ const SalesTerminal = () => {
                 }}
             />
 
-            {/* Modal de Selección de Lotes Ovoproductos (Alt + Shift + L) */}
+            {/* Modal de Selección de Lotes Ovoproductos y Huevo en Cáscara (Alt + Shift + L) */}
             <PosLotSelectionModal
                 isOpen={isLotModalOpen && hasEggLots}
                 onClose={() => { setIsLotModalOpen(false); setLotWarningTarget(null); }}
@@ -4892,6 +4984,9 @@ const SalesTerminal = () => {
                 lotWarningTarget={lotWarningTarget}
                 setLotWarningTarget={setLotWarningTarget}
                 executeAddLot={executeAddLot}
+                shellEggLots={companyShellEggLots}
+                isLoadingShellLots={isLoadingShellLots}
+                onSelectShellEgg={handleSelectShellEgg}
             />
 
             {/* Modal de Descuento por Ítem */}

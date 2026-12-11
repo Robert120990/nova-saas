@@ -7,16 +7,38 @@ import Money from '../../ui/Money';
 import InvoicePickerSection from './InvoicePickerSection';
 import ShrinkageDetailsSection from './ShrinkageDetailsSection';
 import TarimaPickerSection from './TarimaPickerSection';
-import { REASON_OPTIONS, CARTONS_PER_BOX, formatLbs, lbsToKg } from './constants';
+import {
+    REASON_OPTIONS,
+    UNITS_PER_CARTON,
+    UNITS_PER_BOX,
+    formatEggUnitsBreakdown,
+    formatLbs,
+    lbsToKg
+} from './constants';
 import { getApiErrorMessage } from '../../../utils/apiUtils';
 import { formatDate } from '../../../utils/dateUtils';
 
-function calcProportionalLbs(tarima, boxes, cartons) {
+function getTarimaAvailUnits(tarima) {
+    if (tarima?.available_total_units !== undefined && tarima?.available_total_units !== null) {
+        return Math.max(0, parseInt(tarima.available_total_units, 10) || 0);
+    }
+    return Math.max(0, ((parseInt(tarima?.available_boxes, 10) || 0) * UNITS_PER_BOX)
+        + ((parseInt(tarima?.available_loose_cartons, 10) || 0) * UNITS_PER_CARTON)
+        + (parseInt(tarima?.available_loose_units, 10) || 0));
+}
+
+function calcProportionalLbs(tarima, boxes, cartons, units = 0, fallbackLbsPerBox = 47.88) {
     const b = Math.max(0, parseInt(boxes, 10) || 0);
     const c = Math.max(0, parseInt(cartons, 10) || 0);
-    if (b === tarima.available_boxes && c === 0) return tarima.available_lbs;
-    const avgPerBox = tarima.available_boxes > 0 ? tarima.available_lbs / tarima.available_boxes : 46;
-    const equivBoxes = b + c / CARTONS_PER_BOX;
+    const u = Math.max(0, parseInt(units, 10) || 0);
+    const reqUnits = (b * UNITS_PER_BOX) + (c * UNITS_PER_CARTON) + u;
+    const availUnits = getTarimaAvailUnits(tarima);
+    if (reqUnits === availUnits && availUnits > 0) return tarima.available_lbs;
+    if (availUnits > 0 && reqUnits > 0 && Number(tarima.available_lbs) > 0) {
+        return Math.min(tarima.available_lbs, Math.round((tarima.available_lbs / availUnits) * reqUnits * 100) / 100);
+    }
+    const avgPerBox = tarima.avg_lbs_per_box || fallbackLbsPerBox || 47.88;
+    const equivBoxes = reqUnits / UNITS_PER_BOX;
     return Math.min(tarima.available_lbs, Math.round(avgPerBox * equivBoxes * 100) / 100);
 }
 
@@ -90,14 +112,19 @@ export default function LinkInvoiceTarimasModal({
                 if (target) {
                     const isMerma = startReason === 'merma_dano';
                     const initBoxes = isMerma ? Math.min(1, target.available_boxes) : target.available_boxes;
-                    const initLbs = target.available_boxes > 0
-                        ? calcProportionalLbs(target, initBoxes, 0)
+                    const initCartons = isMerma ? 0 : (target.available_loose_cartons || 0);
+                    const initUnits = isMerma ? 0 : (target.available_loose_units || 0);
+                    const fallbackAvg = Number(meta?.avg_lbs_per_box || defaultLot?.avg_lbs_per_box || 47.88);
+                    const initLbs = getTarimaAvailUnits(target) > 0
+                        ? calcProportionalLbs(target, initBoxes, initCartons, initUnits, fallbackAvg)
                         : target.available_lbs;
                     setSelectedTarimas({
                         [target.tarima_number]: {
                             tarima_number: target.tarima_number,
                             boxes_count: initBoxes,
-                            cartons_count: 0,
+                            cartons_count: initCartons,
+                            units_count: initUnits,
+                            sale_unit_mode: isMerma ? 'tarima_parcial' : 'tarima_completa',
                             quantity_lbs: initLbs
                         }
                     });
@@ -143,13 +170,18 @@ export default function LinkInvoiceTarimasModal({
                 delete next[t.tarima_number];
             } else {
                 const initBoxes = reasonType === 'merma_dano' ? Math.min(1, t.available_boxes) : t.available_boxes;
-                const initLbs = t.available_boxes > 0
-                    ? calcProportionalLbs(t, initBoxes, 0)
+                const initCartons = reasonType === 'merma_dano' ? 0 : (t.available_loose_cartons || 0);
+                const initUnits = reasonType === 'merma_dano' ? 0 : (t.available_loose_units || 0);
+                const fallbackAvg = Number(meta?.avg_lbs_per_box || currentLot?.avg_lbs_per_box || 47.88);
+                const initLbs = getTarimaAvailUnits(t) > 0
+                    ? calcProportionalLbs(t, initBoxes, initCartons, initUnits, fallbackAvg)
                     : t.available_lbs;
                 next[t.tarima_number] = {
                     tarima_number: t.tarima_number,
                     boxes_count: initBoxes,
-                    cartons_count: 0,
+                    cartons_count: initCartons,
+                    units_count: initUnits,
+                    sale_unit_mode: reasonType === 'merma_dano' ? 'tarima_parcial' : 'tarima_completa',
                     quantity_lbs: initLbs
                 };
             }
@@ -162,8 +194,10 @@ export default function LinkInvoiceTarimasModal({
             ...prev,
             [t.tarima_number]: {
                 tarima_number: t.tarima_number,
-                boxes_count: t.available_boxes,
-                cartons_count: 0,
+                boxes_count: t.available_boxes || 0,
+                cartons_count: t.available_loose_cartons || 0,
+                units_count: t.available_loose_units || 0,
+                sale_unit_mode: 'tarima_completa',
                 quantity_lbs: t.available_lbs
             }
         }));
@@ -174,8 +208,10 @@ export default function LinkInvoiceTarimasModal({
         availTarimas.forEach((t) => {
             next[t.tarima_number] = {
                 tarima_number: t.tarima_number,
-                boxes_count: t.available_boxes,
-                cartons_count: 0,
+                boxes_count: t.available_boxes || 0,
+                cartons_count: t.available_loose_cartons || 0,
+                units_count: t.available_loose_units || 0,
+                sale_unit_mode: 'tarima_completa',
                 quantity_lbs: t.available_lbs
             };
         });
@@ -183,38 +219,115 @@ export default function LinkInvoiceTarimasModal({
     };
 
     const updateTarimaField = (t, field, rawVal) => {
+        const fallbackAvg = Number(meta?.avg_lbs_per_box || currentLot?.avg_lbs_per_box || 47.88);
+        const availUnits = getTarimaAvailUnits(t);
+
+        if (field === 'sale_unit_mode') {
+            setSelectedTarimas((prev) => {
+                const existing = prev[t.tarima_number];
+                if (!existing) return prev;
+                if (rawVal === 'tarima_completa') {
+                    return {
+                        ...prev,
+                        [t.tarima_number]: {
+                            ...existing,
+                            sale_unit_mode: 'tarima_completa',
+                            boxes_count: t.available_boxes || 0,
+                            cartons_count: t.available_loose_cartons || 0,
+                            units_count: t.available_loose_units || 0,
+                            quantity_lbs: t.available_lbs
+                        }
+                    };
+                }
+                if (rawVal === 'tarima_parcial') {
+                    const b = Math.min(1, t.available_boxes || 0);
+                    return {
+                        ...prev,
+                        [t.tarima_number]: {
+                            ...existing,
+                            sale_unit_mode: 'tarima_parcial',
+                            boxes_count: b,
+                            cartons_count: 0,
+                            units_count: 0,
+                            quantity_lbs: calcProportionalLbs(t, b, 0, 0, fallbackAvg)
+                        }
+                    };
+                }
+                if (rawVal === 'carton') {
+                    const c = availUnits >= UNITS_PER_CARTON ? 1 : 0;
+                    return {
+                        ...prev,
+                        [t.tarima_number]: {
+                            ...existing,
+                            sale_unit_mode: 'carton',
+                            boxes_count: 0,
+                            cartons_count: c,
+                            units_count: 0,
+                            quantity_lbs: calcProportionalLbs(t, 0, c, 0, fallbackAvg)
+                        }
+                    };
+                }
+                if (rawVal === 'unidad') {
+                    const u = availUnits >= 1 ? 1 : 0;
+                    return {
+                        ...prev,
+                        [t.tarima_number]: {
+                            ...existing,
+                            sale_unit_mode: 'unidad',
+                            boxes_count: 0,
+                            cartons_count: 0,
+                            units_count: u,
+                            quantity_lbs: calcProportionalLbs(t, 0, 0, u, fallbackAvg)
+                        }
+                    };
+                }
+                return {
+                    ...prev,
+                    [t.tarima_number]: { ...existing, sale_unit_mode: rawVal }
+                };
+            });
+            return;
+        }
+
         const numVal = rawVal === '' ? '' : Number(rawVal);
         setSelectedTarimas((prev) => {
             const existing = prev[t.tarima_number];
             if (!existing) return prev;
-            if (field === 'boxes_count') {
-                const boxes = numVal === '' ? '' : Math.max(0, Math.min(t.available_boxes, Math.floor(numVal)));
-                const cartons = boxes === t.available_boxes ? 0 : (existing.cartons_count || 0);
+
+            if (field === 'boxes_count' || field === 'cartons_count' || field === 'units_count') {
+                let b = field === 'boxes_count' ? (numVal === '' ? '' : Math.max(0, Math.floor(numVal))) : (existing.boxes_count || 0);
+                let c = field === 'cartons_count' ? (numVal === '' ? '' : Math.max(0, Math.floor(numVal))) : (existing.cartons_count || 0);
+                let u = field === 'units_count' ? (numVal === '' ? '' : Math.max(0, Math.floor(numVal))) : (existing.units_count || 0);
+
+                if (availUnits > 0) {
+                    const reqU = ((parseInt(b, 10) || 0) * UNITS_PER_BOX)
+                        + ((parseInt(c, 10) || 0) * UNITS_PER_CARTON)
+                        + (parseInt(u, 10) || 0);
+                    if (reqU > availUnits) {
+                        if (field === 'boxes_count') b = Math.floor(availUnits / UNITS_PER_BOX);
+                        if (field === 'cartons_count') {
+                            const rem = Math.max(0, availUnits - ((parseInt(b, 10) || 0) * UNITS_PER_BOX) - (parseInt(u, 10) || 0));
+                            c = Math.floor(rem / UNITS_PER_CARTON);
+                        }
+                        if (field === 'units_count') {
+                            const rem = Math.max(0, availUnits - ((parseInt(b, 10) || 0) * UNITS_PER_BOX) - ((parseInt(c, 10) || 0) * UNITS_PER_CARTON));
+                            u = rem;
+                        }
+                    }
+                }
+
                 return {
                     ...prev,
                     [t.tarima_number]: {
                         ...existing,
-                        boxes_count: boxes,
-                        cartons_count: cartons,
-                        quantity_lbs: boxes === '' && cartons === 0 ? 0 : calcProportionalLbs(t, boxes, cartons)
+                        boxes_count: b,
+                        cartons_count: c,
+                        units_count: u,
+                        quantity_lbs: calcProportionalLbs(t, b, c, u, fallbackAvg)
                     }
                 };
             }
-            if (field === 'cartons_count') {
-                const cartons = numVal === '' ? '' : Math.max(0, Math.min(CARTONS_PER_BOX - 1, Math.floor(numVal)));
-                const curBoxes = existing.boxes_count === t.available_boxes && cartons > 0
-                    ? Math.max(0, t.available_boxes - 1)
-                    : existing.boxes_count;
-                return {
-                    ...prev,
-                    [t.tarima_number]: {
-                        ...existing,
-                        boxes_count: curBoxes,
-                        cartons_count: cartons,
-                        quantity_lbs: calcProportionalLbs(t, curBoxes, cartons)
-                    }
-                };
-            }
+
             const lbs = numVal === '' ? '' : Math.max(0, Math.min(t.available_lbs, numVal));
             return {
                 ...prev,
@@ -226,15 +339,26 @@ export default function LinkInvoiceTarimasModal({
     const selectedList = useMemo(() => Object.values(selectedTarimas), [selectedTarimas]);
 
     const totals = useMemo(() => {
-        return selectedList.reduce(
-            (acc, t) => ({
-                tarimas: acc.tarimas + 1,
-                boxes: acc.boxes + (parseInt(t.boxes_count, 10) || 0),
-                cartons: acc.cartons + (parseInt(t.cartons_count, 10) || 0),
-                lbs: Math.round((acc.lbs + (parseFloat(t.quantity_lbs) || 0)) * 100) / 100
-            }),
-            { tarimas: 0, boxes: 0, cartons: 0, lbs: 0 }
+        const agg = selectedList.reduce(
+            (acc, t) => {
+                const b = parseInt(t.boxes_count, 10) || 0;
+                const c = parseInt(t.cartons_count, 10) || 0;
+                const u = parseInt(t.units_count, 10) || 0;
+                return {
+                    tarimas: acc.tarimas + 1,
+                    totalUnitsSum: acc.totalUnitsSum + (b * UNITS_PER_BOX) + (c * UNITS_PER_CARTON) + u,
+                    lbs: Math.round((acc.lbs + (parseFloat(t.quantity_lbs) || 0)) * 100) / 100
+                };
+            },
+            { tarimas: 0, totalUnitsSum: 0, lbs: 0 }
         );
+        return {
+            tarimas: agg.tarimas,
+            boxes: Math.floor(agg.totalUnitsSum / UNITS_PER_BOX),
+            cartons: Math.floor((agg.totalUnitsSum % UNITS_PER_BOX) / UNITS_PER_CARTON),
+            units: agg.totalUnitsSum % UNITS_PER_CARTON,
+            lbs: agg.lbs
+        };
     }, [selectedList]);
 
     const estimatedCostUsd = Math.round(totals.lbs * (parseFloat(unitCostPerLb) || 0) * 100) / 100;
@@ -242,9 +366,13 @@ export default function LinkInvoiceTarimasModal({
     const createMutation = useMutation({
         mutationFn: async (payload) => (await axios.post('/api/egg-industrial/tarima-writeoffs', payload)).data,
         onSuccess: (data) => {
-            const cartonTxt = data.cartons_count > 0 ? ` + ${data.cartons_count} cart.` : '';
+            const qtyLabel = formatEggUnitsBreakdown({
+                boxes: data.boxes_count,
+                cartons: data.cartons_count,
+                units: data.units_count
+            });
             toast.success(
-                `Movimiento registrado: ${data.tarimas_count} tarima(s) (${data.boxes_count} cajas${cartonTxt} / ${formatLbs(data.quantity_lbs)} lbs).`
+                `Movimiento registrado: ${data.tarimas_count} tarima(s) (${qtyLabel} / ${formatLbs(data.quantity_lbs)} lbs).`
             );
             onSuccess?.(data);
             onClose();
@@ -281,7 +409,9 @@ export default function LinkInvoiceTarimasModal({
             tarimas: selectedList.map((t) => ({
                 tarima_number: t.tarima_number,
                 boxes_count: parseInt(t.boxes_count, 10) || 0,
-                cartons_count: isMerma ? (parseInt(t.cartons_count, 10) || 0) : 0,
+                cartons_count: parseInt(t.cartons_count, 10) || 0,
+                units_count: parseInt(t.units_count, 10) || 0,
+                sale_unit_mode: t.sale_unit_mode || undefined,
                 quantity_lbs: parseFloat(t.quantity_lbs) || 0
             })),
             notes: notes.trim() || null
@@ -406,7 +536,8 @@ export default function LinkInvoiceTarimasModal({
                             onSelectAllVisible={selectAllVisible}
                             onClearSelection={() => setSelectedTarimas({})}
                             onUpdateTarimaField={updateTarimaField}
-                            showCartons={isMerma}
+                            isMerma={isMerma}
+                            showUnitControls={true}
                         />
                     )}
 
@@ -430,7 +561,7 @@ export default function LinkInvoiceTarimasModal({
                             {totals.tarimas} tarima(s)
                         </span>
                         <span className="font-bold text-slate-700">
-                            {totals.boxes.toLocaleString('en-US')} cjs{totals.cartons > 0 ? ` + ${totals.cartons} cart.` : ''}
+                            {formatEggUnitsBreakdown({ boxes: totals.boxes, cartons: totals.cartons, units: totals.units })}
                         </span>
                         <span className="font-bold text-slate-700">
                             {formatLbs(totals.lbs)} Lbs <span className="text-slate-400 font-medium">({lbsToKg(totals.lbs)} Kg)</span>

@@ -1,5 +1,10 @@
 const { owned, fail, number, pool } = require('./shared');
-const { getConsumedWriteOffsByCompany } = require('../../../services/eggIndustrial/eggRawMaterialWriteOff.service');
+const {
+    getConsumedWriteOffsByCompany,
+    CARTONS_PER_BOX,
+    UNITS_PER_CARTON,
+    UNITS_PER_BOX
+} = require('../../../services/eggIndustrial/eggRawMaterialWriteOff.service');
 
 // Asegurar existencia de columna initial_boxes en egg_raw_materials de forma auto-migrable
 pool.query("SHOW COLUMNS FROM egg_raw_materials LIKE 'initial_boxes'")
@@ -96,28 +101,47 @@ const getRawMaterials = async (req, res) => {
                 const origLbs = parseFloat(t.net_weight_lbs || t.gross_weight_lbs) || 0;
 
                 const prodUsed = consumed.tarimas[tarimaNum] || { boxes: 0, lbs: 0 };
-                const woUsed = writeOffs.tarimas[tarimaNum] || { boxes: 0, lbs: 0, refs: [] };
-                const totalUsedBoxes = prodUsed.boxes + woUsed.boxes;
+                const woUsed = writeOffs.tarimas[tarimaNum] || { boxes: 0, cartons: 0, units: 0, totalUnits: 0, lbs: 0, refs: [] };
+                const origTotalUnits = origBoxes * UNITS_PER_BOX;
+                const prodTotalUnits = prodUsed.boxes * UNITS_PER_BOX;
+                const woTotalUnits = woUsed.totalUnits !== undefined
+                    ? woUsed.totalUnits
+                    : ((woUsed.boxes * UNITS_PER_BOX) + ((woUsed.cartons || 0) * UNITS_PER_CARTON) + (woUsed.units || 0));
+
+                const rawAvailUnits = Math.max(0, origTotalUnits - prodTotalUnits - woTotalUnits);
                 const totalUsedLbs = Math.round((prodUsed.lbs + woUsed.lbs) * 100) / 100;
-                const availBoxes = Math.max(0, origBoxes - totalUsedBoxes);
                 const availLbs = Math.max(0, Math.round((origLbs - totalUsedLbs) * 100) / 100);
 
                 const barcode = `TAR-${lotCode}-${String(tarimaNum).padStart(2, '0')}`;
-                const isDepleted = (origLbs > 0 ? availLbs <= 0.01 : availBoxes <= 0) || parseFloat(rm.stock_lbs) <= 0.01;
-                const effectiveAvailBoxes = isDepleted ? 0 : availBoxes;
+                const isDepleted = (origBoxes > 0 ? rawAvailUnits <= 0 : availLbs <= 0.01) || parseFloat(rm.stock_lbs) <= 0.01;
+                const effectiveAvailUnits = isDepleted ? 0 : rawAvailUnits;
+
+                const availBoxes = Math.floor(effectiveAvailUnits / UNITS_PER_BOX);
+                const availLooseCartons = Math.floor((effectiveAvailUnits % UNITS_PER_BOX) / UNITS_PER_CARTON);
+                const availLooseUnits = effectiveAvailUnits % UNITS_PER_CARTON;
+                const availTotalCartons = Math.floor(effectiveAvailUnits / UNITS_PER_CARTON);
+                const avgLbsPerBox = origBoxes > 0 && origLbs > 0 ? Math.round((origLbs / origBoxes) * 100) / 100 : 47.88;
+                const totalUsedBoxes = prodUsed.boxes + woUsed.boxes;
 
                 return {
                     tarima_number: tarimaNum,
                     original_boxes: origBoxes,
                     original_lbs: origLbs,
+                    avg_lbs_per_box: avgLbsPerBox,
                     prod_boxes: prodUsed.boxes,
                     prod_lbs: Math.round(prodUsed.lbs * 100) / 100,
                     writeoff_boxes: woUsed.boxes,
+                    writeoff_cartons: woUsed.cartons || 0,
+                    writeoff_units: woUsed.units || 0,
                     writeoff_lbs: Math.round(woUsed.lbs * 100) / 100,
                     writeoff_refs: woUsed.refs || [],
                     consumed_boxes: totalUsedBoxes,
                     consumed_lbs: totalUsedLbs,
-                    available_boxes: effectiveAvailBoxes,
+                    available_boxes: availBoxes,
+                    available_loose_cartons: availLooseCartons,
+                    available_loose_units: availLooseUnits,
+                    available_total_cartons: availTotalCartons,
+                    available_total_units: effectiveAvailUnits,
                     available_lbs: availLbs,
                     barcode: barcode,
                     storage_location: t.storage_location || rm.storage_location || 'abajo',

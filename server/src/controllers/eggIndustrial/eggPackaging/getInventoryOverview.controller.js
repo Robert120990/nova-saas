@@ -2,7 +2,9 @@ const { pool, ensureEggSchema } = require('./shared');
 const {
     getConsumedWriteOffsByCompany,
     getProductionConsumptionByCompany,
-    getShellEggShrinkageRecords
+    getShellEggShrinkageRecords,
+    UNITS_PER_BOX,
+    UNITS_PER_CARTON
 } = require('../../../services/eggIndustrial/eggRawMaterialWriteOff.service');
 
 /**
@@ -74,17 +76,32 @@ const getInventoryOverview = async (req, res) => {
                 const origBoxes = parseInt(t.boxes_count || 0, 10);
                 const origLbs = parseFloat(t.net_weight_lbs || t.gross_weight_lbs || 0);
                 const pUsed = prodLot[num] || { boxes: 0, lbs: 0 };
-                const wUsed = woLot.tarimas[num] || { boxes: 0, lbs: 0, refs: [] };
-                const availBoxes = Math.max(0, origBoxes - pUsed.boxes - wUsed.boxes);
+                const wUsed = woLot.tarimas[num] || { boxes: 0, cartons: 0, units: 0, totalUnits: 0, lbs: 0, refs: [] };
+                const origTotalUnits = origBoxes * UNITS_PER_BOX;
+                const prodTotalUnits = pUsed.boxes * UNITS_PER_BOX;
+                const woTotalUnits = wUsed.totalUnits !== undefined
+                    ? wUsed.totalUnits
+                    : ((wUsed.boxes * UNITS_PER_BOX) + ((wUsed.cartons || 0) * UNITS_PER_CARTON) + (wUsed.units || 0));
+                const rawAvailUnits = Math.max(0, origTotalUnits - prodTotalUnits - woTotalUnits);
                 const availLbs = Math.max(0, Math.round((origLbs - pUsed.lbs - wUsed.lbs) * 100) / 100);
-                const isDepleted = (availBoxes <= 0 && availLbs <= 0.01) || stockLbs <= 0.01;
+                const isDepleted = (origBoxes > 0 ? rawAvailUnits <= 0 : availLbs <= 0.01) || stockLbs <= 0.01;
+                const effectiveUnits = isDepleted ? 0 : rawAvailUnits;
+                const availBoxes = Math.floor(effectiveUnits / UNITS_PER_BOX);
+                const availLooseCartons = Math.floor((effectiveUnits % UNITS_PER_BOX) / UNITS_PER_CARTON);
+                const availLooseUnits = effectiveUnits % UNITS_PER_CARTON;
                 return {
                     ...t,
                     tarima_number: num,
                     available_boxes: availBoxes,
+                    available_loose_cartons: availLooseCartons,
+                    available_loose_units: availLooseUnits,
+                    available_total_cartons: Math.floor(effectiveUnits / UNITS_PER_CARTON),
+                    available_total_units: effectiveUnits,
                     available_lbs: availLbs,
                     prod_boxes: pUsed.boxes,
                     writeoff_boxes: wUsed.boxes,
+                    writeoff_cartons: wUsed.cartons || 0,
+                    writeoff_units: wUsed.units || 0,
                     writeoff_refs: wUsed.refs || [],
                     is_depleted: isDepleted
                 };
@@ -110,6 +127,8 @@ const getInventoryOverview = async (req, res) => {
                 total_boxes: boxes,
                 initial_boxes: parseInt(rm.initial_boxes || 0, 10),
                 writeoff_boxes: woLot.totalBoxes || 0,
+                writeoff_cartons: woLot.totalCartons || 0,
+                writeoff_units: woLot.totalUnits || 0,
                 weight_lbs: parseFloat(rm.weight_lbs || 0),
                 stock_lbs: stockLbs,
                 stock_kg: Math.round(stockLbs * 0.453592 * 100) / 100,

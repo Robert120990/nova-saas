@@ -1,5 +1,5 @@
 import { CheckSquare, Square, Search } from 'lucide-react';
-import { formatLbs } from './constants';
+import { SALE_UNIT_MODES, formatEggUnitsBreakdown, formatLbs } from './constants';
 
 export default function TarimaPickerSection({
     availTarimas = [],
@@ -11,15 +11,18 @@ export default function TarimaPickerSection({
     onSelectAllVisible,
     onClearSelection,
     onUpdateTarimaField,
-    showCartons = false
+    isMerma = false,
+    showCartons = true,
+    showUnitControls = true
 }) {
     const selectedCount = Object.keys(selectedTarimas).length;
+    const allowPartial = showUnitControls || showCartons;
 
     return (
         <div className="space-y-2.5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                    3. Seleccione Tarimas ({selectedCount} seleccionadas)
+                    3. Seleccione Tarimas / Fracción ({selectedCount} seleccionadas)
                 </label>
                 <div className="flex items-center gap-2 flex-wrap">
                     <div className="relative">
@@ -56,16 +59,22 @@ export default function TarimaPickerSection({
                     No hay tarimas disponibles que coincidan con el filtro.
                 </p>
             ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-64 overflow-y-auto p-1">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-72 overflow-y-auto p-1">
                     {availTarimas.map((t) => {
                         const sel = selectedTarimas[t.tarima_number];
                         const isChecked = Boolean(sel);
+                        const availSummary = formatEggUnitsBreakdown({
+                            boxes: t.available_boxes,
+                            cartons: t.available_loose_cartons || 0,
+                            units: t.available_loose_units || 0
+                        });
+                        const curMode = sel?.sale_unit_mode || 'tarima_completa';
                         return (
                             <div
                                 key={t.tarima_number}
                                 className={`rounded-xl border p-3 transition-all ${
                                     isChecked
-                                        ? showCartons
+                                        ? isMerma
                                             ? 'bg-rose-50/70 border-rose-400 ring-1 ring-rose-400/30'
                                             : 'bg-indigo-50/70 border-indigo-400 ring-1 ring-indigo-400/30'
                                         : 'bg-white border-slate-200 hover:border-slate-300'
@@ -78,7 +87,7 @@ export default function TarimaPickerSection({
                                 >
                                     <div className="flex items-center gap-2 min-w-0">
                                         {isChecked ? (
-                                            <CheckSquare size={17} className={showCartons ? 'text-rose-600 shrink-0' : 'text-indigo-600 shrink-0'} />
+                                            <CheckSquare size={17} className={isMerma ? 'text-rose-600 shrink-0' : 'text-indigo-600 shrink-0'} />
                                         ) : (
                                             <Square size={17} className="text-slate-300 shrink-0" />
                                         )}
@@ -96,14 +105,34 @@ export default function TarimaPickerSection({
                                     </span>
                                 </button>
 
-                                <div className="mt-2 flex items-center justify-between text-[11px] font-semibold text-slate-600">
-                                    <span>Disp: <strong className="text-slate-900">{t.available_boxes}</strong> cjs</span>
+                                <div className="mt-2 flex items-center justify-between text-[11px] font-semibold text-slate-600 gap-2 flex-wrap">
+                                    <span>Disp: <strong className="text-slate-900">{availSummary}</strong></span>
                                     <span><strong className="text-slate-900">{formatLbs(t.available_lbs)}</strong> lbs</span>
                                 </div>
 
                                 {isChecked && (
-                                    <div className="mt-2.5 pt-2 border-t border-slate-200/80 space-y-1.5">
-                                        <div className={`grid ${showCartons ? 'grid-cols-3' : 'grid-cols-2'} gap-1.5`}>
+                                    <div className="mt-2.5 pt-2 border-t border-slate-200/80 space-y-2">
+                                        {allowPartial && (
+                                            <div className="flex flex-wrap gap-1">
+                                                {SALE_UNIT_MODES.map((m) => (
+                                                    <button
+                                                        key={m.value}
+                                                        type="button"
+                                                        onClick={() => onUpdateTarimaField(t, 'sale_unit_mode', m.value)}
+                                                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
+                                                            curMode === m.value
+                                                                ? isMerma
+                                                                    ? 'bg-rose-600 text-white border-rose-600'
+                                                                    : 'bg-indigo-600 text-white border-indigo-600'
+                                                                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                                                        }`}
+                                                    >
+                                                        {m.label}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        )}
+                                        <div className={`grid ${allowPartial ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2'} gap-1.5`}>
                                             <div>
                                                 <label className="block text-[9px] font-bold text-slate-600 uppercase">
                                                     Cajas
@@ -117,20 +146,35 @@ export default function TarimaPickerSection({
                                                     className="w-full mt-0.5 px-2 py-1 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900 outline-none focus:border-indigo-500"
                                                 />
                                             </div>
-                                            {showCartons && (
-                                                <div>
-                                                    <label className="block text-[9px] font-bold text-rose-700 uppercase" title="Cartones de 30 huevos (12 cartones = 1 caja)">
-                                                        Cart. (30u)
-                                                    </label>
-                                                    <input
-                                                        type="number"
-                                                        min="0"
-                                                        max={11}
-                                                        value={sel.cartons_count ?? 0}
-                                                        onChange={(e) => onUpdateTarimaField(t, 'cartons_count', e.target.value)}
-                                                        className="w-full mt-0.5 px-2 py-1 bg-white border border-rose-300 rounded-lg text-xs font-bold text-slate-900 outline-none focus:border-rose-500"
-                                                    />
-                                                </div>
+                                            {allowPartial && (
+                                                <>
+                                                    <div>
+                                                        <label className="block text-[9px] font-bold text-slate-600 uppercase" title="Cartones de 30 huevos (12 cartones = 1 caja)">
+                                                            Cart. (30u)
+                                                        </label>
+                                                        <input
+                                                            type="number"
+                                                            min="0"
+                                                            max={t.available_total_cartons || 999}
+                                                            value={sel.cartons_count ?? 0}
+                                                            onChange={(e) => onUpdateTarimaField(t, 'cartons_count', e.target.value)}
+                                                            className="w-full mt-0.5 px-2 py-1 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900 outline-none focus:border-indigo-500"
+                                                        />
+                                                    </div>
+                                                    <div>
+                                                        <label className="block text-[9px] font-bold text-slate-600 uppercase" title="Huevos individuales">
+                                                            Unid. (1u)
+                                                        </label>
+                                                        <input
+                                                            type="number"
+                                                            min="0"
+                                                            max={t.available_total_units || 99999}
+                                                            value={sel.units_count ?? 0}
+                                                            onChange={(e) => onUpdateTarimaField(t, 'units_count', e.target.value)}
+                                                            className="w-full mt-0.5 px-2 py-1 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900 outline-none focus:border-indigo-500"
+                                                        />
+                                                    </div>
+                                                </>
                                             )}
                                             <div>
                                                 <label className="block text-[9px] font-bold text-slate-600 uppercase">
@@ -147,13 +191,15 @@ export default function TarimaPickerSection({
                                                 />
                                             </div>
                                         </div>
-                                        {showCartons && onSelectFullTarima && (sel.boxes_count !== t.available_boxes) && (
+                                        {allowPartial && onSelectFullTarima && (curMode !== 'tarima_completa') && (
                                             <button
                                                 type="button"
                                                 onClick={() => onSelectFullTarima(t)}
-                                                className="w-full py-0.5 text-[10px] font-bold text-rose-700 hover:bg-rose-100 rounded-md transition-colors"
+                                                className={`w-full py-0.5 text-[10px] font-bold rounded-md transition-colors ${
+                                                    isMerma ? 'text-rose-700 hover:bg-rose-100' : 'text-indigo-700 hover:bg-indigo-100'
+                                                }`}
                                             >
-                                                Usar tarima completa ({t.available_boxes} cjs)
+                                                Usar tarima completa ({availSummary})
                                             </button>
                                         )}
                                     </div>

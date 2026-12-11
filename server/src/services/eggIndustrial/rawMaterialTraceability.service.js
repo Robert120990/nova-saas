@@ -1,5 +1,10 @@
 const pool = require('../../config/db');
-const { WASTE_SUBTYPE_LABELS, ensureWriteOffSchema } = require('./eggRawMaterialWriteOff.service');
+const {
+    WASTE_SUBTYPE_LABELS,
+    UNITS_PER_BOX,
+    UNITS_PER_CARTON,
+    ensureWriteOffSchema
+} = require('./eggRawMaterialWriteOff.service');
 
 function round2(v) {
     return Math.round((Number(v) || 0) * 100) / 100;
@@ -235,37 +240,50 @@ async function listRawMaterialLotsTraceability(companyId, query = {}) {
 
         const lotWos = woByRm.get(rm.id) || [];
         let soldBoxes = 0;
+        let soldCartons = 0;
+        let soldUnits = 0;
         let soldLbs = 0;
         let shrinkageBoxes = 0;
         let shrinkageCartons = 0;
+        let shrinkageUnits = 0;
         let shrinkageLbs = 0;
         let otherOutBoxes = 0;
+        let otherOutCartons = 0;
+        let otherOutUnits = 0;
         let otherOutLbs = 0;
 
         const mappedWriteoffs = lotWos.map((w) => {
             const b = parseInt(w.boxes_count, 10) || 0;
             const c = parseInt(w.cartons_count, 10) || 0;
+            const u = parseInt(w.units_count, 10) || 0;
             const l = round2(w.quantity_lbs);
             if (w.reason_type === 'venta_factura') {
                 soldBoxes += b;
+                soldCartons += c;
+                soldUnits += u;
                 soldLbs = round2(soldLbs + l);
             } else if (w.reason_type === 'merma_dano') {
                 shrinkageBoxes += b;
                 shrinkageCartons += c;
+                shrinkageUnits += u;
                 shrinkageLbs = round2(shrinkageLbs + l);
             } else {
                 otherOutBoxes += b;
+                otherOutCartons += c;
+                otherOutUnits += u;
                 otherOutLbs = round2(otherOutLbs + l);
             }
             return {
                 id: w.id,
                 reason_type: w.reason_type,
+                sale_unit_mode: w.sale_unit_mode || null,
                 waste_subtype: w.waste_subtype,
                 waste_subtype_label: w.waste_subtype ? (WASTE_SUBTYPE_LABELS[w.waste_subtype] || w.waste_subtype) : null,
                 invoice_number: w.invoice_number,
                 customer_name: w.customer_name,
                 boxes_count: b,
                 cartons_count: c,
+                units_count: u,
                 quantity_lbs: l,
                 date: formatDateIso(w.invoice_date || w.created_at),
                 operator_name: w.operator_name,
@@ -273,10 +291,11 @@ async function listRawMaterialLotsTraceability(companyId, query = {}) {
             };
         });
 
+        const hasSold = soldBoxes > 0 || soldCartons > 0 || soldUnits > 0 || soldLbs > 0;
         const isDepleted = stockBoxes <= 0 && stockLbs <= 0.05;
         let lotState = 'en_stock';
         if (isDepleted) {
-            lotState = soldBoxes > 0 && prodBoxes === 0 ? 'vendido_cascara' : 'agotado';
+            lotState = hasSold && prodBoxes === 0 ? 'vendido_cascara' : 'agotado';
         }
         const receptionDate = formatDateIso(rm.fecha || rm.created_at);
 
@@ -301,11 +320,16 @@ async function listRawMaterialLotsTraceability(companyId, query = {}) {
             production_boxes: prodBoxes,
             production_lbs: prodLbs,
             sold_boxes: soldBoxes,
+            sold_cartons: soldCartons,
+            sold_units: soldUnits,
             sold_lbs: soldLbs,
             shrinkage_boxes: shrinkageBoxes,
             shrinkage_cartons: shrinkageCartons,
+            shrinkage_units: shrinkageUnits,
             shrinkage_lbs: shrinkageLbs,
             other_out_boxes: otherOutBoxes,
+            other_out_cartons: otherOutCartons,
+            other_out_units: otherOutUnits,
             other_out_lbs: otherOutLbs,
             stock_boxes: stockBoxes,
             stock_lbs: stockLbs,
@@ -333,7 +357,7 @@ async function listRawMaterialLotsTraceability(companyId, query = {}) {
     } else if (statusFilter === 'agotado') {
         items = items.filter((it) => it.is_depleted);
     } else if (statusFilter === 'con_venta') {
-        items = items.filter((it) => it.sold_boxes > 0);
+        items = items.filter((it) => it.sold_boxes > 0 || it.sold_cartons > 0 || it.sold_units > 0 || it.sold_lbs > 0);
     }
 
     if (search) {
@@ -467,11 +491,16 @@ async function getRawMaterialLotTraceabilityDetail(companyId, rawMaterialId) {
 
     // 2. Movimientos de ventas en cáscara / mermas / bajas
     let soldBoxes = 0;
+    let soldCartons = 0;
+    let soldUnits = 0;
     let soldLbs = 0;
     let shrinkageBoxes = 0;
     let shrinkageCartons = 0;
+    let shrinkageUnits = 0;
     let shrinkageLbs = 0;
     let otherOutBoxes = 0;
+    let otherOutCartons = 0;
+    let otherOutUnits = 0;
     let otherOutLbs = 0;
 
     const writeoffsSummary = [];
@@ -491,16 +520,22 @@ async function getRawMaterialLotTraceabilityDetail(companyId, rawMaterialId) {
 
         const wBoxes = parseInt(w.boxes_count, 10) || 0;
         const wCartons = parseInt(w.cartons_count, 10) || 0;
+        const wUnits = parseInt(w.units_count, 10) || 0;
         const wLbs = round2(w.quantity_lbs);
         if (isSale) {
             soldBoxes += wBoxes;
+            soldCartons += wCartons;
+            soldUnits += wUnits;
             soldLbs = round2(soldLbs + wLbs);
         } else if (isShrinkage) {
             shrinkageBoxes += wBoxes;
             shrinkageCartons += wCartons;
+            shrinkageUnits += wUnits;
             shrinkageLbs = round2(shrinkageLbs + wLbs);
         } else {
             otherOutBoxes += wBoxes;
+            otherOutCartons += wCartons;
+            otherOutUnits += wUnits;
             otherOutLbs = round2(otherOutLbs + wLbs);
         }
 
@@ -508,12 +543,14 @@ async function getRawMaterialLotTraceabilityDetail(companyId, rawMaterialId) {
             id: w.id,
             date: wDate,
             reason_type: w.reason_type,
+            sale_unit_mode: w.sale_unit_mode || null,
             type: movType,
             type_label: movTypeLabel,
             destination_code: destCode,
             destination_detail: destDetail,
             boxes_count: wBoxes,
             cartons_count: wCartons,
+            units_count: wUnits,
             quantity_lbs: wLbs,
             estimated_cost_usd: round2(w.estimated_cost_usd),
             operator_name: w.operator_name || 'Bodega MP',
@@ -525,6 +562,7 @@ async function getRawMaterialLotTraceabilityDetail(companyId, rawMaterialId) {
                 const num = parseInt(t.tarima_number ?? t.tarima ?? 0, 10);
                 const tb = parseInt(t.boxes_count ?? t.boxes ?? 0, 10) || 0;
                 const tc = parseInt(t.cartons_count ?? 0, 10) || 0;
+                const tu = parseInt(t.units_count ?? 0, 10) || 0;
                 const tl = round2(t.quantity_lbs ?? t.weight_lbs ?? 0);
                 movements.push({
                     tarima_number: num || null,
@@ -532,16 +570,18 @@ async function getRawMaterialLotTraceabilityDetail(companyId, rawMaterialId) {
                     date: wDate,
                     type: movType,
                     type_label: movTypeLabel,
+                    sale_unit_mode: t.sale_unit_mode || w.sale_unit_mode || null,
                     destination_code: destCode,
                     destination_detail: destDetail,
                     boxes: tb,
                     cartons: tc,
+                    units: tu,
                     lbs: tl,
                     operator_name: w.operator_name || 'Bodega MP',
                     writeoff_id: w.id
                 });
                 if (num > 0) {
-                    pushTarimaUsage(num, { type: movType, label: destCode, boxes: tb, cartons: tc, lbs: tl });
+                    pushTarimaUsage(num, { type: movType, label: destCode, boxes: tb, cartons: tc, units: tu, lbs: tl });
                 }
             }
         } else {
@@ -551,10 +591,12 @@ async function getRawMaterialLotTraceabilityDetail(companyId, rawMaterialId) {
                 date: wDate,
                 type: movType,
                 type_label: movTypeLabel,
+                sale_unit_mode: w.sale_unit_mode || null,
                 destination_code: destCode,
                 destination_detail: destDetail,
                 boxes: wBoxes,
                 cartons: wCartons,
+                units: wUnits,
                 lbs: wLbs,
                 operator_name: w.operator_name || 'Bodega MP',
                 writeoff_id: w.id
@@ -576,12 +618,26 @@ async function getRawMaterialLotTraceabilityDetail(companyId, rawMaterialId) {
         const num = parseInt(t.tarima_number ?? t.tarima ?? (idx + 1), 10);
         const initBoxes = parseInt(t.boxes_count ?? t.boxes ?? 0, 10) || 0;
         const initLbs = round2(t.weight_lbs ?? t.quantity_lbs ?? 0);
+        const initTotalUnits = initBoxes * UNITS_PER_BOX;
         const usages = tarimaUsageMap.get(num) || [];
-        const usedBoxes = usages.reduce((s, u) => s + (u.boxes || 0), 0);
+        const usedTotalUnits = usages.reduce(
+            (s, u) => s + ((u.boxes || 0) * UNITS_PER_BOX) + ((u.cartons || 0) * UNITS_PER_CARTON) + (u.units || 0),
+            0
+        );
+        const usedBoxes = Math.floor(usedTotalUnits / UNITS_PER_BOX);
         const usedLbs = round2(usages.reduce((s, u) => s + (u.lbs || 0), 0));
         const hasProd = usages.some((u) => u.type === 'produccion');
         const hasSale = usages.some((u) => u.type === 'venta_cascara');
         const hasShrink = usages.some((u) => u.type === 'merma');
+
+        const remUnitsTotal = Math.max(0, initTotalUnits - usedTotalUnits);
+        const remB = Math.floor(remUnitsTotal / UNITS_PER_BOX);
+        const remC = Math.floor((remUnitsTotal % UNITS_PER_BOX) / UNITS_PER_CARTON);
+        const remU = remUnitsTotal % UNITS_PER_CARTON;
+        const remParts = [];
+        if (remB > 0) remParts.push(`${remB} cjs`);
+        if (remC > 0) remParts.push(`${remC} ct`);
+        if (remU > 0) remParts.push(`${remU} u`);
 
         let status = 'en_stock';
         let label = 'En Stock';
@@ -591,12 +647,12 @@ async function getRawMaterialLotTraceabilityDetail(companyId, rawMaterialId) {
             else if (hasSale) { status = 'venta_cascara'; label = 'Venta Cáscara'; }
             else if (hasShrink) { status = 'merma'; label = 'Merma'; }
             else { status = 'agotado'; label = 'Cerrada'; }
-        } else if (usedBoxes >= initBoxes && initBoxes > 0) {
+        } else if (initTotalUnits > 0 && remUnitsTotal <= 0) {
             status = hasProd ? 'produccion' : (hasSale ? 'venta_cascara' : 'merma');
             label = usages[0]?.label || 'Consumida';
-        } else if (usedBoxes > 0 || usedLbs > 0) {
+        } else if (usedTotalUnits > 0 || usedLbs > 0) {
             status = 'parcial';
-            label = `Parcial (${Math.max(0, initBoxes - usedBoxes)} disp.)`;
+            label = `Parcial (${remParts.length > 0 ? remParts.join('+') : '0'} disp.)`;
         }
 
         return {
@@ -605,6 +661,10 @@ async function getRawMaterialLotTraceabilityDetail(companyId, rawMaterialId) {
             initial_lbs: initLbs,
             used_boxes: usedBoxes,
             used_lbs: usedLbs,
+            available_boxes: remB,
+            available_loose_cartons: remC,
+            available_loose_units: remU,
+            available_total_units: remUnitsTotal,
             status,
             label
         };
@@ -648,12 +708,17 @@ async function getRawMaterialLotTraceabilityDetail(companyId, rawMaterialId) {
             production_lbs: prodLbs,
             production_pct: receivedBoxes > 0 ? round2((prodBoxes / receivedBoxes) * 100) : 0,
             sold_boxes: soldBoxes,
+            sold_cartons: soldCartons,
+            sold_units: soldUnits,
             sold_lbs: soldLbs,
             sold_pct: receivedBoxes > 0 ? round2((soldBoxes / receivedBoxes) * 100) : 0,
             shrinkage_boxes: shrinkageBoxes,
             shrinkage_cartons: shrinkageCartons,
+            shrinkage_units: shrinkageUnits,
             shrinkage_lbs: shrinkageLbs,
             other_out_boxes: otherOutBoxes,
+            other_out_cartons: otherOutCartons,
+            other_out_units: otherOutUnits,
             other_out_lbs: otherOutLbs,
             total_out_boxes: totalOutBoxes,
             total_out_lbs: totalOutLbs,

@@ -12,6 +12,8 @@ import {
     REASON_MAP,
     WASTE_SUBTYPE_OPTIONS,
     WASTE_SUBTYPE_MAP,
+    SALE_UNIT_MODE_MAP,
+    formatEggUnitsBreakdown,
     formatLbs,
     lbsToKg
 } from '../constants';
@@ -62,10 +64,14 @@ export default function WriteOffHistoryTab({ onDataChanged }) {
     });
 
     const handleRevert = async (row) => {
-        const cartonTxt = row.cartons_count > 0 ? ` + ${row.cartons_count} cart.` : '';
+        const qtyLabel = formatEggUnitsBreakdown({
+            boxes: row.boxes_count,
+            cartons: row.cartons_count,
+            units: row.units_count
+        });
         const ok = await confirm({
             title: '¿Revertir baja de tarimas?',
-            message: `Se restaurarán ${row.boxes_count} cajas${cartonTxt} (${formatLbs(row.quantity_lbs)} lbs) al lote ${row.provider_lot || '#' + row.raw_material_id} y volverán a quedar disponibles.`,
+            message: `Se restaurarán ${qtyLabel} (${formatLbs(row.quantity_lbs)} lbs) al lote ${row.provider_lot || '#' + row.raw_material_id} y volverán a quedar disponibles.`,
             confirmLabel: 'Sí, revertir baja',
             cancelLabel: 'Cancelar',
             variant: 'warning'
@@ -95,7 +101,7 @@ export default function WriteOffHistoryTab({ onDataChanged }) {
             <div className="flex flex-wrap gap-1 mt-1">
                 {visible.map((t, idx) => (
                     <span key={idx} className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] font-bold text-slate-700">
-                        #{String(t.tarima_number).padStart(2, '0')} ({t.boxes_count}c{t.cartons_count > 0 ? `+${t.cartons_count}ct` : ''})
+                        #{String(t.tarima_number).padStart(2, '0')} ({t.boxes_count || 0}c{t.cartons_count > 0 ? `+${t.cartons_count}ct` : ''}{t.units_count > 0 ? `+${t.units_count}u` : ''})
                     </span>
                 ))}
                 {remaining > 0 && (
@@ -189,7 +195,7 @@ export default function WriteOffHistoryTab({ onDataChanged }) {
                                 ) : null}
                             </div>
                             <div className="text-xs font-bold text-slate-800">
-                                {row.tarimas_count} tar. · {row.boxes_count} cjs{row.cartons_count > 0 ? ` + ${row.cartons_count} cart.` : ''} · {formatLbs(row.quantity_lbs)} lbs ({lbsToKg(row.quantity_lbs)} Kg)
+                                {row.tarimas_count} tar. · {formatEggUnitsBreakdown({ boxes: row.boxes_count, cartons: row.cartons_count, units: row.units_count })} · {formatLbs(row.quantity_lbs)} lbs ({lbsToKg(row.quantity_lbs)} Kg)
                                 {renderTarimaBadges(row.tarimas)}
                             </div>
                             <div className="flex items-center justify-between pt-2 border-t border-slate-200/70 gap-2 flex-wrap">
@@ -272,9 +278,13 @@ export default function WriteOffHistoryTab({ onDataChanged }) {
                                 <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 whitespace-nowrap">
                                     <Layers size={13} className="text-amber-600 shrink-0" />
                                     <span>
-                                        {row.tarimas_count} tar. · {row.boxes_count} cjs
-                                        {row.cartons_count > 0 ? ` + ${row.cartons_count} cart.` : ''} · {formatLbs(row.quantity_lbs)} lbs
+                                        {row.tarimas_count} tar. · {formatEggUnitsBreakdown({ boxes: row.boxes_count, cartons: row.cartons_count, units: row.units_count })} · {formatLbs(row.quantity_lbs)} lbs
                                     </span>
+                                    {row.sale_unit_mode && SALE_UNIT_MODE_MAP[row.sale_unit_mode] && (
+                                        <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[9px] font-bold">
+                                            {SALE_UNIT_MODE_MAP[row.sale_unit_mode]}
+                                        </span>
+                                    )}
                                 </div>
                                 <span className="text-[10px] text-slate-400 block">{lbsToKg(row.quantity_lbs)} Kg</span>
                                 {renderTarimaBadges(row.tarimas)}

@@ -1,5 +1,31 @@
 export const LBS_TO_KG = 0.453592;
 export const CARTONS_PER_BOX = 12;
+export const UNITS_PER_CARTON = 30;
+export const UNITS_PER_BOX = CARTONS_PER_BOX * UNITS_PER_CARTON;
+
+export const SALE_UNIT_MODES = [
+    { value: 'tarima_completa', label: 'Completa' },
+    { value: 'tarima_parcial', label: 'Cajas' },
+    { value: 'carton', label: 'Cartones (30u)' },
+    { value: 'unidad', label: 'Unidades' },
+    { value: 'mixto', label: 'Mixto' }
+];
+
+export const SALE_UNIT_MODE_MAP = SALE_UNIT_MODES.reduce((acc, m) => {
+    acc[m.value] = m.label;
+    return acc;
+}, {});
+
+export function formatEggUnitsBreakdown({ boxes = 0, cartons = 0, units = 0 } = {}) {
+    const b = parseInt(boxes, 10) || 0;
+    const c = parseInt(cartons, 10) || 0;
+    const u = parseInt(units, 10) || 0;
+    const parts = [];
+    if (b > 0) parts.push(`${b} cjs`);
+    if (c > 0) parts.push(`${c} cart.`);
+    if (u > 0) parts.push(`${u} u.`);
+    return parts.length > 0 ? parts.join(' + ') : '0 cjs';
+}
 
 export const REASON_OPTIONS = [
     {

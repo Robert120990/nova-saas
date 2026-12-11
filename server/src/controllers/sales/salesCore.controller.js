@@ -31,6 +31,13 @@ const {
     autoLinkSaleAfterCreate,
     unlinkSaleFromGasCreditos
 } = require('../../services/gasCloseout/gasCreditoSaleLink.service');
+const {
+    createWriteOffInTransaction,
+    revertWriteOffsForSale,
+    CARTONS_PER_BOX,
+    UNITS_PER_CARTON,
+    UNITS_PER_BOX
+} = require('../../services/eggIndustrial/eggRawMaterialWriteOff.service');
 
 
 // --- CREACIÓN, CONSULTA Y ANULACIÓN DE VENTAS ---
@@ -541,6 +548,88 @@ const createSale = async (req, res) => {
             }
         }
 
+        // 2b. Descuento automático de Tarimas de Huevo en Cáscara desde POS (Parcial / Caja / Cartón / Unidad)
+        const shellWriteoffIds = [];
+        const shellGroups = new Map();
+        for (const item of items) {
+            const shell = item?.egg_shell_sale;
+            if (!shell || !shell.raw_material_id) continue;
+            const rmId = parseInt(shell.raw_material_id, 10);
+            if (!rmId) continue;
+            if (!shellGroups.has(rmId)) shellGroups.set(rmId, new Map());
+            const tarimaMap = shellGroups.get(rmId);
+
+            const tarimaList = Array.isArray(shell.tarimas) && shell.tarimas.length > 0
+                ? shell.tarimas
+                : [shell];
+
+            for (const t of tarimaList) {
+                const tNum = parseInt(t.tarima_number, 10);
+                if (!tNum) continue;
+                const b = Math.max(0, parseInt(t.boxes_count, 10) || 0);
+                const c = Math.max(0, parseInt(t.cartons_count, 10) || 0);
+                const u = Math.max(0, parseInt(t.units_count, 10) || 0);
+                const addUnits = (b * UNITS_PER_BOX) + (c * UNITS_PER_CARTON) + u;
+                const addLbs = t.quantity_lbs !== undefined && t.quantity_lbs !== null && t.quantity_lbs !== ''
+                    ? Math.max(0, parseFloat(t.quantity_lbs) || 0)
+                    : null;
+
+                const prev = tarimaMap.get(tNum);
+                if (!prev) {
+                    tarimaMap.set(tNum, {
+                        tarima_number: tNum,
+                        total_units: addUnits,
+                        quantity_lbs: addLbs,
+                        sale_unit_mode: t.sale_unit_mode || shell.sale_unit_mode || null
+                    });
+                } else {
+                    prev.total_units += addUnits;
+                    if (prev.quantity_lbs !== null && addLbs !== null) {
+                        prev.quantity_lbs = Math.round((prev.quantity_lbs + addLbs) * 100) / 100;
+                    } else {
+                        prev.quantity_lbs = null;
+                    }
+                    if (prev.sale_unit_mode !== (t.sale_unit_mode || shell.sale_unit_mode || null)) {
+                        prev.sale_unit_mode = 'mixto';
+                    }
+                }
+            }
+        }
+
+        if (shellGroups.size > 0 && header.dte_type !== '05' && header.dte_type !== '07') {
+            for (const [rmId, tarimaMap] of shellGroups.entries()) {
+                const mergedTarimas = Array.from(tarimaMap.values()).map((entry) => {
+                    const totU = entry.total_units;
+                    const boxes = Math.floor(totU / UNITS_PER_BOX);
+                    const cartons = Math.floor((totU % UNITS_PER_BOX) / UNITS_PER_CARTON);
+                    const units = totU % UNITS_PER_CARTON;
+                    return {
+                        tarima_number: entry.tarima_number,
+                        ...(totU > 0 ? { boxes_count: boxes, cartons_count: cartons, units_count: units } : {}),
+                        ...(entry.quantity_lbs !== null && entry.quantity_lbs > 0 ? { quantity_lbs: entry.quantity_lbs } : {}),
+                        ...(entry.sale_unit_mode ? { sale_unit_mode: entry.sale_unit_mode } : {})
+                    };
+                });
+
+                const woRes = await createWriteOffInTransaction(connection, req.company_id, branchId, req.user, {
+                    raw_material_id: rmId,
+                    reason_type: 'venta_factura',
+                    sale_id: saleId,
+                    invoice_number: header.numero_control || `FAC-${saleId}`,
+                    invoice_dte_type: header.dte_type || '01',
+                    invoice_date: new Date().toISOString().slice(0, 10),
+                    invoice_total: header.total_pagar || 0,
+                    customer_id: header.customer_id || null,
+                    customer_name: header.cliente_nombre || null,
+                    tarimas: mergedTarimas,
+                    notes: 'Venta directa de huevo en cáscara desde Terminal de Ventas (POS)'
+                });
+                if (woRes?.writeoff?.id) {
+                    shellWriteoffIds.push(woRes.writeoff.id);
+                }
+            }
+        }
+
         // 3. Procesar Pagos
         if (payments && payments.length > 0) {
             for (const pay of payments) {
@@ -692,6 +781,13 @@ const createSale = async (req, res) => {
                 'UPDATE dtes SET venta_id = ? WHERE codigo_generacion = ? AND company_id = ?',
                 [saleId, dteInfo.codigo_generacion, req.company_id]
             );
+
+            if (shellWriteoffIds.length > 0 && dteInfo.numero_control) {
+                await connection.query(
+                    'UPDATE egg_raw_material_writeoffs SET invoice_number = ?, invoice_dte_type = ? WHERE company_id = ? AND id IN (?)',
+                    [dteInfo.numero_control, header.dte_type || null, req.company_id, shellWriteoffIds]
+                );
+            }
         }
 
         // 6b. Control de Envases Retornables (Cubetas y Tapaderas de Huevo Industrial)
@@ -1272,6 +1368,12 @@ const voidSale = async (req, res) => {
                         }]);
                     }
                 }
+            }
+
+            try {
+                await revertWriteOffsForSale(connection, req.company_id, id, req.user, 'Anulación automática de venta POS');
+            } catch (woRevertErr) {
+                console.warn('[VoidSale] Notice reverting shell egg tarima writeoffs:', woRevertErr.message);
             }
 
             await connection.commit();

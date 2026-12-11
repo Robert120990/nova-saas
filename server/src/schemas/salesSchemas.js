@@ -25,7 +25,8 @@ const saleItemSchema = z.object({
     referencedDoc: optionalString,
     noGravado: z.coerce.number().optional(),
     no_gravado: z.coerce.number().optional(),
-    tributos: z.any().optional()
+    tributos: z.any().optional(),
+    egg_shell_sale: z.any().nullable().optional()
 }).passthrough();
 
 const salePaymentSchema = z.object({
