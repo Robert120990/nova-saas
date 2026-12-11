@@ -281,7 +281,7 @@ const getProductionBatches = async (req, res) => {
         try {
             const [costRows] = await pool.query(
                 `SELECT batch_id, diesel_cost, electricity_cost, water_cost, labor_cost,
-                        packaging_materials_cost, chemicals_cip_cost, quality_tests_cost, total_cost,
+                        packaging_materials_cost, chemicals_cip_cost, supplies_cost, quality_tests_cost, total_cost,
                         raw_material_cost, shell_shrinkage_cost, shell_shrinkage_lbs,
                         gif_allocated_cost, extra_variable_cost, grand_total_cost,
                         net_sellable_lbs, cost_per_lb_base, shrinkage_impact_per_lb,
@@ -303,6 +303,7 @@ const getProductionBatches = async (req, res) => {
                         electricity_cost: parseFloat(c.electricity_cost) || 0,
                         water_cost: parseFloat(c.water_cost) || 0,
                         chemicals_cip_cost: parseFloat(c.chemicals_cip_cost) || 0,
+                        supplies_cost: parseFloat(c.supplies_cost) || 0,
                         quality_tests_cost: parseFloat(c.quality_tests_cost) || 0,
                         labor_cost: parseFloat(c.labor_cost) || 0,
                         gif_allocated_cost: parseFloat(c.gif_allocated_cost) || 0,

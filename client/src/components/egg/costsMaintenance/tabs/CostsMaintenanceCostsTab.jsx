@@ -14,7 +14,9 @@ function resolveBatchCost(batch, fallbackFixedCost) {
         const netSellableLbs = parseFloat(cs.net_sellable_lbs) || parseFloat(batch.packaged_weight_lbs) || parseFloat(batch.yield_liquid_lbs) || 0;
         const mpCost = parseFloat(cs.raw_material_cost) || 0;
         const pkgCost = parseFloat(cs.packaging_materials_cost) || 0;
+        const suppliesCost = parseFloat(cs.supplies_cost) || 0;
         const plantCost = (parseFloat(cs.plant_services_cost) || 0)
+            + suppliesCost
             + (parseFloat(cs.labor_cost) || 0)
             + (parseFloat(cs.gif_allocated_cost) || 0)
             + (parseFloat(cs.extra_variable_cost) || 0);
@@ -27,6 +29,7 @@ function resolveBatchCost(batch, fallbackFixedCost) {
             netSellableLbs,
             mpCost,
             pkgCost,
+            suppliesCost,
             plantCost,
             shrinkageCost,
             shrinkageLbs,
@@ -44,6 +47,7 @@ function resolveBatchCost(batch, fallbackFixedCost) {
         netSellableLbs: yieldLbs,
         mpCost: varTotal,
         pkgCost: 0,
+        suppliesCost: 0,
         plantCost: fallbackFixedCost,
         shrinkageCost: 0,
         shrinkageLbs: 0,
@@ -104,7 +108,7 @@ export default function CostsMaintenanceCostsTab({ model }) {
                             <span>Centro de Costos Reales por Producción</span>
                         </h2>
                         <p className="text-[11px] text-slate-500 mt-0.5">
-                            Consolida MP real, empaque envasado, servicios de planta/CIP, MOD, GIF y merma de huevo en cáscara absorbida por lote.
+                            Consolida MP real, empaque envasado, servicios de planta/CIP, insumos/aditivos, MOD, GIF y merma de huevo en cáscara absorbida por lote.
                         </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
@@ -206,7 +210,7 @@ export default function CostsMaintenanceCostsTab({ model }) {
                                 <th className="px-3 py-3">Fecha Lote</th>
                                 <th className="px-3 py-3 text-right">Lbs Vendibles</th>
                                 <th className="px-3 py-3 text-right">MP + Empaque</th>
-                                <th className="px-3 py-3 text-right">Planta / MOD / GIF</th>
+                                <th className="px-3 py-3 text-right">Planta / Insumos / GIF</th>
                                 <th className="px-3 py-3 text-right">Merma Cáscara</th>
                                 <th className="px-3 py-3 text-right">Costo Total Real</th>
                                 <th className="px-3 py-3 text-right">Costo Real / Lb</th>
@@ -247,7 +251,14 @@ export default function CostsMaintenanceCostsTab({ model }) {
                                             </div>
                                         </td>
                                         <td className="px-3 py-3 text-right text-slate-700">
-                                            <Money value={cost.plantCost} />
+                                            <div className="flex flex-col items-end">
+                                                <Money value={cost.plantCost} />
+                                                {cost.suppliesCost > 0 && (
+                                                    <span className="text-[9px] text-teal-700 font-semibold">
+                                                        Insumos <Money value={cost.suppliesCost} />
+                                                    </span>
+                                                )}
+                                            </div>
                                         </td>
                                         <td className="px-3 py-3 text-right">
                                             {cost.shrinkageCost > 0 ? (

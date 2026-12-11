@@ -1,6 +1,7 @@
 const { eggRules, pool } = require('./shared');
 const calendarBatchSync = require('../../../services/eggIndustrial/eggPlanning/calendarBatchSync.service');
 const { recalculateBatchCost } = require('../../../services/eggIndustrial/batchCosting.service');
+const { revertSuppliesForBatchInTransaction } = require('../../../services/eggIndustrial/eggBatchSupplies.service');
 
 const deleteProductionBatch = async (req, res) => {
     const connection = await pool.getConnection();
@@ -57,6 +58,7 @@ const deleteProductionBatch = async (req, res) => {
         }
 
         await connection.query("UPDATE egg_batch_remanentes SET status = 'disponible', target_batch_id = NULL WHERE target_batch_id = ? AND company_id = ?", [id, company_id]);
+        await revertSuppliesForBatchInTransaction(connection, company_id, id, req.user, batch.batch_code_display);
         // Eliminar tablas dependientes
         await connection.query('DELETE FROM batch_raw_materials WHERE batch_id = ?', [id]);
         await connection.query('DELETE FROM egg_batch_variable_costs WHERE batch_id = ? AND company_id = ?', [id, company_id]);

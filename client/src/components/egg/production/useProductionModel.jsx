@@ -76,6 +76,7 @@ export default function useProductionModel() {
             milk_powder_lbs: '',
             ppg_g: ''
         },
+        supplies: [],
         operator_name: user?.nombre || ''
     });
 
@@ -223,6 +224,10 @@ export default function useProductionModel() {
         notes: '',
         loading: false,
         isSubmitting: false
+    });
+    const [suppliesModal, setSuppliesModal] = useState({
+        isOpen: false,
+        batch: null
     });
     const [editBatchModal, setEditBatchModal] = useState({
         isOpen: false,
@@ -526,6 +531,28 @@ export default function useProductionModel() {
         }
     };
 
+    const handleOpenSuppliesModal = (batch) => {
+        if (!batch) return;
+        setSuppliesModal({ isOpen: true, batch });
+    };
+
+    const handleDeleteBatchSupply = async (batch, supplyUsageId) => {
+        const targetBatchId = batch?.id || stagesModal.batch?.id;
+        if (!targetBatchId || !supplyUsageId) return;
+        if (!window.confirm('¿Confirmas que deseas eliminar este insumo del lote? Se revertirá el inventario descontado y se recalculará el costo real.')) return;
+        try {
+            await axios.delete(`/api/egg-industrial/batches/${targetBatchId}/supplies/${supplyUsageId}`);
+            toast.success('Insumo eliminado del lote y costo actualizado.');
+            fetchData();
+            if (stagesModal.isOpen && stagesModal.batch?.id === targetBatchId) {
+                handleOpenStagesModal(stagesModal.batch);
+            }
+        } catch (err) {
+            console.error('Error eliminando insumo de lote:', err);
+            toast.error(err.response?.data?.message || 'Error al eliminar el insumo del lote.');
+        }
+    };
+
     // Abrir pantalla completa de inicio de producción precargada para edición
     const handleOpenEditBatch = (batch) => {
         if (isBatchClosed(batch) && !canEditClosedBatches) {
@@ -595,6 +622,7 @@ export default function useProductionModel() {
                 milk_powder_lbs: formula.milk_powder_lbs || '',
                 ppg_g: formula.ppg_g || ''
             },
+            supplies: [],
             operator_name: batch.operator_name || user?.nombre || '',
             notes: batch.notes || ''
         });
@@ -1963,7 +1991,7 @@ export default function useProductionModel() {
                 });
             }
 
-            await axios.post('/api/egg-industrial/batches', {
+            const createRes = await axios.post('/api/egg-industrial/batches', {
                 ...batchForm,
                 parent_batch_id: batchForm.parent_batch_id || undefined,
                 is_coproduct: Boolean(batchForm.is_coproduct || batchForm.parent_batch_id),
@@ -1978,9 +2006,13 @@ export default function useProductionModel() {
                     percentage: batchForm.remanente_usages?.[id]?.percentage
                 })),
                 ingredients: batchForm.ingredients,
+                supplies: Array.isArray(batchForm.supplies) ? batchForm.supplies : [],
                 secondary_batches: secBatchesList.length > 0 ? secBatchesList : undefined,
                 secondary_batch: secBatchesList[0] || undefined
             });
+            if (Array.isArray(createRes.data?.supply_warnings) && createRes.data.supply_warnings.length > 0) {
+                toast.warning(createRes.data.supply_warnings.join(' | '));
+            }
             toast.success(secBatchesList.length > 0
                 ? `Lotes de producción iniciados con éxito (${1 + secBatchesList.length} lotes con materia prima compartida).`
                 : (batchForm.is_coproduct ? 'Segundo lote / co-producto iniciado exitosamente.' : 'Lote de producción iniciado exitosamente.'));
@@ -2018,6 +2050,7 @@ export default function useProductionModel() {
                     milk_powder_lbs: '',
                     ppg_g: ''
                 },
+                supplies: [],
                 operator_name: user?.nombre || ''
             });
             fetchData();
@@ -2292,5 +2325,5 @@ export default function useProductionModel() {
         }
     };
 
-    return { getNowDateTimeLocal, user, navigate, location, companyId, scheduledProductions, setScheduledProductions, selectedScheduledProd, setSelectedScheduledProd, scannerModalOpen, setScannerModalOpen, tarimaPickerModal, setTarimaPickerModal, tarimaSearchPickerOpen, setTarimaSearchPickerOpen, qualityModal, setQualityModal, batches, setBatches, rawMaterials, setRawMaterials, availableRemanentes, setAvailableRemanentes, showAllRemanentes, setShowAllRemanentes, openExportMenuId, setOpenExportMenuId, cipLogs, setCipLogs, loading, setLoading, searchTerm, setSearchTerm, activeTab, setActiveTab, batchForm, setBatchForm, cipForm, setCipForm, selectedBatchForPasteurize, setSelectedBatchForPasteurize, pasteurizeForm, setPasteurizeForm, secondPasteurizeForm, setSecondPasteurizeForm, selectedBatchForComplete, setSelectedBatchForComplete, completeForm, setCompleteForm, isSubmitting, setIsSubmitting, cipBlockedError, setCipBlockedError, haccpViolationAlert, setHaccpViolationAlert, isNewBatchModalOpen, setIsNewBatchModalOpen, isPasteurizeModalOpen, setIsPasteurizeModalOpen, productConfig, setProductConfig, userPermissions, isAdmin, canEditProduction, canDeleteProduction, canManageLots, canEditClosedBatches, isBatchClosed, isEditingClosedBatch: Boolean(editingBatch && isBatchClosed(editingBatch)), closedEditPreviewModal, setClosedEditPreviewModal, auditLogModal, setAuditLogModal, handleOpenAuditLogModal, handleConfirmClosedBatchEdit, stagesModal, setStagesModal, closePasteurizationModal, setClosePasteurizationModal, scannerContext, setScannerContext, editingBatch, setEditingBatch, addTarimasModal, setAddTarimasModal, remanenteModal, setRemanenteModal, wastesModal, setWastesModal, editBatchModal, setEditBatchModal, deleteConfirmBatch, setDeleteConfirmBatch, handleOpenStagesModal, handleOpenClosePasteurization, handleConfirmClosePasteurization, handleReopenPasteurization, handleReopenBatchPackaging, handleOpenBalanceModal, handleOpenWastesModal, handleOpenEditWaste, handleCreateWaste, handleDeleteWaste, handleOpenEditRemanente, handleDeleteRemanente, handleOpenEditBatch, handleMarkRemanenteUsed, handleReactivateRemanente, handleToggleRemanenteSelect, handleUpdateRemanenteUsage, handleDeleteRemanenteDirect, handleAddSpecificTarimaToAddModal, handleLoadAllAvailableTarimasToAddModal, handleUpdateTarimaBoxesInAddModal, handleUpdateTarimaLbsInAddModal, handleRemoveTarimaFromAddModal, handleManualTarimaDigitize, handleAddTarimasSubmit, handleRemanenteSubmit, _handleEditBatchSubmit, handleDeleteBatchConfirm, handleExportSummary, fetchData, fetchScheduledProductions, handleSelectScheduledProduction, handleCreateCoproductBatch, handleAddSpecificTarimaToRm, handleLoadAllAvailableTarimas, handleUpdateTarimaBoxesInRm, handleUpdateTarimaLbsInRm, handleRemoveTarimaFromRm, handleScanTarimaResult, isSeparationProduct, availableRawLots, oldestFifoLot, oldestAALot, isCurrentSeparation, recommendedLot, recommendationReason, nonAALotSelectedForSeparation, nonAALotObj, handleApplyRecommendedLot, handleCreateBatch, handleQuickSanitize, handleCreateCip, handleDeleteCip, handlePasteurize, handlePasteurizeDual, handleCompleteBatch, getBatchStatusBadge, filteredBatches, handleAddSecondaryBatch, handleRemoveSecondaryBatch, handleUpdateSecondaryBatch, handleLinkSecondaryBatchToSchedule, handleProductTypeChange, handleSecondaryProductTypeChange };
+    return { getNowDateTimeLocal, user, navigate, location, companyId, scheduledProductions, setScheduledProductions, selectedScheduledProd, setSelectedScheduledProd, scannerModalOpen, setScannerModalOpen, tarimaPickerModal, setTarimaPickerModal, tarimaSearchPickerOpen, setTarimaSearchPickerOpen, qualityModal, setQualityModal, batches, setBatches, rawMaterials, setRawMaterials, availableRemanentes, setAvailableRemanentes, showAllRemanentes, setShowAllRemanentes, openExportMenuId, setOpenExportMenuId, cipLogs, setCipLogs, loading, setLoading, searchTerm, setSearchTerm, activeTab, setActiveTab, batchForm, setBatchForm, cipForm, setCipForm, selectedBatchForPasteurize, setSelectedBatchForPasteurize, pasteurizeForm, setPasteurizeForm, secondPasteurizeForm, setSecondPasteurizeForm, selectedBatchForComplete, setSelectedBatchForComplete, completeForm, setCompleteForm, isSubmitting, setIsSubmitting, cipBlockedError, setCipBlockedError, haccpViolationAlert, setHaccpViolationAlert, isNewBatchModalOpen, setIsNewBatchModalOpen, isPasteurizeModalOpen, setIsPasteurizeModalOpen, productConfig, setProductConfig, userPermissions, isAdmin, canEditProduction, canDeleteProduction, canManageLots, canEditClosedBatches, isBatchClosed, isEditingClosedBatch: Boolean(editingBatch && isBatchClosed(editingBatch)), closedEditPreviewModal, setClosedEditPreviewModal, auditLogModal, setAuditLogModal, handleOpenAuditLogModal, handleConfirmClosedBatchEdit, stagesModal, setStagesModal, closePasteurizationModal, setClosePasteurizationModal, scannerContext, setScannerContext, editingBatch, setEditingBatch, addTarimasModal, setAddTarimasModal, remanenteModal, setRemanenteModal, wastesModal, setWastesModal, suppliesModal, setSuppliesModal, handleOpenSuppliesModal, handleDeleteBatchSupply, editBatchModal, setEditBatchModal, deleteConfirmBatch, setDeleteConfirmBatch, handleOpenStagesModal, handleOpenClosePasteurization, handleConfirmClosePasteurization, handleReopenPasteurization, handleReopenBatchPackaging, handleOpenBalanceModal, handleOpenWastesModal, handleOpenEditWaste, handleCreateWaste, handleDeleteWaste, handleOpenEditRemanente, handleDeleteRemanente, handleOpenEditBatch, handleMarkRemanenteUsed, handleReactivateRemanente, handleToggleRemanenteSelect, handleUpdateRemanenteUsage, handleDeleteRemanenteDirect, handleAddSpecificTarimaToAddModal, handleLoadAllAvailableTarimasToAddModal, handleUpdateTarimaBoxesInAddModal, handleUpdateTarimaLbsInAddModal, handleRemoveTarimaFromAddModal, handleManualTarimaDigitize, handleAddTarimasSubmit, handleRemanenteSubmit, _handleEditBatchSubmit, handleDeleteBatchConfirm, handleExportSummary, fetchData, fetchScheduledProductions, handleSelectScheduledProduction, handleCreateCoproductBatch, handleAddSpecificTarimaToRm, handleLoadAllAvailableTarimas, handleUpdateTarimaBoxesInRm, handleUpdateTarimaLbsInRm, handleRemoveTarimaFromRm, handleScanTarimaResult, isSeparationProduct, availableRawLots, oldestFifoLot, oldestAALot, isCurrentSeparation, recommendedLot, recommendationReason, nonAALotSelectedForSeparation, nonAALotObj, handleApplyRecommendedLot, handleCreateBatch, handleQuickSanitize, handleCreateCip, handleDeleteCip, handlePasteurize, handlePasteurizeDual, handleCompleteBatch, getBatchStatusBadge, filteredBatches, handleAddSecondaryBatch, handleRemoveSecondaryBatch, handleUpdateSecondaryBatch, handleLinkSecondaryBatchToSchedule, handleProductTypeChange, handleSecondaryProductTypeChange };
 }

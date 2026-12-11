@@ -15,6 +15,7 @@ import {
 import { getJulianDayInfo } from '../../../utils/julianDate';
 import ProductionRemanentesSelector from './ProductionRemanentesSelector';
 import ProductionQuebrajeSection from './ProductionQuebrajeSection';
+import ProductionBatchSuppliesSection from './ProductionBatchSuppliesSection';
 
 
 export default function ProductionIsNewBatchModalOpenModal({ model, open = model.isNewBatchModalOpen, onClose = () => { model.setIsNewBatchModalOpen(false); model.setEditingBatch(null); }, onSave = (e) => model.handleCreateBatch(e) }) {
@@ -1123,6 +1124,13 @@ export default function ProductionIsNewBatchModalOpenModal({ model, open = model
                                     </div>
                                 </div>
                             </div>
+
+                            {!editingBatch && (
+                                <ProductionBatchSuppliesSection
+                                    supplies={batchForm.supplies || []}
+                                    onChange={(supplies) => setBatchForm((prev) => ({ ...prev, supplies }))}
+                                />
+                            )}
 
                             <div className="flex flex-col sm:flex-row justify-end gap-2.5 sm:gap-3 pt-4 border-t border-slate-200">
                                 <button

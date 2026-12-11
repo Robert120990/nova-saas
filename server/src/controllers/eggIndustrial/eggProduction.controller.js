@@ -8,5 +8,7 @@ module.exports = {
     ...require('./eggProduction/closedBatchEdit.controller'),
     ...require('./eggProduction/eggProductionOperations4.controller'),
     ...require('./eggProduction/eggProductionOperations5.controller'),
-    ...require('./eggProduction/eggProductionOperations6.controller')
+    ...require('./eggProduction/eggProductionOperations6.controller'),
+    ...require('./eggProduction/eggBatchSupplies.controller'),
+    ...require('./eggProduction/eggBatchWastes.controller')
 };

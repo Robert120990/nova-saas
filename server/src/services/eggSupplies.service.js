@@ -261,6 +261,15 @@ async function registerSupplyMovement(companyId, payload = {}, user = null) {
         ]
     );
 
+    if (payload.batch_id) {
+        try {
+            const { recalculateBatchCost } = require('./eggIndustrial/batchCosting.service');
+            await recalculateBatchCost(companyId, parseInt(payload.batch_id, 10));
+        } catch (costErr) {
+            console.error('[eggSupplies] Error recalculating batch cost after registerSupplyMovement:', costErr.message);
+        }
+    }
+
     return getSuppliesOverview(companyId);
 }
 

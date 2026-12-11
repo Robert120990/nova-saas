@@ -1,9 +1,10 @@
 import {
     Layers, XCircle, FileText, FileSpreadsheet, FileCheck,
     Plus, AlertOctagon, CheckCircle2, ChevronRight, Pencil, Trash2, Scale,
-    Lock, Boxes, FlaskConical, Thermometer
+    Lock, Boxes, FlaskConical, Thermometer, PackagePlus
 } from 'lucide-react';
 import { formatDate, formatTime } from '../../utils/dateUtils';
+import Money from '../ui/Money';
 import BatchRealCostCard from './BatchRealCostCard';
 
 const EggBatchStagesModal = ({
@@ -26,11 +27,15 @@ const EggBatchStagesModal = ({
     handleDeleteWaste,
     onDeleteWaste,
     onExportSummary,
-    onOpenQualityEvaluation
+    onOpenQualityEvaluation,
+    onOpenSupplies,
+    onDeleteSupply
 }) => {
     if (!isOpen || !stagesModal) return null;
 
     const tarimasUsedList = stagesModal.data?.tarimasUsed || stagesModal.data?.tarimas || [];
+    const suppliesList = Array.isArray(stagesModal.data?.supplies) ? stagesModal.data.supplies : [];
+    const suppliesSummary = stagesModal.data?.supplies_summary || {};
     const remanentesUsedList = stagesModal.data?.remanentes_used || stagesModal.data?.remanentesUsed || [];
     const remanentesGeneratedList = stagesModal.data?.remanentes || [];
     const wastesList = stagesModal.data?.wastes || [];
@@ -558,6 +563,90 @@ const EggBatchStagesModal = ({
                                     </div>
                                 </div>
                             )}
+
+                            {/* INSUMOS Y ADITIVOS UTILIZADOS EN ESTA PRODUCCIÓN */}
+                            <div className="border border-slate-200 rounded-xl p-3.5 sm:p-4 bg-white space-y-2">
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                                            <PackagePlus size={14} className="text-indigo-600 shrink-0" />
+                                            Insumos y Aditivos Consumidos ({suppliesList.length})
+                                        </h4>
+                                        {suppliesList.length > 0 && (
+                                            <span className="text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-md">
+                                                En costo real: <Money value={suppliesSummary.included_cost || 0} />
+                                            </span>
+                                        )}
+                                    </div>
+                                    {onOpenSupplies && (
+                                        <button
+                                            type="button"
+                                            onClick={() => onOpenSupplies(stagesModal.batch)}
+                                            className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg text-xs font-bold transition-colors flex items-center gap-1 self-start sm:self-auto"
+                                        >
+                                            <Plus size={12} />
+                                            Agregar Insumo
+                                        </button>
+                                    )}
+                                </div>
+                                {suppliesList.length > 0 ? (
+                                    <div className="overflow-x-auto">
+                                        <table className="w-full min-w-[600px] text-left text-xs">
+                                            <thead>
+                                                <tr className="border-b border-slate-100 text-slate-500 font-bold uppercase text-[10px]">
+                                                    <th className="py-1.5">Insumo</th>
+                                                    <th className="py-1.5">Categoría</th>
+                                                    <th className="py-1.5 text-right">Cantidad</th>
+                                                    <th className="py-1.5 text-right">Costo Unit.</th>
+                                                    <th className="py-1.5 text-right">Total</th>
+                                                    <th className="py-1.5 text-center">Impacto Costeo</th>
+                                                    <th className="py-1.5 text-center">Acción</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-slate-100">
+                                                {suppliesList.map((s) => (
+                                                    <tr key={s.id} className="hover:bg-slate-50">
+                                                        <td className="py-2 font-semibold text-slate-800">
+                                                            {s.supply_code ? <span className="font-mono text-indigo-600 mr-1">[{s.supply_code}]</span> : null}
+                                                            {s.supply_name}
+                                                            {s.notes ? <span className="block text-[10px] text-slate-400 italic">{s.notes}</span> : null}
+                                                        </td>
+                                                        <td className="py-2 capitalize text-slate-600 text-[11px]">{String(s.category || '').replace('_', ' ')}</td>
+                                                        <td className="py-2 text-right font-bold text-slate-900">
+                                                            {Number(s.quantity || 0).toLocaleString()} {s.unit}
+                                                        </td>
+                                                        <td className="py-2 text-right text-slate-700">
+                                                            <Money value={s.unit_cost || 0} digits={4} />
+                                                        </td>
+                                                        <td className="py-2 text-right font-black text-indigo-700">
+                                                            <Money value={s.total_cost || 0} />
+                                                        </td>
+                                                        <td className="py-2 text-center">
+                                                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${s.include_in_cost ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>
+                                                                {s.include_in_cost ? 'Incluido' : 'Solo inventario'}
+                                                            </span>
+                                                        </td>
+                                                        <td className="py-2 text-center">
+                                                            {onDeleteSupply && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => onDeleteSupply(stagesModal.batch, s.id)}
+                                                                    className="p-1 hover:bg-rose-100 text-rose-600 rounded transition-colors"
+                                                                    title="Eliminar insumo del lote"
+                                                                >
+                                                                    <Trash2 size={13} />
+                                                                </button>
+                                                            )}
+                                                        </td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                ) : (
+                                    <p className="text-xs text-slate-400 italic">No se han registrado insumos ni aditivos adicionales en este lote.</p>
+                                )}
+                            </div>
 
                             {/* REMANENTES DE OTRAS PRODUCCIONES UTILIZADOS */}
                             <div className="border border-slate-200 rounded-xl p-3.5 sm:p-4 bg-white space-y-2">

@@ -187,6 +187,7 @@ const getActualOperationalCost = async (req, res) => {
                 COALESCE(SUM(ic.raw_material_cost), 0) as mp_cost,
                 COALESCE(SUM(ic.packaging_materials_cost), 0) as pkg_cost,
                 COALESCE(SUM(ic.chemicals_cip_cost), 0) as cip_cost,
+                COALESCE(SUM(ic.supplies_cost), 0) as supplies_cost,
                 COALESCE(SUM(ic.diesel_cost + ic.electricity_cost + ic.water_cost + ic.quality_tests_cost), 0) as boiler_cost,
                 COALESCE(SUM(ic.labor_cost), 0) as labor_cost,
                 COALESCE(SUM(ic.gif_allocated_cost), 0) as gif_cost,
@@ -239,6 +240,7 @@ const getActualOperationalCost = async (req, res) => {
         const actualGifCostPerLb = costedSellableLbs > 0 && parseFloat(ind.gif_cost) > 0
             ? (parseFloat(ind.gif_cost) / costedSellableLbs)
             : (gifTotal / currentMonthlyVolume);
+        const suppliesCostPerLb = costedSellableLbs > 0 ? (parseFloat(ind.supplies_cost) / costedSellableLbs) : 0;
         const extraVarCostPerLb = costedSellableLbs > 0 ? (parseFloat(ind.extra_var_cost) / costedSellableLbs) : 0;
 
         const effectiveShrinkageCost = parseFloat(ind.shrinkage_cost) > 0
@@ -248,7 +250,7 @@ const getActualOperationalCost = async (req, res) => {
             ? (effectiveShrinkageCost / costedSellableLbs)
             : (currentMonthlyVolume > 0 ? (effectiveShrinkageCost / currentMonthlyVolume) : 0);
 
-        const costWithoutShrinkage = actualMpCostPerLbLiquid + packagingCostPerLb + cipCostPerLb + boilerEnergyCostPerLb + modCostPerLb + actualGifCostPerLb + extraVarCostPerLb;
+        const costWithoutShrinkage = actualMpCostPerLbLiquid + packagingCostPerLb + cipCostPerLb + suppliesCostPerLb + boilerEnergyCostPerLb + modCostPerLb + actualGifCostPerLb + extraVarCostPerLb;
         const actualTotalCostPerLb = costWithoutShrinkage + shellShrinkageCostPerLb;
         const actualMarginPerLb = avgSalePrice - actualTotalCostPerLb;
         const actualMarginPct = avgSalePrice > 0 ? (actualMarginPerLb / avgSalePrice) * 100 : 0;
@@ -289,6 +291,7 @@ const getActualOperationalCost = async (req, res) => {
                 mp_cost_per_lb: +actualMpCostPerLbLiquid.toFixed(4),
                 packaging_cost_per_lb: +packagingCostPerLb.toFixed(4),
                 cip_cost_per_lb: +cipCostPerLb.toFixed(4),
+                supplies_cost_per_lb: +suppliesCostPerLb.toFixed(4),
                 boiler_energy_cost_per_lb: +boilerEnergyCostPerLb.toFixed(4),
                 mod_cost_per_lb: +modCostPerLb.toFixed(4),
                 gif_cost_per_lb: +actualGifCostPerLb.toFixed(4),

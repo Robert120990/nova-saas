@@ -1,10 +1,12 @@
 const pool = require('../../config/db');
 const { getRealRawEggMetrics, ensureAndLinkCostingCatalog } = require('./eggCostsSync.service');
+const { ensureBatchSuppliesSchema } = require('./eggBatchSupplies.service');
 
 const AUTO_CONCEPT_MP = 'Materia Prima (Huevo en Cáscara Procesado)';
 const AUTO_CONCEPT_PKG = 'Material de Empaque y Envasado del Lote';
 const AUTO_CONCEPT_SHRINKAGE = 'Merma de Huevo en Cáscara (Absorbida)';
-const AUTO_CONCEPTS_SET = new Set([AUTO_CONCEPT_MP, AUTO_CONCEPT_PKG, AUTO_CONCEPT_SHRINKAGE]);
+const AUTO_CONCEPT_SUPPLIES = 'Insumos y Aditivos de Producción';
+const AUTO_CONCEPTS_SET = new Set([AUTO_CONCEPT_MP, AUTO_CONCEPT_PKG, AUTO_CONCEPT_SHRINKAGE, AUTO_CONCEPT_SUPPLIES]);
 
 function round2(v) {
     return Math.round((Number(v) || 0) * 100) / 100;
@@ -112,6 +114,7 @@ async function recalculateCompanyBatchCosts(companyId, options = {}) {
         : null;
 
     await ensureAndLinkCostingCatalog(companyId, false);
+    await ensureBatchSuppliesSchema(pool).catch(() => {});
 
     const [
         rawMetrics,
@@ -123,7 +126,8 @@ async function recalculateCompanyBatchCosts(companyId, options = {}) {
         [pkgRows],
         [varCostRows],
         [rmRows],
-        [writeOffRows]
+        [writeOffRows],
+        [supplyCostRows]
     ] = await Promise.all([
         getRealRawEggMetrics(companyId),
         pool.query('SELECT setting_key, setting_value FROM egg_costing_configurations WHERE company_id = ?', [companyId]),
@@ -167,6 +171,13 @@ async function recalculateCompanyBatchCosts(companyId, options = {}) {
             `SELECT id, raw_material_id, quantity_lbs, estimated_cost_usd, DATE_FORMAT(created_at, '%Y-%m') AS period_ym
              FROM egg_raw_material_writeoffs
              WHERE company_id = ? AND reason_type = 'merma_dano' AND status = 'activo'`,
+            [companyId]
+        ).catch(() => [[]]),
+        pool.query(
+            `SELECT batch_id, COALESCE(SUM(total_cost), 0) AS total_supplies
+             FROM egg_batch_supplies
+             WHERE company_id = ? AND include_in_cost = 1
+             GROUP BY batch_id`,
             [companyId]
         ).catch(() => [[]])
     ]);
@@ -228,6 +239,11 @@ async function recalculateCompanyBatchCosts(companyId, options = {}) {
     }
 
     const rmById = new Map(rmRows.map((r) => [r.id, r]));
+
+    const suppliesCostByBatch = new Map();
+    for (const sc of supplyCostRows) {
+        suppliesCostByBatch.set(Number(sc.batch_id), round2(sc.total_supplies));
+    }
 
     // 1. Precalcular libras vendibles por lote, grupos de coproductos y totales por mes
     const batchMeta = new Map();
@@ -369,11 +385,12 @@ async function recalculateCompanyBatchCosts(companyId, options = {}) {
         const cipCost = round2(cipBatchCost * scale);
         const qualityCost = netSellableLbs > 0 ? 25.00 : 0.00;
         const laborCost = round2(netSellableLbs * modCostPerLb);
+        const suppliesCost = suppliesCostByBatch.get(Number(b.id)) || 0;
         const gifAllocatedCost = round2(netSellableLbs * gifPerLb);
         const extraVariableCost = extraVarByBatch.get(b.id) || 0;
 
         const plantTotalCost = round2(dieselCost + electricityCost + waterCost + laborCost + pkgCost + cipCost + qualityCost);
-        const grandTotalCost = round2(rawMaterialCost + plantTotalCost + gifAllocatedCost + shellShrinkageCost + extraVariableCost);
+        const grandTotalCost = round2(rawMaterialCost + plantTotalCost + suppliesCost + gifAllocatedCost + shellShrinkageCost + extraVariableCost);
 
         const costPerLbBase = netSellableLbs > 0 ? round4((grandTotalCost - shellShrinkageCost) / netSellableLbs) : 0;
         const shrinkageImpactPerLb = netSellableLbs > 0 ? round4(shellShrinkageCost / netSellableLbs) : 0;
@@ -382,12 +399,12 @@ async function recalculateCompanyBatchCosts(companyId, options = {}) {
         await pool.query(
             `INSERT INTO egg_industrial_costs (
                 company_id, batch_id, diesel_cost, electricity_cost, water_cost, labor_cost,
-                packaging_materials_cost, chemicals_cip_cost, quality_tests_cost,
+                packaging_materials_cost, chemicals_cip_cost, supplies_cost, quality_tests_cost,
                 raw_material_cost, shell_shrinkage_cost, shell_shrinkage_lbs,
                 gif_allocated_cost, extra_variable_cost, grand_total_cost,
                 net_sellable_lbs, cost_per_lb_base, shrinkage_impact_per_lb, real_cost_per_lb,
                 last_recalculated_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
              ON DUPLICATE KEY UPDATE
                 diesel_cost = VALUES(diesel_cost),
                 electricity_cost = VALUES(electricity_cost),
@@ -395,6 +412,7 @@ async function recalculateCompanyBatchCosts(companyId, options = {}) {
                 labor_cost = VALUES(labor_cost),
                 packaging_materials_cost = VALUES(packaging_materials_cost),
                 chemicals_cip_cost = VALUES(chemicals_cip_cost),
+                supplies_cost = VALUES(supplies_cost),
                 quality_tests_cost = VALUES(quality_tests_cost),
                 raw_material_cost = VALUES(raw_material_cost),
                 shell_shrinkage_cost = VALUES(shell_shrinkage_cost),
@@ -409,7 +427,7 @@ async function recalculateCompanyBatchCosts(companyId, options = {}) {
                 last_recalculated_at = NOW()`,
             [
                 companyId, b.id, dieselCost, electricityCost, waterCost, laborCost,
-                pkgCost, cipCost, qualityCost,
+                pkgCost, cipCost, suppliesCost, qualityCost,
                 rawMaterialCost, shellShrinkageCost, shellShrinkageLbs,
                 gifAllocatedCost, extraVariableCost, grandTotalCost,
                 netSellableLbs, costPerLbBase, shrinkageImpactPerLb, realCostPerLb
@@ -437,6 +455,7 @@ async function recalculateCompanyBatchCosts(companyId, options = {}) {
         await syncAutoLine(AUTO_CONCEPT_MP, rawMaterialCost);
         await syncAutoLine(AUTO_CONCEPT_PKG, pkgCost);
         await syncAutoLine(AUTO_CONCEPT_SHRINKAGE, shellShrinkageCost);
+        await syncAutoLine(AUTO_CONCEPT_SUPPLIES, suppliesCost);
 
         updatedCount++;
     }
@@ -520,6 +539,7 @@ async function getBatchCostBreakdown(companyId, batchId) {
         electricity_cost: round2(c.electricity_cost),
         water_cost: round2(c.water_cost),
         chemicals_cip_cost: round2(c.chemicals_cip_cost),
+        supplies_cost: round2(c.supplies_cost),
         quality_tests_cost: round2(c.quality_tests_cost),
         labor_cost: round2(c.labor_cost),
         gif_allocated_cost: round2(c.gif_allocated_cost),
@@ -539,6 +559,7 @@ module.exports = {
     AUTO_CONCEPT_MP,
     AUTO_CONCEPT_PKG,
     AUTO_CONCEPT_SHRINKAGE,
+    AUTO_CONCEPT_SUPPLIES,
     getPeriodShellShrinkageStats,
     recalculateCompanyBatchCosts,
     recalculateBatchCost,

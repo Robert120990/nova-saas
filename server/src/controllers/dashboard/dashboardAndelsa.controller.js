@@ -108,7 +108,7 @@ const getAndelsaStats = async (req, res) => {
                 // 4. Production Costs (Current month range query)
                 pool.query(`
                     SELECT 
-                        SUM(ic.total_cost) as total_cost, 
+                        SUM(COALESCE(NULLIF(ic.grand_total_cost, 0), ic.total_cost)) as total_cost, 
                         SUM(pb.yield_liquid_lbs) as total_yield_lbs
                     FROM egg_industrial_costs ic
                     JOIN egg_production_batches pb ON ic.batch_id = pb.id

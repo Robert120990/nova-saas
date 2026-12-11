@@ -4,7 +4,7 @@ import EggBatchStagesModal from '../EggBatchStagesModal';
 
 
 export default function ProductionFiltersBar({ model }) {
-    const { navigate, setQualityModal, setSelectedBatchForPasteurize, setIsPasteurizeModalOpen, canManageLots, stagesModal, setStagesModal, setAddTarimasModal, setRemanenteModal, handleOpenClosePasteurization, handleReopenPasteurization, handleReopenBatchPackaging, handleOpenBalanceModal, handleOpenWastesModal, handleOpenEditWaste, handleDeleteWaste, handleOpenEditRemanente, handleDeleteRemanente, handleExportSummary } = model;
+    const { navigate, setQualityModal, setSelectedBatchForPasteurize, setIsPasteurizeModalOpen, canManageLots, stagesModal, setStagesModal, setAddTarimasModal, setRemanenteModal, handleOpenClosePasteurization, handleReopenPasteurization, handleReopenBatchPackaging, handleOpenBalanceModal, handleOpenWastesModal, handleOpenEditWaste, handleDeleteWaste, handleOpenEditRemanente, handleDeleteRemanente, handleOpenSuppliesModal, handleDeleteBatchSupply, handleExportSummary } = model;
 
     return (<EggBatchStagesModal
                 isOpen={stagesModal.isOpen}
@@ -51,5 +51,7 @@ export default function ProductionFiltersBar({ model }) {
                 onDeleteWaste={(wasteId) => handleDeleteWaste(wasteId)}
                 onExportSummary={(batchId, format) => handleExportSummary(batchId, format)}
                 onOpenQualityEvaluation={(b) => setQualityModal({ isOpen: true, batch: b })}
+                onOpenSupplies={(batch) => handleOpenSuppliesModal(batch)}
+                onDeleteSupply={(batch, supplyUsageId) => handleDeleteBatchSupply(batch, supplyUsageId)}
             />);
 }

@@ -1,6 +1,7 @@
 const { eggRules, hasPermission, pool, notificationService } = require('../../../controllers/eggIndustrial/eggProduction/shared');
 const { insertSecondaryBatch } = require('./insertSecondaryBatch');
 const calendarBatchSync = require('../eggPlanning/calendarBatchSync.service');
+const { recordBatchSuppliesInTransaction } = require('../eggBatchSupplies.service');
 
 const createProductionBatch = async (req) => {
     const responseHeaders = {};
@@ -417,6 +418,20 @@ const createProductionBatch = async (req) => {
             if (secCreated) secondaryBatches.push(secCreated);
         }
 
+        // Registrar insumos y aditivos del catálogo vinculados al iniciar producción
+        let supplyWarnings = [];
+        if (Array.isArray(req.body.supplies) && req.body.supplies.length > 0) {
+            const supplyResult = await recordBatchSuppliesInTransaction(
+                connection,
+                company_id,
+                batchId,
+                req.body.supplies,
+                req.user,
+                { batchCode: batch_code_display }
+            );
+            supplyWarnings = supplyResult.warnings || [];
+        }
+
         await connection.commit();
 
         try {
@@ -441,7 +456,8 @@ const createProductionBatch = async (req) => {
             secondary_batch: secondaryBatches[0] || null,
             secondary_batches: secondaryBatches,
             status: 'en_proceso',
-            totalInputWeight
+            totalInputWeight,
+            supply_warnings: supplyWarnings
         }, headers: responseHeaders });
     } catch (error) {
         await connection.rollback();

@@ -33,6 +33,12 @@ export default function BatchRealCostCard({ costBreakdown }) {
             tone: 'bg-orange-50 border-orange-200/80 text-orange-800'
         },
         {
+            label: 'Insumos / Aditivos',
+            value: costBreakdown.supplies_cost || 0,
+            icon: Layers,
+            tone: 'bg-teal-50 border-teal-200/80 text-teal-800'
+        },
+        {
             label: 'Mano de Obra (MOD)',
             value: costBreakdown.labor_cost || 0,
             icon: Users,
@@ -98,7 +104,7 @@ export default function BatchRealCostCard({ costBreakdown }) {
                 </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2.5">
                 {items.map((item) => {
                     const Icon = item.icon;
                     return (

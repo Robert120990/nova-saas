@@ -680,8 +680,20 @@ REGLAS DE MULTI-TENENCIA:
 ### egg_industrial_costs (Costos industriales por lote)
 - id, company_id, batch_id FK
 - diesel_cost, electricity_cost, water_cost, labor_cost
-- packaging_materials_cost, chemicals_cip_cost, quality_tests_cost DECIMAL
+- packaging_materials_cost, chemicals_cip_cost, supplies_cost, quality_tests_cost DECIMAL
+- raw_material_cost, shell_shrinkage_cost, shell_shrinkage_lbs, gif_allocated_cost, extra_variable_cost
+- grand_total_cost, net_sellable_lbs, cost_per_lb_base, shrinkage_impact_per_lb, real_cost_per_lb, last_recalculated_at
 - total_cost DECIMAL (generado automáticamente), created_at
+
+### egg_batch_supplies (Insumos y aditivos consumidos por lote de producción)
+- id, company_id, batch_id FK, supply_id FK (egg_industrial_supplies)
+- supply_code, supply_name, category ENUM('empaque','quimico_cip','aditivo','suministro'), unit
+- quantity, deducted_quantity, unit_cost, total_cost, include_in_cost TINYINT(1), movement_id, notes, created_by, created_by_name, created_at
+
+### egg_raw_material_writeoffs (Bajas / ventas directas / mermas por tarima de huevo en cáscara)
+- id, company_id, branch_id, raw_material_id, reason_type, sale_id, invoice_number, invoice_date
+- customer_id, customer_name, tarima_number, boxes_count, cartons_count, units_count, sale_unit_mode, quantity_lbs
+- unit_cost_per_box, estimated_cost, notes, status ENUM('activo','revertido'), created_by, created_at, reverted_at, reverted_by, revert_reason
 
 ### egg_industrial_events (Eventos industriales)
 - id, company_id, event_type VARCHAR(100)
