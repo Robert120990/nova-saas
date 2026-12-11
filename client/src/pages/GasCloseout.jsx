@@ -2470,7 +2470,9 @@ const GasCloseout = () => {
         setAnticiposDesp(prev => prev.map(a => a.id === id ? { ...a, cliente_id: clienteId, saldo_disponible: null } : a));
         if (clienteId) {
             try {
-                const res = await axios.get(`/api/gas-station/advances/available/${clienteId}`);
+                const res = await axios.get(`/api/gas-station/advances/available/${clienteId}`, {
+                    params: closeoutBranchId ? { branch_id: closeoutBranchId } : undefined
+                });
                 const balance = parseFloat(res.data.total_disponible) || 0;
                 setAnticiposDesp(prev => prev.map(a => a.id === id ? { ...a, saldo_disponible: balance } : a));
             } catch (e) {
@@ -2512,7 +2514,9 @@ const GasCloseout = () => {
         setTrupputDesp(prev => prev.map(t => t.id === id ? { ...t, cliente_id: clienteId, galones_disponibles: null } : t));
         if (clienteId) {
             try {
-                const res = await axios.get(`/api/gas-station/trupput/available/${clienteId}`);
+                const res = await axios.get(`/api/gas-station/trupput/available/${clienteId}`, {
+                    params: closeoutBranchId ? { branch_id: closeoutBranchId } : undefined
+                });
                 const balance = parseFloat(res.data.total_galones) || 0;
                 setTrupputDesp(prev => prev.map(t => t.id === id ? { ...t, galones_disponibles: balance } : t));
             } catch (e) {

@@ -290,6 +290,10 @@ exports.getCloseoutPrintData = async (req, res) => {
              WHERE v.closeout_id = ? ORDER BY v.id ASC`, [id]
         );
 
+        const closeoutBranchId = closeouts[0].branch_id || null;
+        const advBranchClause = closeoutBranchId ? ' AND (branch_id = ? OR branch_id IS NULL)' : '';
+        const advParams = closeoutBranchId ? [req.company_id, closeoutBranchId, id] : [req.company_id, id];
+
         const [anticiposDesp] = await pool.query(
             `SELECT ad.*,
                     COALESCE(ga.total_disponible, 0) AS saldo_disponible
@@ -297,11 +301,11 @@ exports.getCloseoutPrintData = async (req, res) => {
              LEFT JOIN (
                  SELECT cliente_id, COALESCE(SUM(monto_disponible), 0) AS total_disponible
                  FROM gas_station_advances
-                 WHERE company_id = ? AND monto_disponible > 0
+                 WHERE company_id = ? AND monto_disponible > 0${advBranchClause}
                  GROUP BY cliente_id
              ) ga ON ga.cliente_id = ad.cliente_id
              WHERE ad.closeout_id = ?
-             ORDER BY ad.id ASC`, [req.company_id, id]
+             ORDER BY ad.id ASC`, advParams
         );
 
         const [trupputDesp] = await pool.query(
@@ -311,11 +315,11 @@ exports.getCloseoutPrintData = async (req, res) => {
              LEFT JOIN (
                  SELECT cliente_id, COALESCE(SUM(galones_disponibles), 0) AS total_galones
                  FROM gas_station_trupput
-                 WHERE company_id = ? AND galones_disponibles > 0
+                 WHERE company_id = ? AND galones_disponibles > 0${advBranchClause}
                  GROUP BY cliente_id
              ) gt ON gt.cliente_id = td.cliente_id
              WHERE td.closeout_id = ?
-             ORDER BY td.id ASC`, [req.company_id, id]
+             ORDER BY td.id ASC`, advParams
         );
 
         const [nozzleAssignments] = await pool.query(

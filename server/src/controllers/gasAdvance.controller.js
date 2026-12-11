@@ -6,11 +6,25 @@ const pdfService = require('../services/pdf.service');
 const mailer = require('../services/mailer.service');
 const { syncAdvanceToRrs } = require('../services/gasAdvanceRrs.service');
 
+function extractDayMonth(dateInput) {
+    const str = dateInput instanceof Date ? dateInput.toISOString().slice(0, 10) : String(dateInput || '').slice(0, 10);
+    const match = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (match) return { month: parseInt(match[2], 10), day: parseInt(match[3], 10) };
+    const d = new Date(dateInput);
+    return { month: d.getMonth() + 1, day: d.getDate() };
+}
+
 function generateNumero(day, month, correlative) {
     const dd = String(day).padStart(2, '0');
     const mm = String(month).padStart(2, '0');
     const ccc = String(correlative).padStart(3, '0');
     return dd + mm + ccc;
+}
+
+function createHttpError(message, statusCode) {
+    const err = new Error(message);
+    err.statusCode = statusCode;
+    return err;
 }
 
 exports.getAdvances = async (req, res) => {
@@ -64,10 +78,13 @@ exports.getAdvances = async (req, res) => {
 exports.getAvailableAdvancesByClient = async (req, res) => {
     try {
         const { cliente_id } = req.params;
+        const branchId = req.query.branch_id || req.branch_id || req.user?.branch_id || null;
+        const branchClause = branchId ? ' AND (branch_id = ? OR branch_id IS NULL)' : '';
+        const params = branchId ? [req.company_id, cliente_id, branchId] : [req.company_id, cliente_id];
         const [rows] = await pool.query(`
             SELECT COALESCE(SUM(monto_disponible), 0) as total_disponible FROM gas_station_advances
-            WHERE company_id = ? AND cliente_id = ? AND monto_disponible > 0
-        `, [req.company_id, cliente_id]);
+            WHERE company_id = ? AND cliente_id = ? AND monto_disponible > 0${branchClause}
+        `, params);
         res.json({ total_disponible: parseFloat(rows[0].total_disponible) });
     } catch (error) {
         console.error('Error getAvailableAdvancesByClient:', error);
@@ -113,10 +130,13 @@ exports.createAdvance = async (req, res) => {
             return res.status(400).json({ message: 'El número de comprobante o referencia de transferencia es obligatorio cuando el monto es mayor a cero' });
         }
 
+        const branchId = req.branch_id || req.user?.branch_id || req.body?.branch_id || null;
+        if (!branchId) {
+            return res.status(400).json({ message: 'Debe tener una sucursal activa seleccionada para registrar un anticipo' });
+        }
+
         const advanceDate = fecha || new Date().toISOString().slice(0, 10);
-        const d = new Date(advanceDate);
-        const day = d.getDate();
-        const month = d.getMonth() + 1;
+        const { day, month } = extractDayMonth(advanceDate);
 
         const [lastAdvance] = await pool.query(
             `SELECT numero FROM gas_station_advances WHERE company_id = ? AND fecha = ? ORDER BY id DESC LIMIT 1`,
@@ -130,7 +150,6 @@ exports.createAdvance = async (req, res) => {
         }
 
         const numero = generateNumero(day, month, correlative);
-        const branchId = req.user?.branch_id || null;
 
         const [result] = await pool.query(
             `INSERT INTO gas_station_advances (
@@ -224,60 +243,83 @@ exports.updateAdvance = async (req, res) => {
             return res.status(400).json({ message: 'El número de comprobante o referencia de transferencia es obligatorio cuando el monto es mayor a cero' });
         }
 
-        const [existing] = await pool.query(
-            `SELECT * FROM gas_station_advances WHERE id = ? AND company_id = ?`,
-            [id, req.company_id]
-        );
-        if (existing.length === 0) return res.status(404).json({ message: 'Anticipo no encontrado' });
+        const reqBranchId = req.branch_id || req.user?.branch_id || null;
+        const connection = await pool.getConnection();
+        try {
+            await connection.beginTransaction();
 
-        const advance = existing[0];
-        const usedAmount = Math.round((parseFloat(advance.monto) - parseFloat(advance.monto_disponible)) * 100) / 100;
-        if (totalMonto < usedAmount) {
-            return res.status(400).json({ message: `El nuevo monto total ($${totalMonto.toFixed(2)}) no puede ser menor a los $${usedAmount.toFixed(2)} ya utilizados en cierres de gasolinera` });
+            const [existing] = await connection.query(
+                `SELECT * FROM gas_station_advances WHERE id = ? AND company_id = ? FOR UPDATE`,
+                [id, req.company_id]
+            );
+            if (existing.length === 0) throw createHttpError('Anticipo no encontrado', 404);
+
+            const advance = existing[0];
+            if (reqBranchId && advance.branch_id && Number(advance.branch_id) !== Number(reqBranchId)) {
+                throw createHttpError('Anticipo no encontrado', 404);
+            }
+
+            const usedAmount = Math.round((parseFloat(advance.monto) - parseFloat(advance.monto_disponible)) * 100) / 100;
+            if (usedAmount > 0.001 && Number(cliente_id) !== Number(advance.cliente_id)) {
+                throw createHttpError('No se puede cambiar el cliente porque este anticipo ya tiene consumo registrado en cierres', 400);
+            }
+            if (totalMonto < usedAmount) {
+                throw createHttpError(`El nuevo monto total ($${totalMonto.toFixed(2)}) no puede ser menor a los $${usedAmount.toFixed(2)} ya utilizados en cierres de gasolinera`, 400);
+            }
+            const newDisponible = Math.round((totalMonto - usedAmount) * 100) / 100;
+
+            const oldDateStr = advance.fecha instanceof Date ? advance.fecha.toISOString().slice(0, 10) : String(advance.fecha || '').slice(0, 10);
+            const advanceDate = fecha || oldDateStr;
+            const newDateStr = advanceDate instanceof Date ? advanceDate.toISOString().slice(0, 10) : String(advanceDate || '').slice(0, 10);
+
+            let numero = advance.numero;
+            if (!numero || newDateStr !== oldDateStr) {
+                const { day, month } = extractDayMonth(newDateStr);
+                const [lastAdvance] = await connection.query(
+                    `SELECT numero FROM gas_station_advances WHERE company_id = ? AND fecha = ? AND id != ? ORDER BY id DESC LIMIT 1`,
+                    [req.company_id, newDateStr, id]
+                );
+
+                let correlative = 1;
+                if (lastAdvance.length > 0) {
+                    const lastNum = parseInt(lastAdvance[0].numero.slice(-3), 10);
+                    correlative = lastNum + 1;
+                }
+                numero = generateNumero(day, month, correlative);
+            }
+
+            await connection.query(
+                `UPDATE gas_station_advances SET 
+                    numero = ?, fecha = ?, cliente_id = ?, cliente_nombre = ?,
+                    monto = ?, monto_disponible = ?, notas = ?,
+                    efectivo = ?, tarjeta = ?, tarjeta_referencia = ?, cheque = ?, cheque_referencia = ?, transferencia = ?, transferencia_referencia = ?
+                 WHERE id = ?`,
+                [
+                    numero,
+                    newDateStr,
+                    cliente_id,
+                    cliente_nombre || '',
+                    totalMonto,
+                    newDisponible,
+                    notas || '',
+                    numEfectivo,
+                    numTarjeta,
+                    tarjeta_referencia?.trim() || null,
+                    numCheque,
+                    cheque_referencia?.trim() || null,
+                    numTransferencia,
+                    transferencia_referencia?.trim() || null,
+                    id
+                ]
+            );
+
+            await connection.commit();
+        } catch (txErr) {
+            await connection.rollback();
+            throw txErr;
+        } finally {
+            connection.release();
         }
-        const newDisponible = Math.round((totalMonto - usedAmount) * 100) / 100;
-
-        const advanceDate = fecha || advance.fecha;
-        const d = new Date(advanceDate);
-        const day = d.getDate();
-        const month = d.getMonth() + 1;
-
-        const [lastAdvance] = await pool.query(
-            `SELECT numero FROM gas_station_advances WHERE company_id = ? AND fecha = ? AND id != ? ORDER BY id DESC LIMIT 1`,
-            [req.company_id, advanceDate, id]
-        );
-
-        let correlative = 1;
-        if (lastAdvance.length > 0) {
-            const lastNum = parseInt(lastAdvance[0].numero.slice(-3), 10);
-            correlative = lastNum + 1;
-        }
-        const numero = generateNumero(day, month, correlative);
-
-        await pool.query(
-            `UPDATE gas_station_advances SET 
-                numero = ?, fecha = ?, cliente_id = ?, cliente_nombre = ?,
-                monto = ?, monto_disponible = ?, notas = ?,
-                efectivo = ?, tarjeta = ?, tarjeta_referencia = ?, cheque = ?, cheque_referencia = ?, transferencia = ?, transferencia_referencia = ?
-             WHERE id = ?`,
-            [
-                numero,
-                advanceDate,
-                cliente_id,
-                cliente_nombre || '',
-                totalMonto,
-                newDisponible,
-                notas || '',
-                numEfectivo,
-                numTarjeta,
-                tarjeta_referencia?.trim() || null,
-                numCheque,
-                cheque_referencia?.trim() || null,
-                numTransferencia,
-                transferencia_referencia?.trim() || null,
-                id
-            ]
-        );
 
         const [updated] = await pool.query(
             `SELECT a.*, c.nrc, c.nit, c.nombre AS customer_nombre, b.nombre AS branch_name 
@@ -294,26 +336,44 @@ exports.updateAdvance = async (req, res) => {
         res.json(updated[0]);
     } catch (error) {
         console.error('Error updateAdvance:', error);
-        res.status(500).json({ message: 'Error al actualizar anticipo' });
+        res.status(error.statusCode || 500).json({ message: error.message || 'Error al actualizar anticipo' });
     }
 };
 
 exports.deleteAdvance = async (req, res) => {
     try {
         const { id } = req.params;
-        const [existing] = await pool.query(
-            `SELECT * FROM gas_station_advances WHERE id = ? AND company_id = ?`,
-            [id, req.company_id]
-        );
-        if (existing.length === 0) return res.status(404).json({ message: 'Anticipo no encontrado' });
+        const reqBranchId = req.branch_id || req.user?.branch_id || null;
+        let advanceToDelete = null;
 
-        const usedAmount = parseFloat(existing[0].monto) - parseFloat(existing[0].monto_disponible);
-        if (usedAmount > 0) {
-            return res.status(400).json({ message: `No se puede eliminar porque ya se han utilizado $${usedAmount.toFixed(2)} de este anticipo en cierres` });
+        const connection = await pool.getConnection();
+        try {
+            await connection.beginTransaction();
+
+            const [existing] = await connection.query(
+                `SELECT * FROM gas_station_advances WHERE id = ? AND company_id = ? FOR UPDATE`,
+                [id, req.company_id]
+            );
+            if (existing.length === 0) throw createHttpError('Anticipo no encontrado', 404);
+            if (reqBranchId && existing[0].branch_id && Number(existing[0].branch_id) !== Number(reqBranchId)) {
+                throw createHttpError('Anticipo no encontrado', 404);
+            }
+
+            const usedAmount = Math.round((parseFloat(existing[0].monto) - parseFloat(existing[0].monto_disponible)) * 100) / 100;
+            if (usedAmount > 0.001) {
+                throw createHttpError(`No se puede eliminar porque ya se han utilizado $${usedAmount.toFixed(2)} de este anticipo en cierres`, 400);
+            }
+
+            advanceToDelete = existing[0];
+            await connection.query(`DELETE FROM gas_station_advances WHERE id = ?`, [id]);
+
+            await connection.commit();
+        } catch (txErr) {
+            await connection.rollback();
+            throw txErr;
+        } finally {
+            connection.release();
         }
-
-        const advanceToDelete = existing[0];
-        await pool.query(`DELETE FROM gas_station_advances WHERE id = ?`, [id]);
 
         // Sincronización silenciosa en paralelo con RRS cabecera_cxc
         syncAdvanceToRrs(id, req.company_id, 'delete', advanceToDelete);
@@ -321,7 +381,7 @@ exports.deleteAdvance = async (req, res) => {
         res.json({ message: 'Anticipo eliminado' });
     } catch (error) {
         console.error('Error deleteAdvance:', error);
-        res.status(500).json({ message: 'Error al eliminar anticipo' });
+        res.status(error.statusCode || 500).json({ message: error.message || 'Error al eliminar anticipo' });
     }
 };
 

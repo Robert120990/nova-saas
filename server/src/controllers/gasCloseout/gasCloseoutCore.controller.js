@@ -23,7 +23,9 @@ const {
     recalcularTanquesPosteriores,
     recalcularLubricantesPosteriores,
     logDeleteRow,
-    ensureCloseoutCompleteness
+    ensureCloseoutCompleteness,
+    restoreAdvanceByFIFO,
+    restoreTrupputByFIFO
 } = require('./gasCloseoutUtils');
 
 
@@ -593,6 +595,10 @@ exports.getCloseout = async (req, res) => {
              WHERE v.closeout_id = ? ORDER BY v.id ASC`, [id]
         );
 
+        const closeoutBranchId = closeouts[0].branch_id || null;
+        const advBranchClause = closeoutBranchId ? ' AND (branch_id = ? OR branch_id IS NULL)' : '';
+        const advParams = closeoutBranchId ? [req.company_id, closeoutBranchId, id] : [req.company_id, id];
+
         const [anticiposDesp] = await pool.query(
             `SELECT ad.*, d.codigo as despachador_codigo, COALESCE(NULLIF(cd.nombre, ''), d.descripcion, '') as despachador_descripcion,
                     COALESCE(ga.total_disponible, 0) AS saldo_disponible
@@ -602,11 +608,11 @@ exports.getCloseout = async (req, res) => {
              LEFT JOIN (
                  SELECT cliente_id, COALESCE(SUM(monto_disponible), 0) AS total_disponible
                  FROM gas_station_advances
-                 WHERE company_id = ? AND monto_disponible > 0
+                 WHERE company_id = ? AND monto_disponible > 0${advBranchClause}
                  GROUP BY cliente_id
              ) ga ON ga.cliente_id = ad.cliente_id
              WHERE ad.closeout_id = ?
-             ORDER BY ad.id ASC`, [req.company_id, id]
+             ORDER BY ad.id ASC`, advParams
         );
 
         const [lubricantes] = await pool.query(
@@ -624,11 +630,11 @@ exports.getCloseout = async (req, res) => {
              LEFT JOIN (
                  SELECT cliente_id, COALESCE(SUM(galones_disponibles), 0) AS total_galones
                  FROM gas_station_trupput
-                 WHERE company_id = ? AND galones_disponibles > 0
+                 WHERE company_id = ? AND galones_disponibles > 0${advBranchClause}
                  GROUP BY cliente_id
              ) gt ON gt.cliente_id = td.cliente_id
              WHERE td.closeout_id = ?
-             ORDER BY td.id ASC`, [req.company_id, id]
+             ORDER BY td.id ASC`, advParams
         );
 
         res.json({
@@ -1116,6 +1122,17 @@ exports.deleteCloseout = async (req, res) => {
         try {
             await connection.beginTransaction();
 
+            const [lockedCloseout] = await connection.query(
+                `SELECT estado, branch_id FROM gas_station_closeouts WHERE id = ? AND company_id = ? FOR UPDATE`,
+                [id, req.company_id]
+            );
+            if (lockedCloseout.length === 0) {
+                await connection.rollback();
+                return res.status(404).json({ message: 'Cierre no encontrado' });
+            }
+
+            const closeoutBranchId = lockedCloseout[0].branch_id || null;
+
             const [anticiposDesp] = await connection.query(
                 `SELECT cliente_id, monto FROM gas_station_closeout_anticipos_despachados WHERE closeout_id = ?`,
                 [id]
@@ -1125,20 +1142,7 @@ exports.deleteCloseout = async (req, res) => {
                 const cid = ad.cliente_id;
                 const monto = parseFloat(ad.monto);
                 if (!cid || monto <= 0) continue;
-                const [availableAdvances] = await connection.query(
-                    `SELECT id, monto_disponible FROM gas_station_advances WHERE company_id = ? AND cliente_id = ? AND monto_disponible > 0 ORDER BY fecha ASC, id ASC`,
-                    [req.company_id, cid]
-                );
-                let remaining = monto;
-                for (const adv of availableAdvances) {
-                    if (remaining <= 0) break;
-                    const restore = Math.min(remaining, parseFloat(adv.monto_disponible));
-                    await connection.query(
-                        `UPDATE gas_station_advances SET monto_disponible = monto_disponible + ? WHERE id = ?`,
-                        [restore, adv.id]
-                    );
-                    remaining -= restore;
-                }
+                await restoreAdvanceByFIFO(connection, req.company_id, cid, monto, closeoutBranchId);
             }
 
             const [trupputDesp] = await connection.query(
@@ -1150,20 +1154,7 @@ exports.deleteCloseout = async (req, res) => {
                 const cid = td.cliente_id;
                 const galones = parseFloat(td.galones);
                 if (!cid || galones <= 0) continue;
-                const [availableTrupput] = await connection.query(
-                    `SELECT id, galones_disponibles FROM gas_station_trupput WHERE company_id = ? AND cliente_id = ? AND galones_disponibles > 0 ORDER BY fecha ASC, id ASC`,
-                    [req.company_id, cid]
-                );
-                let remaining = galones;
-                for (const t of availableTrupput) {
-                    if (remaining <= 0) break;
-                    const restore = Math.min(remaining, parseFloat(t.galones_disponibles));
-                    await connection.query(
-                        `UPDATE gas_station_trupput SET galones_disponibles = galones_disponibles + ? WHERE id = ?`,
-                        [restore, t.id]
-                    );
-                    remaining -= restore;
-                }
+                await restoreTrupputByFIFO(connection, req.company_id, cid, galones, closeoutBranchId);
             }
 
             // Revert any lubricant movements applied by this closeout
