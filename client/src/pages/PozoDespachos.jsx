@@ -5,12 +5,13 @@ import Modal from '../components/ui/Modal';
 import Pagination from '../components/ui/Pagination';
 import Table from '../components/ui/Table';
 import SearchableSelect from '../components/ui/SearchableSelect';
-import { Truck, Plus, Trash2, Search, Save, X, Loader2, Eye, Edit3 } from 'lucide-react';
+import { Truck, Plus, Trash2, Search, Save, X, Loader2, Eye, Edit3, AlertTriangle } from 'lucide-react';
 import { toast } from 'sonner';
 import { useDirtyTracker } from '../hooks/useDirtyTracker';
 import { useAuth } from '../context/AuthContext';
 import { useConfirm } from '../context/ConfirmContext';
 import Money, { MoneyInput } from '../components/ui/Money';
+import { PozoQuotaBanner } from '../components/pozo';
 import { getTodayString } from '../utils/dateUtils';
 
 const today = () => getTodayString();
@@ -81,6 +82,12 @@ const PozoDespachos = () => {
         staleTime: 0,
     });
 
+    const { data: modalQuotaSummary } = useQuery({
+        queryKey: ['pozo-cuota-resumen', user?.company_id, user?.branch_id, fecha || 'today'],
+        queryFn: async () => (await axios.get('/api/pozo/cuotas/resumen', { params: fecha ? { fecha } : undefined })).data,
+        enabled: showFormModal && !!fecha,
+    });
+
     useEffect(() => {
         if (editData) {
             setNumero(editData.numero || '');
@@ -104,22 +111,32 @@ const PozoDespachos = () => {
 
     const createMutation = useMutation({
         mutationFn: (data) => axios.post('/api/pozo/despachos', data),
-        onSuccess: () => {
+        onSuccess: (res) => {
             queryClient.invalidateQueries({ queryKey: ['pozo-despachos'] });
             queryClient.invalidateQueries({ queryKey: ['pozo-corte-consultar'] });
+            queryClient.invalidateQueries({ queryKey: ['pozo-cuota-resumen'] });
+            queryClient.invalidateQueries({ queryKey: ['pozo-cuotas'] });
             closeForm();
             toast.success('Despacho registrado exitosamente');
+            const alert = res?.data?.quota_alert;
+            if (alert?.level === 'exceeded') toast.error(alert.message, { duration: 8000 });
+            else if (alert?.level === 'warning') toast.warning(alert.message, { duration: 7000 });
         },
         onError: (error) => toast.error(error.response?.data?.message || 'Error al registrar despacho'),
     });
 
     const updateMutation = useMutation({
         mutationFn: (data) => axios.put(`/api/pozo/despachos/${editId}`, data),
-        onSuccess: () => {
+        onSuccess: (res) => {
             queryClient.invalidateQueries({ queryKey: ['pozo-despachos'] });
             queryClient.invalidateQueries({ queryKey: ['pozo-corte-consultar'] });
+            queryClient.invalidateQueries({ queryKey: ['pozo-cuota-resumen'] });
+            queryClient.invalidateQueries({ queryKey: ['pozo-cuotas'] });
             closeForm();
             toast.success('Despacho actualizado exitosamente');
+            const alert = res?.data?.quota_alert;
+            if (alert?.level === 'exceeded') toast.error(alert.message, { duration: 8000 });
+            else if (alert?.level === 'warning') toast.warning(alert.message, { duration: 7000 });
         },
         onError: (error) => toast.error(error.response?.data?.message || 'Error al actualizar despacho'),
     });
@@ -129,6 +146,8 @@ const PozoDespachos = () => {
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['pozo-despachos'] });
             queryClient.invalidateQueries({ queryKey: ['pozo-corte-consultar'] });
+            queryClient.invalidateQueries({ queryKey: ['pozo-cuota-resumen'] });
+            queryClient.invalidateQueries({ queryKey: ['pozo-cuotas'] });
             toast.success('Despacho eliminado');
             if (showDetailModal) setShowDetailModal(false);
         },
@@ -225,6 +244,45 @@ const PozoDespachos = () => {
         [servicios]
     );
 
+    const quotaProjection = useMemo(() => {
+        if (!modalQuotaSummary?.configured || !modalQuotaSummary?.mes_actual) return null;
+        const m = modalQuotaSummary.mes_actual;
+        const c = modalQuotaSummary.cuota;
+        const ini = parseFloat(odometroInicial);
+        const fin = parseFloat(odometroFinal);
+        const invalidOdometerOrder = (!isNaN(ini) && !isNaN(fin) && fin < ini);
+        const currentM3 = (!isNaN(ini) && !isNaN(fin) && fin >= ini) ? (fin - ini) : 0;
+
+        let originalM3 = 0;
+        if (isEditing && editData) {
+            const origMonth = (editData.fecha ? String(editData.fecha).split('T')[0] : '').slice(0, 7);
+            const currMonth = String(fecha || '').slice(0, 7);
+            const oIni = Number(editData.odometro_inicial);
+            const oFin = Number(editData.odometro_final);
+            if (origMonth === currMonth && editData.odometro_inicial != null && editData.odometro_final != null && oFin >= oIni) {
+                originalM3 = oFin - oIni;
+            }
+        }
+
+        const projectedM3 = Math.max(0, Math.round(((Number(m.consumo_m3) || 0) - originalM3 + currentM3) * 100) / 100);
+        const limit = Number(m.limite_mensual_m3) || 0;
+        const pct = limit > 0 ? Math.round((projectedM3 / limit) * 10000) / 100 : 0;
+        const alertPct = Number(c?.porcentaje_alerta) || 80;
+        const status = limit > 0 && projectedM3 >= limit ? 'exceeded' : (limit > 0 && pct >= alertPct ? 'warning' : 'ok');
+
+        return {
+            currentM3,
+            projectedM3,
+            limit,
+            pct,
+            status,
+            mes: m.mes,
+            invalidOdometerOrder,
+            dentroDeVigencia: m.dentro_de_vigencia !== false,
+            isExactLimit: limit > 0 && projectedM3 === limit,
+        };
+    }, [modalQuotaSummary, odometroInicial, odometroFinal, isEditing, editData, fecha]);
+
     const handleSave = () => {
         if (!numero.trim()) { toast.error('El número es requerido'); return; }
         if (!fecha) { toast.error('La fecha es requerida'); return; }
@@ -302,6 +360,8 @@ const PozoDespachos = () => {
                     <span>Nuevo Despacho</span>
                 </button>
             </div>
+
+            <PozoQuotaBanner fecha={today()} />
 
             <div className="relative max-w-sm">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={15} />
@@ -417,6 +477,53 @@ const PozoDespachos = () => {
                             />
                         </div>
                     </div>
+
+                    {quotaProjection && (
+                        <div
+                            className={`rounded-xl border px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
+                                quotaProjection.invalidOdometerOrder
+                                    ? 'bg-amber-50 border-amber-200 text-amber-900'
+                                    : quotaProjection.status === 'exceeded'
+                                        ? 'bg-red-50 border-red-200 text-red-800'
+                                        : quotaProjection.status === 'warning'
+                                            ? 'bg-amber-50 border-amber-200 text-amber-900'
+                                            : 'bg-slate-50 border-slate-200 text-slate-700'
+                            }`}
+                        >
+                            <div className="flex items-center gap-2">
+                                {(quotaProjection.status !== 'ok' || quotaProjection.invalidOdometerOrder) && (
+                                    <AlertTriangle
+                                        size={15}
+                                        className={`shrink-0 ${quotaProjection.status === 'exceeded' && !quotaProjection.invalidOdometerOrder ? 'text-red-600' : 'text-amber-600'}`}
+                                    />
+                                )}
+                                <span>
+                                    {quotaProjection.invalidOdometerOrder ? (
+                                        <strong>Odómetro final menor al inicial (no sumará m³).</strong>
+                                    ) : (
+                                        <>
+                                            Consumo despacho: <strong className="font-mono">{quotaProjection.currentM3} m³</strong>
+                                            {' · '}Proyección {quotaProjection.mes}:{' '}
+                                            <strong className="font-mono">{quotaProjection.projectedM3} / {quotaProjection.limit} m³</strong>
+                                            {!quotaProjection.dentroDeVigencia && (
+                                                <span className="ml-1.5 text-amber-700 font-semibold">(Fecha fuera de vigencia)</span>
+                                            )}
+                                        </>
+                                    )}
+                                </span>
+                            </div>
+                            {!quotaProjection.invalidOdometerOrder && (
+                                <span className="font-mono font-bold shrink-0">
+                                    {quotaProjection.pct}%
+                                    {quotaProjection.status === 'exceeded'
+                                        ? (quotaProjection.isExactLimit ? ' (Tope alcanzado 100%)' : ' (Supera tope mensual)')
+                                        : quotaProjection.status === 'warning'
+                                            ? ' (Alerta preventiva)'
+                                            : ''}
+                                </span>
+                            )}
+                        </div>
+                    )}
 
                     <div>
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">

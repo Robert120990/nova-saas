@@ -11,6 +11,7 @@ import { useAuth } from '../context/AuthContext';
 import { useConfirm } from '../context/ConfirmContext';
 import Money, { MoneyInput } from '../components/ui/Money';
 import { getTodayString } from '../utils/dateUtils';
+import { PozoQuotaBanner } from '../components/pozo';
 
 const today = () => getTodayString();
 
@@ -341,6 +342,8 @@ const PozoCorte = () => {
                 </button>
             </div>
 
+            <PozoQuotaBanner fecha={today()} />
+
             <div className="relative max-w-sm">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={15} />
                 <input
@@ -440,6 +443,7 @@ const PozoCorte = () => {
 
                     {corteData && (
                         <>
+                            <PozoQuotaBanner fecha={consultarKey || fecha} compact showConfigLink={false} />
                             <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
                                 {summaryCard(<Gauge size={18} className="text-indigo-600" />, 'Odómetro Inicial', corteData.odometro_inicial ?? '—', 'bg-indigo-50')}
                                 {odometroFinalCard(corteData.corte, corteData.odometro_final)}
@@ -555,6 +559,8 @@ const PozoCorte = () => {
                                 )}
                             </div>
                         </div>
+
+                        <PozoQuotaBanner fecha={viewFecha} compact showConfigLink={false} />
 
                         <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
                             {summaryCard(<Gauge size={18} className="text-indigo-600" />, 'Odómetro Inicial', viewCorteData.odometro_inicial ?? '—', 'bg-indigo-50')}

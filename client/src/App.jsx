@@ -160,6 +160,7 @@ const PozoServicios = lazyWithRetry(() => import('./pages/PozoServicios'));
 const PozoDespachos = lazyWithRetry(() => import('./pages/PozoDespachos'));
 const PozoCorte = lazyWithRetry(() => import('./pages/PozoCorte'));
 const PozoEntregasEfectivo = lazyWithRetry(() => import('./pages/PozoEntregasEfectivo'));
+const PozoCuotas = lazyWithRetry(() => import('./pages/PozoCuotas'));
 
 // RRHH Pages
 const Afps = lazyWithRetry(() => import('./pages/rh/Afps'));
@@ -411,6 +412,7 @@ function App() {
                         <Route path="/pozo/despachos" element={<PozoDespachos />} />
                         <Route path="/pozo/corte" element={<PozoCorte />} />
                         <Route path="/pozo/entregas-efectivo" element={<PozoEntregasEfectivo />} />
+                        <Route path="/pozo/cuotas" element={<PozoCuotas />} />
 
                         {/* RRHH */}
                         <Route path="/rh/afps" element={<Afps />} />

@@ -9,13 +9,15 @@ import { useConfirm } from '../../context/ConfirmContext';
 const categoryColors = {
   ventas: '#10b981', dte: '#3b82f6', cxc: '#22c55e', cxp: '#a855f7',
   compras: '#06b6d4', inventario: '#6366f1', gasolinera: '#059669',
-  rrhh: '#2563eb', contabilidad: '#1d4ed8', industrial: '#0891b2'
+  rrhh: '#2563eb', contabilidad: '#1d4ed8', industrial: '#0891b2',
+  pozo: '#0284c7'
 };
 
 const categoryLabels = {
   ventas: 'Ventas', dte: 'DTE', cxc: 'CxC', cxp: 'CxP',
   compras: 'Compras', inventario: 'Inventario', gasolinera: 'Gasolinera',
-  rrhh: 'RRHH', contabilidad: 'Contabilidad', industrial: 'Industrial'
+  rrhh: 'RRHH', contabilidad: 'Contabilidad', industrial: 'Industrial',
+  pozo: 'Control de Pozo'
 };
 
 export default function NotificationRulesTab({ branches = [] }) {

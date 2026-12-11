@@ -111,6 +111,52 @@ const pozoEntregaEfectivoSchema = z.object({
 
 const pozoEntregaEfectivoUpdateSchema = pozoEntregaEfectivoSchema.partial().passthrough();
 
+// ==========================================
+// 5. CUOTAS ANUALES DE POZO (m³)
+// ==========================================
+const optionalPositiveNumber = z.preprocess(
+    (val) => (val === '' || val === null || val === undefined ? null : val),
+    z.coerce.number({ error: 'El límite mensual debe ser numérico' })
+        .gt(0, 'El límite mensual debe ser mayor a cero')
+        .nullable()
+        .optional()
+);
+
+const pozoCuotaBaseSchema = z.object({
+    nombre_periodo: emptyToNull.nullable().optional(),
+    anio: z.coerce.number({ error: 'El año debe ser numérico' })
+        .int('El año debe ser entero')
+        .min(2000, 'Año inválido')
+        .max(2100, 'Año inválido'),
+    fecha_inicio: z.string({ error: 'La fecha de inicio es obligatoria' })
+        .trim()
+        .regex(/^\d{4}-\d{2}-\d{2}$/, 'Formato de fecha de inicio inválido (YYYY-MM-DD)'),
+    fecha_fin: z.string({ error: 'La fecha de fin es obligatoria' })
+        .trim()
+        .regex(/^\d{4}-\d{2}-\d{2}$/, 'Formato de fecha de fin inválido (YYYY-MM-DD)'),
+    cuota_anual_m3: z.coerce.number({ error: 'La cuota anual (m³) debe ser numérica' })
+        .gt(0, 'La cuota anual (m³) debe ser mayor a cero'),
+    limite_mensual_m3: optionalPositiveNumber,
+    porcentaje_alerta: z.preprocess(
+        (val) => (val === '' || val === null || val === undefined ? 80 : val),
+        z.coerce.number({ error: 'El porcentaje de alerta debe ser numérico' })
+            .min(1, 'El porcentaje de alerta mínimo es 1%')
+            .max(100, 'El porcentaje de alerta máximo es 100%')
+    ).optional(),
+    activo: z.union([z.boolean(), z.number(), z.string()]).optional(),
+    notas: emptyToNull.nullable().optional()
+}).passthrough();
+
+const pozoCuotaSchema = pozoCuotaBaseSchema.refine(
+    (data) => data.fecha_fin >= data.fecha_inicio,
+    { message: 'La fecha de fin debe ser posterior o igual a la fecha de inicio', path: ['fecha_fin'] }
+);
+
+const pozoCuotaUpdateSchema = pozoCuotaBaseSchema.partial().refine(
+    (data) => (!data.fecha_inicio || !data.fecha_fin || data.fecha_fin >= data.fecha_inicio),
+    { message: 'La fecha de fin debe ser posterior o igual a la fecha de inicio', path: ['fecha_fin'] }
+);
+
 module.exports = {
     pozoServicioSchema,
     pozoServicioUpdateSchema,
@@ -119,5 +165,7 @@ module.exports = {
     pozoCorteSchema,
     pozoCorteOdometroSchema,
     pozoEntregaEfectivoSchema,
-    pozoEntregaEfectivoUpdateSchema
+    pozoEntregaEfectivoUpdateSchema,
+    pozoCuotaSchema,
+    pozoCuotaUpdateSchema
 };

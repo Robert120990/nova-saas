@@ -84,7 +84,9 @@ const {
     pozoCorteSchema,
     pozoCorteOdometroSchema,
     pozoEntregaEfectivoSchema,
-    pozoEntregaEfectivoUpdateSchema
+    pozoEntregaEfectivoUpdateSchema,
+    pozoCuotaSchema,
+    pozoCuotaUpdateSchema
 } = require('../schemas/pozoSchemas');
 const {
     inventoryTransferSchema,
@@ -1230,6 +1232,13 @@ router.get('/pozo/entregas-efectivo/pendiente', pozoController.getPendienteEntre
 router.post('/pozo/entregas-efectivo', validate(pozoEntregaEfectivoSchema), pozoController.createEntregaEfectivo);
 router.put('/pozo/entregas-efectivo/:id', validate(pozoEntregaEfectivoUpdateSchema), pozoController.updateEntregaEfectivo);
 router.delete('/pozo/entregas-efectivo/:id', pozoController.deleteEntregaEfectivo);
+
+// Control de Pozo - Cuotas Anuales (m³)
+router.get('/pozo/cuotas/resumen', pozoController.getCuotaResumen);
+router.get('/pozo/cuotas', pozoController.getCuotas);
+router.post('/pozo/cuotas', checkPermission(['manage_pozo_cuotas', 'manage_pozo_corte', 'manage_pozo_despachos']), validate(pozoCuotaSchema), pozoController.createCuota);
+router.put('/pozo/cuotas/:id', checkPermission(['manage_pozo_cuotas', 'manage_pozo_corte', 'manage_pozo_despachos']), validate(pozoCuotaUpdateSchema), pozoController.updateCuota);
+router.delete('/pozo/cuotas/:id', checkPermission(['manage_pozo_cuotas']), pozoController.deleteCuota);
 
 // RRHH - AFPs
 router.get('/rh/afps', rhAfpController.getAfps);

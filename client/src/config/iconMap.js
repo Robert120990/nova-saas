@@ -85,6 +85,7 @@ import {
     Snowflake,
     UtensilsCrossed,
     Palette,
+    Gauge,
 } from 'lucide-react';
 
 const iconMap = {
@@ -174,6 +175,7 @@ const iconMap = {
     Container,
     Snowflake,
     Palette,
+    Gauge,
 };
 
 export default iconMap;

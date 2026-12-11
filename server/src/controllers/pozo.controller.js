@@ -1,4 +1,6 @@
 const pool = require('../config/db');
+const pozoCuotaService = require('../services/pozoCuota.service');
+const pozoCuotasController = require('./pozo/pozoCuotas.controller');
 
 const parseDecimal = (v) => {
     const n = parseFloat(v);
@@ -189,7 +191,14 @@ exports.createDespacho = async (req, res) => {
         );
 
         await conn.commit();
-        res.status(201).json({ id: despachoId, message: 'Despacho creado' });
+        let quota_alert = null;
+        try {
+            const evalRes = await pozoCuotaService.evaluateAndNotifyQuota(req.company_id, req.user.branch_id, fecha);
+            quota_alert = evalRes?.quota_alert || null;
+        } catch (alertErr) {
+            console.error('Error evaluando cuota tras createDespacho:', alertErr);
+        }
+        res.status(201).json({ id: despachoId, message: 'Despacho creado', quota_alert });
     } catch (error) {
         await conn.rollback();
         console.error('Error createDespacho:', error);
@@ -238,7 +247,14 @@ exports.updateDespacho = async (req, res) => {
         );
 
         await conn.commit();
-        res.json({ message: 'Despacho actualizado' });
+        let quota_alert = null;
+        try {
+            const evalRes = await pozoCuotaService.evaluateAndNotifyQuota(req.company_id, req.user.branch_id, fecha);
+            quota_alert = evalRes?.quota_alert || null;
+        } catch (alertErr) {
+            console.error('Error evaluando cuota tras updateDespacho:', alertErr);
+        }
+        res.json({ message: 'Despacho actualizado', quota_alert });
     } catch (error) {
         await conn.rollback();
         console.error('Error updateDespacho:', error);
@@ -664,3 +680,5 @@ exports.deleteEntregaEfectivo = async (req, res) => {
         res.status(500).json({ message: 'Error al eliminar entrega de efectivo' });
     }
 };
+
+Object.assign(exports, pozoCuotasController);
