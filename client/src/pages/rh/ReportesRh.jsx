@@ -20,7 +20,8 @@ import {
     ClipboardList,
     Scale,
     Palmtree,
-    ArrowLeftRight
+    ArrowLeftRight,
+    Phone
 } from 'lucide-react';
 import { toast } from 'sonner';
 import ReportLayout from '../../components/ui/ReportLayout';
@@ -193,6 +194,7 @@ const ReportesRh = () => {
         afp_id: 'all',
         empleado_id: '',
         dirigida_a: 'A QUIEN INTERESE',
+        telefono: '',
         incluir_deducciones: true,
         estado: 'activos',
         cargo_id: 'all',
@@ -347,6 +349,7 @@ const ReportesRh = () => {
                     endpoint = '/api/rh/reportes/constancia-sueldo';
                     params.empleado_id = filters.empleado_id;
                     params.dirigida_a = filters.dirigida_a;
+                    if (filters.telefono?.trim()) params.telefono = filters.telefono.trim();
                     params.incluir_deducciones = filters.incluir_deducciones;
                     break;
                 case 'carta-renta':
@@ -880,6 +883,20 @@ const ReportesRh = () => {
                                     onChange={(e) => handleFilterChange('dirigida_a', e.target.value)}
                                     placeholder="Ej: A QUIEN INTERESE o BANCO AGRICOLA"
                                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-[13px] font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 uppercase"
+                                />
+                            </div>
+
+                            <div>
+                                <label className="text-[11px] font-bold text-slate-500 uppercase flex items-center gap-1.5 mb-1.5">
+                                    <Phone size={13} className="text-slate-400" />
+                                    Teléfono de Contacto
+                                </label>
+                                <input
+                                    type="text"
+                                    value={filters.telefono}
+                                    onChange={(e) => handleFilterChange('telefono', e.target.value)}
+                                    placeholder="Opcional — usa Tel. RRHH o sucursal"
+                                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-[13px] font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                                 />
                             </div>
 

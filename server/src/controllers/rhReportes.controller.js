@@ -463,10 +463,15 @@ const getConstanciaSueldo = async (req, res) => {
             SELECT 
                 e.*,
                 c.descripcion AS cargo_nombre,
-                d.descripcion AS departamento_nombre
+                d.descripcion AS departamento_nombre,
+                b.nombre AS branch_nombre,
+                b.direccion AS branch_direccion,
+                b.telefono AS branch_telefono,
+                b.logo_url AS branch_logo_url
             FROM rh_empleados e
             LEFT JOIN rh_cargos c ON e.cargo_id = c.id
             LEFT JOIN rh_departamentos d ON e.departamento_personal_id = d.id
+            LEFT JOIN branches b ON e.branch_id = b.id
             WHERE e.id = ? AND e.company_id = ?
         `, [empleadoId, companyId]);
 
@@ -475,9 +480,32 @@ const getConstanciaSueldo = async (req, res) => {
         }
         const employee = empRows[0];
 
+        let branch = employee.branch_id ? {
+            id: employee.branch_id,
+            nombre: employee.branch_nombre || '',
+            direccion: employee.branch_direccion || '',
+            telefono: employee.branch_telefono || '',
+            logo_url: employee.branch_logo_url || null
+        } : null;
+
+        if (!branch && req.branch_id) {
+            const [brRows] = await pool.query(
+                `SELECT id, nombre, direccion, telefono, logo_url FROM branches WHERE id = ? AND company_id = ? LIMIT 1`,
+                [req.branch_id, companyId]
+            );
+            if (brRows.length > 0) {
+                branch = brRows[0];
+            }
+        }
+
         // Retrieve RH config
-        const [rhCfg] = await pool.query(`SELECT responsable_nombre, firma_url, sello_url FROM rh_config WHERE company_id = ?`, [companyId]);
+        const [rhCfg] = await pool.query(`SELECT responsable_nombre, telefono_rh, firma_url, sello_url FROM rh_config WHERE company_id = ?`, [companyId]);
         const rhConfig = rhCfg[0] || {};
+        const telefonoContacto = String(req.query.telefono || '').trim()
+            || String(rhConfig.telefono_rh || '').trim()
+            || String(branch?.telefono || '').trim()
+            || String(company?.telefono || '').trim()
+            || '';
 
         // Calculate estimated monthly income tax (ISR) for the employee
         const sueldoBruto = parseFloat(employee.sueldo_base || 0) + parseFloat(employee.bonificacion_fija || 0);
@@ -531,16 +559,18 @@ const getConstanciaSueldo = async (req, res) => {
             return res.json({
                 employee,
                 company,
+                branch,
                 rhConfig,
-                options: { dirigida_a: dirigidaA, incluir_deducciones: incluirDeducciones }
+                options: { dirigida_a: dirigidaA, incluir_deducciones: incluirDeducciones, telefono_contacto: telefonoContacto }
             });
         }
 
         const pdfBuffer = await rhReportPdfService.generateConstanciaSueldoPdf({
             employee,
             company,
+            branch,
             rhConfig,
-            options: { dirigida_a: dirigidaA, incluir_deducciones: incluirDeducciones }
+            options: { dirigida_a: dirigidaA, incluir_deducciones: incluirDeducciones, telefono_contacto: telefonoContacto }
         });
 
         res.setHeader('Content-Type', 'application/pdf');
@@ -572,10 +602,15 @@ const getCartaRenta = async (req, res) => {
             SELECT 
                 e.*,
                 c.descripcion AS cargo_nombre,
-                d.descripcion AS departamento_nombre
+                d.descripcion AS departamento_nombre,
+                b.nombre AS branch_nombre,
+                b.direccion AS branch_direccion,
+                b.telefono AS branch_telefono,
+                b.logo_url AS branch_logo_url
             FROM rh_empleados e
             LEFT JOIN rh_cargos c ON e.cargo_id = c.id
             LEFT JOIN rh_departamentos d ON e.departamento_personal_id = d.id
+            LEFT JOIN branches b ON e.branch_id = b.id
             WHERE e.id = ? AND e.company_id = ?
         `, [empleadoId, companyId]);
 
@@ -584,9 +619,32 @@ const getCartaRenta = async (req, res) => {
         }
         const employee = empRows[0];
 
+        let branch = employee.branch_id ? {
+            id: employee.branch_id,
+            nombre: employee.branch_nombre || '',
+            direccion: employee.branch_direccion || '',
+            telefono: employee.branch_telefono || '',
+            logo_url: employee.branch_logo_url || null
+        } : null;
+
+        if (!branch && req.branch_id) {
+            const [brRows] = await pool.query(
+                `SELECT id, nombre, direccion, telefono, logo_url FROM branches WHERE id = ? AND company_id = ? LIMIT 1`,
+                [req.branch_id, companyId]
+            );
+            if (brRows.length > 0) {
+                branch = brRows[0];
+            }
+        }
+
         // Retrieve RH config
-        const [rhCfg] = await pool.query(`SELECT responsable_nombre, firma_url, sello_url FROM rh_config WHERE company_id = ?`, [companyId]);
+        const [rhCfg] = await pool.query(`SELECT responsable_nombre, telefono_rh, firma_url, sello_url FROM rh_config WHERE company_id = ?`, [companyId]);
         const rhConfig = rhCfg[0] || {};
+        const telefonoContacto = String(req.query.telefono || '').trim()
+            || String(rhConfig.telefono_rh || '').trim()
+            || String(branch?.telefono || '').trim()
+            || String(company?.telefono || '').trim()
+            || '';
 
         // Query all regular payrolls for this employee in that year
         const [planillas] = await pool.query(`

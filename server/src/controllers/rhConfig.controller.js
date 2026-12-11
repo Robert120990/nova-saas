@@ -17,6 +17,7 @@ const getConfig = async (req, res) => {
                 id: null,
                 company_id: req.company_id,
                 responsable_nombre: '',
+                telefono_rh: '',
                 firma_url: '',
                 sello_url: '',
                 notario_nombre: '',
@@ -49,6 +50,7 @@ const updateConfig = async (req, res) => {
     try {
         const {
             responsable_nombre,
+            telefono_rh,
             notario_nombre,
             notario_domicilio,
             notario_departamento,
@@ -67,6 +69,7 @@ const updateConfig = async (req, res) => {
         const data = {};
 
         if (responsable_nombre !== undefined) data.responsable_nombre = responsable_nombre || '';
+        if (telefono_rh !== undefined) data.telefono_rh = String(telefono_rh || '').trim();
         if (notario_nombre !== undefined) data.notario_nombre = notario_nombre || '';
         if (notario_domicilio !== undefined) data.notario_domicilio = notario_domicilio || '';
         if (notario_departamento !== undefined) data.notario_departamento = notario_departamento || '';
@@ -98,6 +101,7 @@ const updateConfig = async (req, res) => {
         if (existing.length === 0) {
             data.company_id = req.company_id;
             if (data.responsable_nombre === undefined) data.responsable_nombre = '';
+            if (data.telefono_rh === undefined) data.telefono_rh = '';
             if (data.notario_nombre === undefined) data.notario_nombre = '';
             if (data.notario_domicilio === undefined) data.notario_domicilio = '';
             if (data.notario_departamento === undefined) data.notario_departamento = '';

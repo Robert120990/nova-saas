@@ -2,11 +2,28 @@ const path = require('path');
 const fs = require('fs');
 const reportPdfHelper = require('../utils/reportPdfHelper');
 const { numberToWords } = require('../utils/numberToWords');
+const { normalizeLegalName } = require('./rhPatrono.service');
+
+const SUPPORTED_IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg']);
+
+function resolveUploadImage(imgUrl) {
+    if (!imgUrl) return null;
+    try {
+        const filename = String(imgUrl).split('/').pop();
+        if (!filename) return null;
+        const ext = path.extname(filename).toLowerCase();
+        if (!SUPPORTED_IMAGE_EXTS.has(ext)) return null;
+        const absPath = path.join(__dirname, '..', '..', 'uploads', filename);
+        return fs.existsSync(absPath) ? absPath : null;
+    } catch (_) {
+        return null;
+    }
+}
 
 /**
  * Helper to render signature and stamp
  */
-function renderSignatureAndStamp(doc, firmaPath, selloPath, responsable, startX, y, width = 240) {
+function renderSignatureAndStamp(doc, firmaPath, selloPath, responsable, startX, y, width = 240, telefono = '') {
     if (firmaPath) {
         try {
             const fFile = firmaPath.split('/').pop();
@@ -29,6 +46,9 @@ function renderSignatureAndStamp(doc, firmaPath, selloPath, responsable, startX,
     doc.strokeColor('#94a3b8').lineWidth(0.8).moveTo(startX, y).lineTo(startX + width, y).stroke();
     doc.fontSize(8.5).font('Helvetica-Bold').fillColor('#0f172a').text((responsable || 'RECURSOS HUMANOS').toUpperCase(), startX, y + 4, { width, align: 'center' });
     doc.fontSize(7.5).font('Helvetica').fillColor('#64748b').text('DEPARTAMENTO DE RECURSOS HUMANOS', startX, y + 16, { width, align: 'center' });
+    if (telefono && String(telefono).trim()) {
+        doc.fontSize(7.5).font('Helvetica-Bold').fillColor('#334155').text(`Tel. Recursos Humanos: ${String(telefono).trim()}`, startX, y + 27, { width, align: 'center' });
+    }
 }
 
 /**
@@ -380,26 +400,62 @@ async function generateInformeRentaPdf(reportData) {
 /**
  * 4. Constancia de Sueldo PDF (Portrait Letter)
  */
-async function generateConstanciaSueldoPdf({ employee, company, rhConfig, options = {} }) {
+async function generateConstanciaSueldoPdf({ employee, company, branch = null, rhConfig, options = {} }) {
     const { doc, getBuffer } = reportPdfHelper.createPdfDocument('portrait');
     const contentW = 532; // 612 - 80 (margin 40)
     const startX = 40;
 
-    const companyName = (company?.razon_social || company?.nombre_comercial || 'EMPRESA REGISTRADA').toUpperCase();
+    const rawContribuyente = company?.razon_social || company?.nombre_comercial || 'EMPRESA REGISTRADA';
+    const contribuyenteName = (normalizeLegalName(rawContribuyente) || rawContribuyente).toUpperCase();
+    const establecimientoName = String(branch?.nombre || company?.nombre_comercial || '').trim().toUpperCase();
+    const hasDistinctBranch = Boolean(establecimientoName && establecimientoName !== contribuyenteName);
+
     const nit = company?.nit || 'N/A';
     const nrc = company?.nrc || 'N/A';
-    const address = company?.direccion || 'El Salvador';
+    const address = String(branch?.direccion || company?.direccion || 'El Salvador').trim();
+    const telefonoContacto = String(
+        options.telefono_contacto || rhConfig?.telefono_rh || branch?.telefono || company?.telefono || ''
+    ).trim();
+
+    const logoAbs = resolveUploadImage(branch?.logo_url) || resolveUploadImage(company?.logo_url);
 
     // Header
-    let y = 40;
-    doc.fontSize(13).font('Helvetica-Bold').fillColor('#0f172a').text(companyName, startX, y, { align: 'center', width: contentW });
-    y += 18;
-    doc.fontSize(8).font('Helvetica').fillColor('#475569').text(`NIT: ${nit}    |    NRC: ${nrc}`, startX, y, { align: 'center', width: contentW });
-    y += 12;
-    doc.fontSize(7.5).font('Helvetica').fillColor('#64748b').text(address, startX, y, { align: 'center', width: contentW });
-    y += 14;
+    const headerTopY = 38;
+    let logoRendered = false;
+    if (logoAbs) {
+        try {
+            doc.image(logoAbs, startX, headerTopY, { fit: [82, 50], align: 'left', valign: 'center' });
+            logoRendered = true;
+        } catch (_) {}
+    }
+
+    const headerX = logoRendered ? startX + 92 : startX;
+    const headerW = logoRendered ? contentW - 92 : contentW;
+    const textAlign = logoRendered ? 'left' : 'center';
+
+    let textY = headerTopY;
+    if (hasDistinctBranch) {
+        doc.fontSize(12).font('Helvetica-Bold').fillColor('#0f172a').text(establecimientoName, headerX, textY, { align: textAlign, width: headerW });
+        textY = doc.y + 2;
+        doc.fontSize(9).font('Helvetica-Bold').fillColor('#1e293b').text(`CONTRIBUYENTE: ${contribuyenteName}`, headerX, textY, { align: textAlign, width: headerW });
+        textY = doc.y + 3;
+    } else {
+        doc.fontSize(12.5).font('Helvetica-Bold').fillColor('#0f172a').text(contribuyenteName, headerX, textY, { align: textAlign, width: headerW });
+        textY = doc.y + 3;
+    }
+
+    const fiscalParts = [`NIT: ${nit}`, `NRC: ${nrc}`];
+    if (telefonoContacto) fiscalParts.push(`TEL.: ${telefonoContacto}`);
+    doc.fontSize(7.8).font('Helvetica').fillColor('#475569').text(fiscalParts.join('   |   '), headerX, textY, { align: textAlign, width: headerW });
+    textY = doc.y + 2;
+
+    doc.fontSize(7.5).font('Helvetica').fillColor('#64748b').text(address, headerX, textY, { align: textAlign, width: headerW });
+    const textBottomY = doc.y;
+    const logoBottomY = logoRendered ? headerTopY + 50 : headerTopY;
+
+    let y = Math.max(textBottomY, logoBottomY) + 8;
     doc.strokeColor('#cbd5e1').lineWidth(0.8).moveTo(startX, y).lineTo(startX + contentW, y).stroke();
-    y += 28;
+    y += 24;
 
     // Document Title
     doc.fontSize(13).font('Helvetica-Bold').fillColor('#1e293b').text('CONSTANCIA DE TRABAJO Y SUELDO', startX, y, { align: 'center', width: contentW });
@@ -424,10 +480,11 @@ async function generateConstanciaSueldoPdf({ employee, company, rhConfig, option
 
     const sueldoLetras = numberToWords(sueldoBruto).toUpperCase();
     const sueldoNum = reportPdfHelper.fmt(sueldoBruto);
+    const patronoTexto = hasDistinctBranch ? `${contribuyenteName} (${establecimientoName})` : contribuyenteName;
 
     // Paragraph 1: Employment declaration
     doc.fontSize(9.5).font('Helvetica').fillColor('#1e293b').lineGap(4);
-    const parrafo1 = `Por medio de la presente, el Departamento de Recursos Humanos de ${companyName} HACE CONSTAR que el(la) señor(a) ${nombreCompleto}, quien se identifica con Documento Único de Identidad (DUI) número ${dui} y Número de Identificación Tributaria (NIT) número ${numNit}, labora para esta institución desde el día ${fechaIngreso}, desempeñando a la fecha el cargo de ${cargo} en el área de ${departamento}.`;
+    const parrafo1 = `Por medio de la presente, el Departamento de Recursos Humanos de ${patronoTexto} HACE CONSTAR que el(la) señor(a) ${nombreCompleto}, quien se identifica con Documento Único de Identidad (DUI) número ${dui} y Número de Identificación Tributaria (NIT) número ${numNit}, labora para esta institución desde el día ${fechaIngreso}, desempeñando a la fecha el cargo de ${cargo} en el área de ${departamento}.`;
     doc.text(parrafo1, startX, y, { width: contentW, align: 'justify' });
     y = doc.y + 14;
 
@@ -497,7 +554,8 @@ async function generateConstanciaSueldoPdf({ employee, company, rhConfig, option
         rhConfig?.responsable_nombre || 'JEFE DE RECURSOS HUMANOS',
         startX + (contentW / 2) - 120,
         y,
-        240
+        240,
+        telefonoContacto
     );
 
     reportPdfHelper.renderPageNumbers(doc);
@@ -618,7 +676,8 @@ async function generateCartaRentaPdf({ employee, company, rhConfig, totals = {},
         rhConfig?.responsable_nombre || 'JEFE DE RECURSOS HUMANOS',
         startX + (contentW / 2) - 120,
         y,
-        240
+        240,
+        telefonoContacto
     );
 
     reportPdfHelper.renderPageNumbers(doc);

@@ -25,6 +25,7 @@ const RhGeneralConfigTab = () => {
     const { user } = useAuth();
     const queryClient = useQueryClient();
     const [responsable, setResponsable] = useState('');
+    const [telefonoRh, setTelefonoRh] = useState('');
     const [firmaPreview, setFirmaPreview] = useState(null);
     const [firmaFile, setFirmaFile] = useState(null);
     const [selloPreview, setSelloPreview] = useState(null);
@@ -45,6 +46,7 @@ const RhGeneralConfigTab = () => {
     useEffect(() => {
         if (config) {
             setResponsable(config.responsable_nombre || '');
+            setTelefonoRh(config.telefono_rh || '');
             setFirmaPreview(config.firma_url ? `${API_BASE}${config.firma_url}` : null);
             setSelloPreview(config.sello_url ? `${API_BASE}${config.sello_url}` : null);
             setNotarioNombre(config.notario_nombre || '');
@@ -121,6 +123,7 @@ const RhGeneralConfigTab = () => {
         e.preventDefault();
         const formData = new FormData();
         formData.append('responsable_nombre', responsable);
+        formData.append('telefono_rh', telefonoRh);
         formData.append('notario_nombre', notarioNombre);
         formData.append('notario_domicilio', notarioDomicilio);
         formData.append('notario_departamento', notarioDepartamento);
@@ -180,15 +183,27 @@ const RhGeneralConfigTab = () => {
     return (
         <form onSubmit={handleSubmit} className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
             <div className="p-8 space-y-6">
-                <div>
-                    <label className={lbl}>Responsable de Recursos Humanos</label>
-                    <input
-                        type="text"
-                        value={responsable}
-                        onChange={(e) => setResponsable(e.target.value)}
-                        placeholder="Nombre del responsable de RRHH"
-                        className={cls}
-                    />
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                        <label className={lbl}>Responsable de Recursos Humanos</label>
+                        <input
+                            type="text"
+                            value={responsable}
+                            onChange={(e) => setResponsable(e.target.value)}
+                            placeholder="Nombre del responsable de RRHH"
+                            className={cls}
+                        />
+                    </div>
+                    <div>
+                        <label className={lbl}>Teléfono de Recursos Humanos</label>
+                        <input
+                            type="text"
+                            value={telefonoRh}
+                            onChange={(e) => setTelefonoRh(e.target.value)}
+                            placeholder="Ej: (503) 7605-3594"
+                            className={cls}
+                        />
+                    </div>
                 </div>
 
                 {/* Modo de Retención de Renta (ISR) */}

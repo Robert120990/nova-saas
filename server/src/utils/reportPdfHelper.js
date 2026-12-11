@@ -11,12 +11,14 @@ async function getCompanyInfo(companyId) {
             nombre_comercial: 'EMPRESA',
             nit: '0000-000000-000-0',
             nrc: '000000-0',
-            direccion: ''
+            direccion: '',
+            telefono: '',
+            logo_url: null
         };
     }
     try {
         const [rows] = await pool.query(
-            'SELECT id, razon_social, nombre_comercial, nit, nrc, direccion, tipo_persona, codigo_actividad, actividad_economica FROM companies WHERE id = ?',
+            'SELECT id, razon_social, nombre_comercial, nit, nrc, direccion, telefono, logo_url, tipo_persona, codigo_actividad, actividad_economica FROM companies WHERE id = ?',
             [companyId]
         );
         return rows[0] || {
@@ -25,6 +27,8 @@ async function getCompanyInfo(companyId) {
             nit: '0000-000000-000-0',
             nrc: '000000-0',
             direccion: '',
+            telefono: '',
+            logo_url: null,
             tipo_persona: '2',
             codigo_actividad: null,
             actividad_economica: null
@@ -37,6 +41,8 @@ async function getCompanyInfo(companyId) {
             nit: '0000-000000-000-0',
             nrc: '000000-0',
             direccion: '',
+            telefono: '',
+            logo_url: null,
             tipo_persona: '2',
             codigo_actividad: null,
             actividad_economica: null
