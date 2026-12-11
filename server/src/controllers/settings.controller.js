@@ -104,30 +104,82 @@ const saveCompanyUpdatePolicies = async (req, res) => {
     }
 };
 
+const VALID_THEME_PRESETS = new Set(['sipe', 'light', 'dark', 'warm', 'midnight', 'custom']);
+
+function parseThemeCustomJson(raw) {
+    if (!raw) return null;
+    if (typeof raw === 'object') return raw;
+    try {
+        return JSON.parse(raw);
+    } catch {
+        return null;
+    }
+}
+
+function normalizeSettingsRow(row) {
+    if (!row) {
+        return {
+            system_name: 'SAAS SV',
+            logo_url: null,
+            theme_preset: 'sipe',
+            theme_custom_json: null,
+        };
+    }
+    return {
+        ...row,
+        theme_preset: VALID_THEME_PRESETS.has(row.theme_preset) ? row.theme_preset : 'sipe',
+        theme_custom_json: parseThemeCustomJson(row.theme_custom_json),
+    };
+}
+
 const getSettings = async (req, res) => {
     try {
         const [rows] = await pool.query('SELECT * FROM system_settings WHERE company_id = ?', [req.company_id]);
-        if (rows.length === 0) {
-            // Devuelve valores por defecto si no existen
-            return res.json({ system_name: 'SAAS SV', logo_url: null });
-        }
-        res.json(rows[0]);
+        res.json(normalizeSettingsRow(rows[0]));
     } catch (error) {
         res.status(500).json({ message: 'Error al obtener configuración' });
     }
 };
 
 const updateSettings = async (req, res) => {
-    const { system_name, logo_url } = req.body;
+    const { system_name, logo_url, theme_preset, theme_custom_json } = req.body || {};
     try {
-        // Usar ON DUPLICATE KEY UPDATE para manejar creación/actualización
-        await pool.query(
-            `INSERT INTO system_settings (company_id, system_name, logo_url) 
-             VALUES (?, ?, ?) 
-             ON DUPLICATE KEY UPDATE system_name = VALUES(system_name), logo_url = VALUES(logo_url)`,
-            [req.company_id, system_name, logo_url]
+        const [existingRows] = await pool.query(
+            'SELECT system_name, logo_url, theme_preset, theme_custom_json FROM system_settings WHERE company_id = ? LIMIT 1',
+            [req.company_id]
         );
-        res.json({ message: 'Configuración actualizada exitosamente' });
+        const existing = existingRows[0] || {};
+
+        const nextSystemName = system_name !== undefined ? system_name : (existing.system_name || 'SAAS SV');
+        const nextLogoUrl = logo_url !== undefined ? logo_url : (existing.logo_url ?? null);
+        const candidatePreset = theme_preset !== undefined ? String(theme_preset).trim() : (existing.theme_preset || 'sipe');
+        const nextThemePreset = VALID_THEME_PRESETS.has(candidatePreset) ? candidatePreset : 'sipe';
+
+        let nextCustomJson = existing.theme_custom_json ?? null;
+        if (theme_custom_json !== undefined) {
+            nextCustomJson = theme_custom_json === null
+                ? null
+                : (typeof theme_custom_json === 'string' ? theme_custom_json : JSON.stringify(theme_custom_json));
+        } else if (nextCustomJson && typeof nextCustomJson === 'object') {
+            nextCustomJson = JSON.stringify(nextCustomJson);
+        }
+
+        await pool.query(
+            `INSERT INTO system_settings (company_id, system_name, logo_url, theme_preset, theme_custom_json)
+             VALUES (?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+                system_name = VALUES(system_name),
+                logo_url = VALUES(logo_url),
+                theme_preset = VALUES(theme_preset),
+                theme_custom_json = VALUES(theme_custom_json)`,
+            [req.company_id, nextSystemName, nextLogoUrl, nextThemePreset, nextCustomJson]
+        );
+
+        const [updatedRows] = await pool.query('SELECT * FROM system_settings WHERE company_id = ? LIMIT 1', [req.company_id]);
+        res.json({
+            message: 'Configuración actualizada exitosamente',
+            settings: normalizeSettingsRow(updatedRows[0]),
+        });
     } catch (error) {
         console.error('Error updating settings:', error);
         res.status(500).json({ message: 'Error al actualizar configuración' });
@@ -137,11 +189,8 @@ const updateSettings = async (req, res) => {
 const getPublicSettings = async (req, res) => {
     try {
         // Obtener la configuración del sistema (global o la primera empresa activa)
-        const [rows] = await pool.query('SELECT system_name, logo_url FROM system_settings LIMIT 1');
-        if (rows.length === 0) {
-            return res.json({ system_name: 'SAAS SV', logo_url: null });
-        }
-        res.json(rows[0]);
+        const [rows] = await pool.query('SELECT system_name, logo_url, theme_preset, theme_custom_json FROM system_settings LIMIT 1');
+        res.json(normalizeSettingsRow(rows[0]));
     } catch (error) {
         res.status(500).json({ message: 'Error al obtener configuración pública' });
     }

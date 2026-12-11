@@ -407,6 +407,19 @@ function buildTree(items) {
         !i.parent_id && (i.label === 'Configuración' || i.path === '/configuracion')
     ) || roots.find(r => r.label === 'Configuración');
 
+    if (configNode && !configNode.children.some(c => c.path === '/configuracion/tema')) {
+        configNode.children.unshift({
+            id: 'virtual-theme-settings',
+            label: 'Tema y Apariencia',
+            path: '/configuracion/tema',
+            permission: 'manage_theme_appearance',
+            permission_key: 'manage_theme_appearance',
+            hideInMenu: false,
+            icon: iconMap.Palette || iconMap.Circle,
+            children: []
+        });
+    }
+
     if (configNode && !configNode.children.some(c => c.path === '/configuracion/terminal')) {
         configNode.children.push({
             id: 'virtual-server-terminal',

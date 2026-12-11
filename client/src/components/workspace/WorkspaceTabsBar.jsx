@@ -101,7 +101,7 @@ const WorkspaceTabsBar = () => {
     };
 
     return (
-        <div className="hidden md:flex items-end bg-[#0a1220] border-b border-slate-800/90 px-2 pt-1.5 gap-1 select-none shrink-0 z-30 relative">
+        <div data-theme-shell="tabs-bar" className="hidden md:flex items-end bg-[#0a1220] border-b border-slate-800/90 px-2 pt-1.5 gap-1 select-none shrink-0 z-30 relative">
             {canScrollLeft && (
                 <button
                     type="button"

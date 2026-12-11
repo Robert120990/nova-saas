@@ -38,6 +38,7 @@ export const STATIC_ROUTE_META = {
     '/restaurant/kds': { label: 'Cocina KDS', icon: 'Monitor' },
     '/restaurant/consultas': { label: 'Historial Comandas', icon: 'History' },
     '/restaurant/config': { label: 'Config. Restaurante', icon: 'Settings' },
+    '/configuracion/tema': { label: 'Tema y Apariencia', icon: 'Palette' },
 };
 
 const RH_REPORT_LABELS = {
@@ -125,8 +126,13 @@ export function isPathAllowedForUser(pathname, user, flatItems = []) {
         const userRole = (user?.role || '').toLowerCase();
         const isAdminRole = userRole.includes('admin') || userRole.includes('geren') || userRole.includes('supervis');
 
-        if (perm === 'view_tutorials' || id === '/tutoriales') {
-            // Siempre visible
+        if (
+            perm === 'view_tutorials' ||
+            id === '/tutoriales' ||
+            perm === 'manage_theme_appearance' ||
+            id === '/configuracion/tema'
+        ) {
+            // Siempre visible para todos los roles
         } else if (perm === 'manage_company_modules') {
             if (!permissions.includes('manage_company_modules') && !permissions.includes('manage_system_settings')) {
                 return false;

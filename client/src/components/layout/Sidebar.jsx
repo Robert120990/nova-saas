@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { useTheme } from '../../context/ThemeContext';
 import { PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-react';
 import axios from 'axios';
 import { useQuery } from '@tanstack/react-query';
@@ -47,6 +48,12 @@ const Sidebar = ({ onOpenSearch, isMobileOpen = false, onCloseMobile }) => {
         queryKey: ['system-settings'],
         queryFn: async () => (await axios.get('/api/settings')).data,
     });
+    const { syncCompanyDefault } = useTheme();
+    useEffect(() => {
+        if (settings?.theme_preset) {
+            syncCompanyDefault(settings.theme_preset, settings.theme_custom_json);
+        }
+    }, [settings?.theme_preset, settings?.theme_custom_json, syncCompanyDefault]);
     const { topLevelItems, menuConfig } = useMenuItems();
 
     const [versionInfo, setVersionInfo] = useState(() => ({
@@ -156,6 +163,7 @@ const Sidebar = ({ onOpenSearch, isMobileOpen = false, onCloseMobile }) => {
 
     const sidebarContent = (
         <aside
+            data-theme-shell="sidebar"
             onMouseLeave={scheduleCloseFlyout}
             className={`${effectiveCollapsed ? 'w-[66px]' : 'w-[228px]'} bg-slate-900 text-slate-300 flex flex-col h-full border-r border-slate-800 transition-all duration-200 ease-in-out relative`}
         >

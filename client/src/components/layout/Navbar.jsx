@@ -137,7 +137,7 @@ const Navbar = ({ onToggleMobileMenu }) => {
     };
 
     return (
-        <header className="h-16 bg-[#0c1524] border-b border-slate-800/70 flex items-center justify-between px-2.5 sm:px-6 sticky top-0 z-40 shadow-lg gap-1.5 sm:gap-4">
+        <header data-theme-shell="navbar" className="h-16 bg-[#0c1524] border-b border-slate-800/70 flex items-center justify-between px-2.5 sm:px-6 sticky top-0 z-40 shadow-lg gap-1.5 sm:gap-4">
             <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 flex-1">
                 {/* Botón menú hamburguesa para móvil */}
                 <button
@@ -187,7 +187,7 @@ const Navbar = ({ onToggleMobileMenu }) => {
                     {isMenuOpen && (
                         <>
                             <div className="fixed inset-0 z-10" onClick={() => setIsMenuOpen(false)} />
-                            <div className="fixed left-2 right-2 top-16 sm:absolute sm:left-0 sm:top-full sm:mt-2 sm:w-[450px] sm:max-w-[500px] md:w-[500px] bg-[#0f172a] rounded-2xl shadow-2xl border border-slate-800 p-2 z-20 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-200">
+                            <div data-theme-preserve="true" className="fixed left-2 right-2 top-16 sm:absolute sm:left-0 sm:top-full sm:mt-2 sm:w-[450px] sm:max-w-[500px] md:w-[500px] bg-[#0f172a] rounded-2xl shadow-2xl border border-slate-800 p-2 z-20 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-200">
                                 <div className="px-4 py-3 border-b border-slate-800/50 mb-2">
                                     <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Cambiar de Contexto</span>
                                 </div>
@@ -305,7 +305,7 @@ const Navbar = ({ onToggleMobileMenu }) => {
             </div>
 
             {showProfile && (
-                <div role="dialog" aria-modal="true" data-global-dialog="true" className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+                <div role="dialog" aria-modal="true" data-global-dialog="true" data-theme-preserve="true" className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
                     <div className="w-full max-w-md bg-[#0f172a] border border-slate-700/50 rounded-2xl shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200">
                         <div className="flex items-center justify-between px-6 py-5 border-b border-slate-800 bg-[#1e293b]/30">
                             <div>

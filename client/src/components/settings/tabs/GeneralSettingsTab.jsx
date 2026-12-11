@@ -1,4 +1,5 @@
-import { Save, Upload, Trash2, Image as ImageIcon, Type } from 'lucide-react';
+import { Save, Upload, Trash2, Image as ImageIcon, Type, Palette, ArrowRight } from 'lucide-react';
+import { useTheme } from '../../../context/ThemeContext';
 
 const GeneralSettingsTab = ({
     systemName,
@@ -8,8 +9,10 @@ const GeneralSettingsTab = ({
     handleLogoChange,
     isCompressing,
     onSubmit,
-    isPending
+    isPending,
+    onOpenThemeTab
 }) => {
+    const { currentThemeMeta } = useTheme();
     return (
         <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
             <form onSubmit={onSubmit}>
@@ -69,6 +72,33 @@ const GeneralSettingsTab = ({
                                     )}
                                 </div>
                             </div>
+                        </div>
+                    </div>
+                    {/* Acceso directo a Tema y Apariencia Visual */}
+                    <div className="space-y-4">
+                        <div className="flex items-center gap-2 text-slate-900 font-bold border-b border-slate-100 pb-2">
+                            <Palette size={18} className="text-indigo-600" />
+                            <span>Tema y Apariencia Visual</span>
+                        </div>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200">
+                            <div className="space-y-1">
+                                <div className="text-sm font-bold text-slate-900">
+                                    Tema activo: {currentThemeMeta?.name || 'Color SIPE'}
+                                </div>
+                                <p className="text-xs text-slate-500">
+                                    Conserva el tema oficial Color SIPE o personaliza los modos Claro, Oscuro, Sepia, Medianoche y Colores a medida.
+                                </p>
+                            </div>
+                            {onOpenThemeTab && (
+                                <button
+                                    type="button"
+                                    onClick={onOpenThemeTab}
+                                    className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shrink-0 transition-all cursor-pointer"
+                                >
+                                    <span>Configurar Temas</span>
+                                    <ArrowRight size={14} />
+                                </button>
+                            )}
                         </div>
                     </div>
                 </div>

@@ -24,6 +24,9 @@ export function hasMenuPermission(item, { isSuperAdmin, permissions, userRole })
     if (item.permission === 'view_tutorials' || item.path === '/tutoriales') {
         return true;
     }
+    if (item.permission === 'manage_theme_appearance' || item.path === '/configuracion/tema') {
+        return true;
+    }
     if (!item.permission) {
         if (Array.isArray(item.children) && item.children.length > 0) {
             return item.children.some((child) =>

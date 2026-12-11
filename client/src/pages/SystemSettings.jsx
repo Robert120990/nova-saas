@@ -1,13 +1,32 @@
 import { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
-import { Settings, Calculator, RefreshCw } from 'lucide-react';
+import { Settings, Calculator, RefreshCw, Palette } from 'lucide-react';
 import { toast } from 'sonner';
-import { GeneralSettingsTab, TaxSettingsTab, UpdatePoliciesTab } from '../components/settings';
+import { GeneralSettingsTab, TaxSettingsTab, UpdatePoliciesTab, ThemeSettingsTab } from '../components/settings';
+import { useTheme } from '../context/ThemeContext';
+
+const VALID_TABS = new Set(['general', 'theme', 'taxes', 'updates']);
 
 const SystemSettings = () => {
     const queryClient = useQueryClient();
-    const [activeTab, setActiveTab] = useState('general');
+    const [searchParams, setSearchParams] = useSearchParams();
+    const { syncCompanyDefault } = useTheme();
+    const initialTab = VALID_TABS.has(searchParams.get('tab')) ? searchParams.get('tab') : 'general';
+    const [activeTab, setActiveTab] = useState(initialTab);
+
+    useEffect(() => {
+        const paramTab = searchParams.get('tab');
+        if (VALID_TABS.has(paramTab)) {
+            setActiveTab(paramTab);
+        }
+    }, [searchParams]);
+
+    const selectTab = (tabId) => {
+        setActiveTab(tabId);
+        setSearchParams(tabId === 'general' ? {} : { tab: tabId }, { replace: true });
+    };
     
     // Configuración General
     const [systemName, setSystemName] = useState('SAAS SV');
@@ -42,8 +61,11 @@ const SystemSettings = () => {
             setSystemName(settings.system_name || 'SAAS SV');
             setLogoUrl(settings.logo_url);
             setPreviewUrl(settings.logo_url);
+            if (settings.theme_preset) {
+                syncCompanyDefault(settings.theme_preset, settings.theme_custom_json);
+            }
         }
-    }, [settings]);
+    }, [settings, syncCompanyDefault]);
 
     useEffect(() => {
         if (taxSettings) {
@@ -62,13 +84,24 @@ const SystemSettings = () => {
     // Mutations
     const settingsMutation = useMutation({
         mutationFn: (data) => axios.put('/api/settings', data),
-        onSuccess: () => {
+        onSuccess: (_res, variables) => {
             queryClient.invalidateQueries(['system-settings']);
             queryClient.invalidateQueries(['public-settings']);
-            toast.success('Configuración general guardada correctamente');
+            if (variables?.theme_preset && !variables?.system_name) {
+                toast.success('Tema predeterminado de la empresa guardado correctamente');
+            } else {
+                toast.success('Configuración general guardada correctamente');
+            }
         },
         onError: () => toast.error('Error al guardar la configuración general')
     });
+
+    const handleSaveCompanyTheme = (themePreset, themeCustomJson) => {
+        settingsMutation.mutate({
+            theme_preset: themePreset,
+            theme_custom_json: themePreset === 'custom' ? themeCustomJson : (themeCustomJson || null),
+        });
+    };
 
     const taxMutation = useMutation({
         mutationFn: (data) => axios.put('/api/taxes', data),
@@ -170,21 +203,28 @@ const SystemSettings = () => {
             {/* Tabs */}
             <div className="flex flex-wrap border-b border-slate-200 gap-1">
                 <button 
-                    onClick={() => setActiveTab('general')}
+                    onClick={() => selectTab('general')}
                     className={`flex items-center gap-2 px-4 sm:px-6 py-3 font-bold text-sm transition-colors border-b-2 cursor-pointer ${activeTab === 'general' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-slate-500 hover:text-slate-900 border-b-transparent hover:border-slate-300'}`}
                 >
                     <Settings size={18} />
                     Personalización
                 </button>
                 <button 
-                    onClick={() => setActiveTab('taxes')}
+                    onClick={() => selectTab('theme')}
+                    className={`flex items-center gap-2 px-4 sm:px-6 py-3 font-bold text-sm transition-colors border-b-2 cursor-pointer ${activeTab === 'theme' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-slate-500 hover:text-slate-900 border-b-transparent hover:border-slate-300'}`}
+                >
+                    <Palette size={18} />
+                    Tema y Apariencia
+                </button>
+                <button 
+                    onClick={() => selectTab('taxes')}
                     className={`flex items-center gap-2 px-4 sm:px-6 py-3 font-bold text-sm transition-colors border-b-2 cursor-pointer ${activeTab === 'taxes' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-slate-500 hover:text-slate-900 border-b-transparent hover:border-slate-300'}`}
                 >
                     <Calculator size={18} />
                     Impuestos y Libros
                 </button>
                 <button 
-                    onClick={() => setActiveTab('updates')}
+                    onClick={() => selectTab('updates')}
                     className={`flex items-center gap-2 px-4 sm:px-6 py-3 font-bold text-sm transition-colors border-b-2 cursor-pointer ${activeTab === 'updates' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-slate-500 hover:text-slate-900 border-b-transparent hover:border-slate-300'}`}
                 >
                     <RefreshCw size={18} />
@@ -203,6 +243,15 @@ const SystemSettings = () => {
                     isCompressing={isCompressing}
                     onSubmit={handleSettingsSubmit}
                     isPending={settingsMutation.isPending}
+                    onOpenThemeTab={() => selectTab('theme')}
+                />
+            )}
+
+            {activeTab === 'theme' && (
+                <ThemeSettingsTab
+                    companyPreset={settings?.theme_preset}
+                    onSaveCompanyTheme={handleSaveCompanyTheme}
+                    isSavingCompany={settingsMutation.isPending}
                 />
             )}
 

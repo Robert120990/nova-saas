@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'sonner';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ConfirmProvider } from './context/ConfirmContext';
+import { ThemeProvider } from './context/ThemeContext';
 import { UpdateProvider } from './context/UpdateContext';
 import { Suspense } from 'react';
 import { lazyWithRetry } from './utils/lazyRetry';
@@ -28,6 +29,7 @@ const Categories = lazyWithRetry(() => import('./pages/Categories'));
 const UserAccess = lazyWithRetry(() => import('./pages/UserAccess'));
 const SmtpConfig = lazyWithRetry(() => import('./pages/SmtpConfig'));
 const SystemSettings = lazyWithRetry(() => import('./pages/SystemSettings'));
+const ThemeSettings = lazyWithRetry(() => import('./pages/ThemeSettings'));
 const FusionConfig = lazyWithRetry(() => import('./pages/FusionConfig'));
 const LocalAgentsConfig = lazyWithRetry(() => import('./pages/LocalAgentsConfig'));
 const ServerTerminal = lazyWithRetry(() => import('./pages/ServerTerminal'));
@@ -259,6 +261,7 @@ function App() {
 
   return (
     <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
         <ConfirmProvider>
         <BrowserRouter>
             <AuthProvider>
@@ -288,6 +291,7 @@ function App() {
                         <Route path="/user-access" element={<UserAccess />} />
                         <Route path="/configuracion/smtp" element={<SmtpConfig />} />
                         <Route path="/configuracion/sistema" element={<SystemSettings />} />
+                        <Route path="/configuracion/tema" element={<ThemeSettings />} />
                         <Route path="/configuracion/fusion-ffc" element={<FusionConfig />} />
                         <Route path="/configuracion/agentes" element={<LocalAgentsConfig />} />
                         <Route path="/configuracion/servidor" element={<ServerMetrics />} />
@@ -510,6 +514,7 @@ function App() {
             </AuthProvider>
         </BrowserRouter>
         </ConfirmProvider>
+        </ThemeProvider>
     </QueryClientProvider>
   )
 }
