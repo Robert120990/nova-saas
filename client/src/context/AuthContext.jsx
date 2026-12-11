@@ -145,11 +145,24 @@ export const AuthProvider = ({ children }) => {
                         reason: data.reason || 'expired',
                         message: data.message
                     });
-                } else if (
-                    typeof data.enable_workspace_tabs === 'boolean' &&
-                    Boolean(user?.enable_workspace_tabs) !== data.enable_workspace_tabs
-                ) {
-                    updateUser({ enable_workspace_tabs: data.enable_workspace_tabs });
+                } else {
+                    const userUpdates = {};
+                    if (
+                        typeof data.enable_workspace_tabs === 'boolean' &&
+                        Boolean(user?.enable_workspace_tabs) !== data.enable_workspace_tabs
+                    ) {
+                        userUpdates.enable_workspace_tabs = data.enable_workspace_tabs;
+                    }
+                    if (
+                        typeof data.update_policy === 'string' &&
+                        ['prompt', 'auto', 'manual'].includes(data.update_policy) &&
+                        (user?.update_policy || 'prompt') !== data.update_policy
+                    ) {
+                        userUpdates.update_policy = data.update_policy;
+                    }
+                    if (Object.keys(userUpdates).length > 0) {
+                        updateUser(userUpdates);
+                    }
                 }
             } catch (error) {
                 if (error.response?.status === 401 && error.response?.data?.sessionTerminated) {

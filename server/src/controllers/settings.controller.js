@@ -1,4 +1,108 @@
 const pool = require('../config/db');
+const { ensureRoleUpdatePolicyColumn } = require('./role.controller');
+
+const VALID_UPDATE_POLICIES = new Set(['auto', 'prompt', 'manual']);
+
+async function fetchCompanyUpdatePolicies(companyId) {
+    await ensureRoleUpdatePolicyColumn();
+    const [rows] = await pool.query(
+        `SELECT r.id AS role_id,
+                r.name AS role_name,
+                r.default_dashboard,
+                COALESCE(r.update_policy, 'prompt') AS global_policy,
+                crup.update_policy AS company_policy,
+                COALESCE(crup.update_policy, r.update_policy, 'prompt') AS effective_policy,
+                COUNT(DISTINCT CASE WHEN ue.has_access = 1 AND ue.empresa_id = ? THEN ue.usuario_id END) AS users_count
+         FROM roles r
+         LEFT JOIN company_role_update_policies crup
+           ON crup.role_id = r.id AND crup.company_id = ?
+         LEFT JOIN usuario_empresa ue
+           ON ue.role_id = r.id AND ue.empresa_id = ? AND ue.has_access = 1
+         GROUP BY r.id, r.name, r.default_dashboard, r.update_policy, crup.update_policy
+         ORDER BY r.id ASC`,
+        [companyId, companyId, companyId]
+    );
+    return rows.map((row) => ({
+        role_id: row.role_id,
+        role_name: row.role_name,
+        default_dashboard: row.default_dashboard || 'general',
+        global_policy: VALID_UPDATE_POLICIES.has(row.global_policy) ? row.global_policy : 'prompt',
+        company_policy: VALID_UPDATE_POLICIES.has(row.company_policy) ? row.company_policy : null,
+        effective_policy: VALID_UPDATE_POLICIES.has(row.effective_policy) ? row.effective_policy : 'prompt',
+        users_count: Number(row.users_count || 0),
+    }));
+}
+
+const getCompanyUpdatePolicies = async (req, res) => {
+    try {
+        const companyId = Number(req.company_id);
+        if (!companyId) {
+            return res.status(400).json({ message: 'Contexto de empresa inválido' });
+        }
+        const roles = await fetchCompanyUpdatePolicies(companyId);
+        res.json({ company_id: companyId, roles });
+    } catch (error) {
+        console.error('Error getting company update policies:', error);
+        res.status(500).json({ message: 'Error al obtener políticas de actualización por empresa' });
+    }
+};
+
+const saveCompanyUpdatePolicies = async (req, res) => {
+    const companyId = Number(req.company_id);
+    const { policies } = req.body || {};
+
+    if (!companyId) {
+        return res.status(400).json({ message: 'Contexto de empresa inválido' });
+    }
+    if (!Array.isArray(policies)) {
+        return res.status(400).json({ message: 'El formato de políticas debe ser una lista' });
+    }
+
+    let conn;
+    try {
+        await ensureRoleUpdatePolicyColumn();
+        conn = await pool.getConnection();
+        await conn.beginTransaction();
+
+        for (const item of policies) {
+            const roleId = Number(item?.role_id);
+            if (!Number.isInteger(roleId) || roleId <= 0) continue;
+
+            const rawPolicy = item?.update_policy ? String(item.update_policy).trim().toLowerCase() : '';
+            if (!rawPolicy || rawPolicy === 'inherit') {
+                await conn.query(
+                    'DELETE FROM company_role_update_policies WHERE company_id = ? AND role_id = ?',
+                    [companyId, roleId]
+                );
+            } else if (VALID_UPDATE_POLICIES.has(rawPolicy)) {
+                await conn.query(
+                    `INSERT INTO company_role_update_policies (company_id, role_id, update_policy)
+                     VALUES (?, ?, ?)
+                     ON DUPLICATE KEY UPDATE update_policy = VALUES(update_policy)`,
+                    [companyId, roleId, rawPolicy]
+                );
+            }
+        }
+
+        await conn.commit();
+        conn.release();
+        conn = null;
+
+        const roles = await fetchCompanyUpdatePolicies(companyId);
+        res.json({
+            message: 'Políticas de actualización por empresa guardadas correctamente',
+            company_id: companyId,
+            roles
+        });
+    } catch (error) {
+        if (conn) {
+            await conn.rollback().catch(() => {});
+            conn.release();
+        }
+        console.error('Error saving company update policies:', error);
+        res.status(500).json({ message: 'Error al guardar políticas de actualización por empresa' });
+    }
+};
 
 const getSettings = async (req, res) => {
     try {
@@ -150,4 +254,4 @@ const streamLogs = async (req, res) => {
     });
 };
 
-module.exports = { getSettings, updateSettings, getPublicSettings, streamLogs };
+module.exports = { getSettings, updateSettings, getPublicSettings, streamLogs, getCompanyUpdatePolicies, saveCompanyUpdatePolicies };

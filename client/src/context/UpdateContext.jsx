@@ -1,9 +1,16 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import axios from 'axios';
+import { toast } from 'sonner';
 import UpdateAvailableModal from '../components/ui/UpdateAvailableModal';
-import { isAnyDirty, getDirtyPages } from '../store/dirtyState';
+import { useAuth } from './AuthContext';
+import { isAnyDirty, getDirtyPages, subscribeDirty, allowControlledReload } from '../store/dirtyState';
 
 const UpdateContext = createContext(null);
+
+const AUTO_COUNTDOWN_SECONDS = 8;
+const AUTO_POSTPONE_MS = 5 * 60 * 1000;
+const READINESS_MAX_ATTEMPTS = 20;
+const READINESS_RETRY_MS = 3000;
 
 export const useUpdate = () => {
     const context = useContext(UpdateContext);
@@ -14,6 +21,9 @@ export const useUpdate = () => {
 };
 
 export const UpdateProvider = ({ children }) => {
+    const { user } = useAuth();
+    const rawPolicy = ['auto', 'prompt', 'manual'].includes(user?.update_policy) ? user.update_policy : 'prompt';
+    const updatePolicy = user?.id ? rawPolicy : 'prompt';
 
     // Versión semántica autoincrementable y commit compilados en el frontend actual
     const buildCommit = typeof __APP_VERSION__ !== 'undefined' ? String(__APP_VERSION__).trim() : 'unknown';
@@ -23,120 +33,167 @@ export const UpdateProvider = ({ children }) => {
     const [updateInfo, setUpdateInfo] = useState({
         version: buildVersion !== 'unknown' ? buildVersion : 'v2.08.02',
         commit: buildCommit !== 'unknown' ? buildCommit : '',
-        rawVersion: ''
+        rawVersion: '',
+        summary: '',
+        notes: [],
+        publishedAt: null
     });
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [isUpdating, setIsUpdating] = useState(false);
+    const [waitingForCleanState, setWaitingForCleanState] = useState(false);
+    const [autoCountdown, setAutoCountdown] = useState(null);
+    const [readinessStatus, setReadinessStatus] = useState(null);
 
     const isUpdatingRef = useRef(false);
     const updateInfoRef = useRef(updateInfo);
     updateInfoRef.current = updateInfo;
+    const updatePolicyRef = useRef(updatePolicy);
+    updatePolicyRef.current = updatePolicy;
+    const prevPolicyRef = useRef(updatePolicy);
+    const autoCountdownRef = useRef(autoCountdown);
+    autoCountdownRef.current = autoCountdown;
+    const waitingForCleanStateRef = useRef(waitingForCleanState);
+    waitingForCleanStateRef.current = waitingForCleanState;
 
-    // Comprobar y gestionar la detección de actualizaciones
-    const handleUpdateDetected = useCallback(({ version, commit, rawVersion, isSimulated = false }) => {
-        // En escáner móvil de tickets evitar interrumpir al operador
-        if (window.location.pathname.startsWith('/scan-dte')) return;
+    const getAutoPostponeUntil = useCallback((info) => {
+        const target = info?.commit || info?.rawVersion || info?.version;
+        if (!target) return 0;
+        return Number(sessionStorage.getItem(`update_auto_postpone_${target}`) || 0);
+    }, []);
 
-        const serverVersion = (version ? String(version).trim() : '').replace(/^#/, '');
-        const serverCommit = (commit ? String(commit).trim() : (rawVersion ? String(rawVersion).trim() : '')).replace(/^#/, '');
+    // Ejecutar recarga controlada verificando primero el Readiness Gate del servidor
+    const applyUpdate = useCallback(async ({ isAuto = false } = {}) => {
+        if (isUpdatingRef.current) return;
 
-        if (!serverCommit || serverCommit === 'unknown') return;
+        if (!isAuto && isAnyDirty()) {
+            const pages = getDirtyPages().join(', ');
+            const proceed = window.confirm(
+                `Hay datos pendientes de guardar en las pantallas: ${pages}.\n` +
+                `Los borradores activos están preservados, pero se recomienda completar o guardar antes de recargar.\n\n` +
+                `¿Desea continuar con la actualización ahora?`
+            );
+            if (!proceed) return;
+        }
 
-        // Versión / commit guardado tras una actualización previa en este navegador
-        const lastAppliedCommit = localStorage.getItem('last_applied_commit');
-        const lastAppliedVersion = localStorage.getItem('last_applied_version');
-
-        // Comparador tolerante de commits (primeros 7 caracteres o coincidencia prefijo)
-        const commitMatch = (a, b) => {
-            if (!a || !b || a === 'unknown' || b === 'unknown') return false;
-            const ca = a.trim().toLowerCase();
-            const cb = b.trim().toLowerCase();
-            if (ca === cb) return true;
-            if (ca.length >= 7 && cb.length >= 7 && ca.slice(0, 7) === cb.slice(0, 7)) return true;
-            return false;
-        };
-
-        // Comprobación contra la versión del build compilado
-        const matchesBuild = commitMatch(serverCommit, buildCommit) ||
-                             (buildVersion !== 'unknown' && serverVersion && serverVersion === buildVersion);
-
-        // Comprobación contra lo guardado en localStorage tras pulsar "Actualizar"
-        const matchesApplied = commitMatch(serverCommit, lastAppliedCommit) ||
-                               (lastAppliedVersion && serverVersion && serverVersion === lastAppliedVersion);
-
-        // Si ya coincide con el build actual o ya fue aplicado en este cliente:
-        // ¡YA ESTÁ ACTUALIZADO! NO sugerir actualización ni mostrar mensaje
-        if (!isSimulated && (matchesBuild || matchesApplied)) {
-            setUpdateAvailable(false);
+        if (isAuto && isAnyDirty()) {
+            try { window.dispatchEvent(new CustomEvent('sipe:flush-drafts')); } catch {}
+            setWaitingForCleanState(true);
+            setAutoCountdown(null);
             setIsModalOpen(false);
             return;
         }
 
-        // El hash de commit debe tener formato corto de git (ej. 7-8 caracteres)
-        const displayCommit = serverCommit.startsWith('v') ? '' : serverCommit;
-        const displayVersion = serverVersion || (displayCommit ? `v2.08.${displayCommit.slice(0, 4)}` : 'v2.08.02');
+        isUpdatingRef.current = true;
+        setIsUpdating(true);
+        setAutoCountdown(null);
+        setReadinessStatus({
+            waiting: true,
+            attempt: 1,
+            maxAttempts: READINESS_MAX_ATTEMPTS,
+            reason: 'Verificando que MySQL, Backend y DTE API estén listos...',
+            stage: null,
+            checks: null
+        });
 
-        const newInfo = {
-            version: displayVersion,
-            commit: displayCommit,
-            rawVersion: serverCommit || displayVersion
-        };
-
-        setUpdateInfo(newInfo);
-        setUpdateAvailable(true);
-
-        // Claves de snooze para silenciar si ya se pospuso o se aplicó recientemente en esta sesión
-        const targetCommit = displayCommit || serverCommit;
-        const snoozeKey1 = `update_snooze_${targetCommit}`;
-        const snoozeKey2 = `update_snooze_${displayVersion}`;
-        const snoozedUntil = Math.max(
-            Number(sessionStorage.getItem(snoozeKey1) || 0),
-            Number(sessionStorage.getItem(snoozeKey2) || 0)
-        );
-
-        if (isSimulated || Date.now() > snoozedUntil) {
-            setIsModalOpen(true);
-        }
-    }, [buildCommit, buildVersion]);
-
-    // Cerrar / Posponer actualización ("Más tarde" o "X")
-    const dismissModal = useCallback(() => {
-        setIsModalOpen(false);
-        const current = updateInfoRef.current;
-        const targetCommit = current.commit || current.rawVersion;
-        if (targetCommit) {
-            sessionStorage.setItem(`update_snooze_${targetCommit}`, String(Date.now() + 60 * 60 * 1000));
-        }
-        if (current.version) {
-            sessionStorage.setItem(`update_snooze_${current.version}`, String(Date.now() + 60 * 60 * 1000));
-        }
-    }, []);
-
-    // Abrir modal manualmente (por ejemplo al hacer clic en el indicador del navbar)
-    const openModal = useCallback(() => {
-        setIsModalOpen(true);
-    }, []);
-
-    // Ejecutar actualización ÚNICAMENTE cuando el usuario presiona "Actualizar Ahora"
-    const applyUpdate = useCallback(async () => {
-        if (isUpdatingRef.current) return;
-
-        if (isAnyDirty()) {
-            const pages = getDirtyPages().join(', ');
-            const proceed = window.confirm(`Hay datos pendientes de guardar en las pantallas: ${pages}.\nLos borradores activos están preservados, pero se recomienda completar o guardar antes de recargar.\n\n¿Desea continuar con la actualización ahora?`);
-            if (!proceed) {
+        // 1. Puerta de preparación (Readiness Gate): espera a que MySQL, Backend, DTE API y Frontend dist terminen
+        let serverReady = false;
+        let lastReason = 'Los servicios del servidor aún se están reiniciando o compilando.';
+        for (let attempt = 1; attempt <= READINESS_MAX_ATTEMPTS; attempt++) {
+            if (isAuto && isAnyDirty()) {
+                isUpdatingRef.current = false;
+                setIsUpdating(false);
+                setReadinessStatus(null);
+                setWaitingForCleanState(true);
+                setIsModalOpen(false);
                 return;
+            }
+
+            try {
+                const { data } = await axios.get('/api/system/update-readiness', {
+                    headers: { 'Cache-Control': 'no-cache' },
+                    timeout: 5000
+                });
+
+                if (data?.ready === true) {
+                    serverReady = true;
+                    if (data.summary || (Array.isArray(data.notes) && data.notes.length > 0)) {
+                        setUpdateInfo(prev => ({
+                            ...prev,
+                            summary: data.summary || prev.summary,
+                            notes: Array.isArray(data.notes) && data.notes.length > 0 ? data.notes : prev.notes,
+                            publishedAt: data.publishedAt || prev.publishedAt
+                        }));
+                    }
+                    break;
+                }
+
+                lastReason = data?.reason || lastReason;
+                setReadinessStatus({
+                    waiting: true,
+                    attempt,
+                    maxAttempts: READINESS_MAX_ATTEMPTS,
+                    reason: lastReason,
+                    stage: data?.deployStage || null,
+                    checks: data?.checks || null
+                });
+            } catch {
+                lastReason = 'El backend o las APIs están terminando de reiniciar. Esperando reconexión...';
+                setReadinessStatus({
+                    waiting: true,
+                    attempt,
+                    maxAttempts: READINESS_MAX_ATTEMPTS,
+                    reason: lastReason,
+                    stage: 'restarting_apis',
+                    checks: null
+                });
+            }
+
+            if (attempt < READINESS_MAX_ATTEMPTS) {
+                await new Promise(resolve => setTimeout(resolve, READINESS_RETRY_MS));
             }
         }
 
-        isUpdatingRef.current = true;
-        setIsUpdating(true);
+        if (!serverReady) {
+            isUpdatingRef.current = false;
+            setIsUpdating(false);
+            setReadinessStatus(null);
+            toast.warning('El servidor aún está completando el reinicio o compilación. Intenta nuevamente en unos segundos.');
+            return;
+        }
+
+        if (isAuto && isAnyDirty()) {
+            isUpdatingRef.current = false;
+            setIsUpdating(false);
+            setReadinessStatus(null);
+            setWaitingForCleanState(true);
+            setIsModalOpen(false);
+            return;
+        }
+
+        setReadinessStatus(null);
+
+        // 2. Volcar sincrónicamente todos los borradores y snapshots POS antes de recargar
+        try {
+            window.dispatchEvent(new CustomEvent('sipe:flush-drafts'));
+        } catch (e) {
+            console.warn('[UpdateContext] Error guardando borradores:', e);
+        }
+        await new Promise(resolve => setTimeout(resolve, 120));
+
+        // Desactivar temporalmente diálogo nativo beforeunload para recarga controlada
+        allowControlledReload();
+
+        if (isAuto) {
+            toast.info('Aplicando actualización del sistema (tu sesión y pestañas se conservarán)...', {
+                id: 'auto-update-running',
+                duration: 3000
+            });
+        }
 
         const current = updateInfoRef.current;
         const targetCommit = current.commit || current.rawVersion || '';
         const targetVersion = current.version || '';
 
-        // Guardar inmediatamente en localStorage y sessionStorage que este commit/versión fue aplicado
         if (targetCommit) {
             localStorage.setItem('app_commit', targetCommit);
             localStorage.setItem('app_version', targetCommit);
@@ -149,7 +206,7 @@ export const UpdateProvider = ({ children }) => {
             sessionStorage.setItem(`update_snooze_${targetVersion}`, String(Date.now() + 30 * 60 * 1000));
         }
 
-        // 1. Activar nuevo Service Worker si está en espera
+        // 3. Activar nuevo Service Worker si está en espera
         try {
             if (typeof window.__triggerSWUpdate === 'function') {
                 await window.__triggerSWUpdate();
@@ -158,7 +215,7 @@ export const UpdateProvider = ({ children }) => {
             console.warn('[UpdateContext] Error activando nuevo Service Worker:', e);
         }
 
-        // 2. Limpiar caches de recursos estáticos si la API de CacheStorage está disponible
+        // 4. Limpiar caches de recursos estáticos si la API de CacheStorage está disponible
         try {
             if ('caches' in window) {
                 const keys = await window.caches.keys();
@@ -168,7 +225,7 @@ export const UpdateProvider = ({ children }) => {
             console.warn('[UpdateContext] Error limpiando cache de navegador:', e);
         }
 
-        // 3. Forzar recarga con cache-busting en la URL para obligar al navegador a pedir el nuevo index.html
+        // 5. Recarga con cache-busting para pedir el nuevo index.html compilado
         setTimeout(() => {
             try {
                 const url = new URL(window.location.href);
@@ -177,22 +234,268 @@ export const UpdateProvider = ({ children }) => {
             } catch {
                 window.location.reload();
             }
-        }, 350);
+        }, 250);
     }, []);
 
-    // Escuchador global para WebSocket y Service Worker
+    // Comprobar y gestionar la detección de actualizaciones según la política del rol
+    const handleUpdateDetected = useCallback(({
+        version,
+        commit,
+        rawVersion,
+        summary = '',
+        notes = [],
+        publishedAt = null,
+        ready = true,
+        deployInProgress = false,
+        isSimulated = false
+    }) => {
+        if (window.location.pathname.startsWith('/scan-dte')) return;
+        if (!isSimulated && (deployInProgress || ready === false)) return;
+
+        const serverVersion = (version ? String(version).trim() : '').replace(/^#/, '');
+        const serverCommit = (commit ? String(commit).trim() : (rawVersion ? String(rawVersion).trim() : '')).replace(/^#/, '');
+
+        if (!serverCommit || serverCommit === 'unknown') return;
+
+        const lastAppliedCommit = localStorage.getItem('last_applied_commit');
+        const lastAppliedVersion = localStorage.getItem('last_applied_version');
+
+        const commitMatch = (a, b) => {
+            if (!a || !b || a === 'unknown' || b === 'unknown') return false;
+            const ca = a.trim().toLowerCase();
+            const cb = b.trim().toLowerCase();
+            if (ca === cb) return true;
+            if (ca.length >= 7 && cb.length >= 7 && ca.slice(0, 7) === cb.slice(0, 7)) return true;
+            return false;
+        };
+
+        const matchesBuild = commitMatch(serverCommit, buildCommit) ||
+                             (buildVersion !== 'unknown' && serverVersion && serverVersion === buildVersion);
+        const matchesApplied = commitMatch(serverCommit, lastAppliedCommit) ||
+                               (lastAppliedVersion && serverVersion && serverVersion === lastAppliedVersion);
+
+        if (!isSimulated && (matchesBuild || matchesApplied)) {
+            setUpdateAvailable(false);
+            setIsModalOpen(false);
+            setWaitingForCleanState(false);
+            setAutoCountdown(null);
+            return;
+        }
+
+        const displayCommit = serverCommit.startsWith('v') ? '' : serverCommit;
+        const displayVersion = serverVersion || (displayCommit ? `v2.08.${displayCommit.slice(0, 4)}` : 'v2.08.02');
+
+        const newInfo = {
+            version: displayVersion,
+            commit: displayCommit,
+            rawVersion: serverCommit || displayVersion,
+            summary: typeof summary === 'string' ? summary.trim() : '',
+            notes: Array.isArray(notes) ? notes : [],
+            publishedAt: publishedAt || null
+        };
+
+        setUpdateInfo(newInfo);
+        setUpdateAvailable(true);
+
+        const activePolicy = updatePolicyRef.current;
+
+        // Política 'manual': mostrar solo indicador en Navbar sin pop-up intrusivo
+        if (activePolicy === 'manual' && !isSimulated) {
+            setIsModalOpen(false);
+            setWaitingForCleanState(false);
+            setAutoCountdown(null);
+            return;
+        }
+
+        // Política 'auto': actualizar automáticamente sin perder trabajo activo
+        if (activePolicy === 'auto') {
+            const autoPostponedUntil = getAutoPostponeUntil(newInfo);
+            if (!isSimulated && Date.now() < autoPostponedUntil) {
+                setWaitingForCleanState(false);
+                setAutoCountdown(null);
+                setIsModalOpen(false);
+                return;
+            }
+
+            if (isAnyDirty()) {
+                try { window.dispatchEvent(new CustomEvent('sipe:flush-drafts')); } catch {}
+                setWaitingForCleanState(true);
+                setAutoCountdown(null);
+                setIsModalOpen(false);
+                return;
+            }
+
+            setWaitingForCleanState(false);
+            setIsModalOpen(true);
+            setAutoCountdown(prev => (prev === null ? AUTO_COUNTDOWN_SECONDS : prev));
+            return;
+        }
+
+        // Política 'prompt': mostrar pop-up con detalle si no ha sido pospuesta en esta sesión
+        const targetCommit = displayCommit || serverCommit;
+        const snoozeKey1 = `update_snooze_${targetCommit}`;
+        const snoozeKey2 = `update_snooze_${displayVersion}`;
+        const snoozedUntil = Math.max(
+            Number(sessionStorage.getItem(snoozeKey1) || 0),
+            Number(sessionStorage.getItem(snoozeKey2) || 0)
+        );
+
+        if (isSimulated || Date.now() > snoozedUntil) {
+            setIsModalOpen(true);
+        }
+    }, [buildCommit, buildVersion, getAutoPostponeUntil]);
+
+    // Posponer actualización ("Más tarde" en prompt, o "Esperar 5 min" en auto)
+    const postponeAutoUpdate = useCallback(() => {
+        const current = updateInfoRef.current;
+        const target = current.commit || current.rawVersion || current.version;
+        if (target) {
+            sessionStorage.setItem(`update_auto_postpone_${target}`, String(Date.now() + AUTO_POSTPONE_MS));
+        }
+        setAutoCountdown(null);
+        setWaitingForCleanState(false);
+        setIsModalOpen(false);
+    }, []);
+
+    const dismissModal = useCallback(() => {
+        if (updatePolicyRef.current === 'auto') {
+            postponeAutoUpdate();
+            return;
+        }
+        setIsModalOpen(false);
+        const current = updateInfoRef.current;
+        const targetCommit = current.commit || current.rawVersion;
+        if (targetCommit) {
+            sessionStorage.setItem(`update_snooze_${targetCommit}`, String(Date.now() + 60 * 60 * 1000));
+        }
+        if (current.version) {
+            sessionStorage.setItem(`update_snooze_${current.version}`, String(Date.now() + 60 * 60 * 1000));
+        }
+    }, [postponeAutoUpdate]);
+
+    const openModal = useCallback(() => {
+        setAutoCountdown(null);
+        setIsModalOpen(true);
+    }, []);
+
+    // Cuenta regresiva automática para roles con política 'auto' cuando están inactivos (!isAnyDirty)
+    useEffect(() => {
+        if (autoCountdown === null || isUpdatingRef.current) return undefined;
+        if (updatePolicy !== 'auto') {
+            setAutoCountdown(null);
+            return undefined;
+        }
+
+        if (isAnyDirty()) {
+            try { window.dispatchEvent(new CustomEvent('sipe:flush-drafts')); } catch {}
+            setAutoCountdown(null);
+            setWaitingForCleanState(true);
+            setIsModalOpen(false);
+            return undefined;
+        }
+
+        if (autoCountdown <= 0) {
+            setAutoCountdown(null);
+            applyUpdate({ isAuto: true });
+            return undefined;
+        }
+
+        const timer = setTimeout(() => {
+            setAutoCountdown(c => (typeof c === 'number' ? c - 1 : null));
+        }, 1000);
+        return () => clearTimeout(timer);
+    }, [autoCountdown, updatePolicy, applyUpdate]);
+
+    // Escuchar dirtyState: si un rol 'auto' terminó su venta/operación pendiente, actualizar en 2s de forma segura
+    useEffect(() => {
+        if (!updateAvailable || updatePolicy !== 'auto') return undefined;
+
+        let deferTimer = null;
+        const evaluateAutoState = () => {
+            if (isUpdatingRef.current) return;
+            const current = updateInfoRef.current;
+            if (Date.now() < getAutoPostponeUntil(current)) return;
+
+            if (isAnyDirty()) {
+                if (deferTimer) {
+                    clearTimeout(deferTimer);
+                    deferTimer = null;
+                }
+                setWaitingForCleanState(true);
+                if (autoCountdownRef.current !== null) {
+                    setAutoCountdown(null);
+                    setIsModalOpen(false);
+                }
+            } else if (waitingForCleanStateRef.current) {
+                if (deferTimer) clearTimeout(deferTimer);
+                deferTimer = setTimeout(() => {
+                    if (!isAnyDirty() && !isUpdatingRef.current && updatePolicyRef.current === 'auto') {
+                        setWaitingForCleanState(false);
+                        applyUpdate({ isAuto: true });
+                    }
+                }, 2000);
+            }
+        };
+
+        evaluateAutoState();
+        const unsubscribe = subscribeDirty(evaluateAutoState);
+        return () => {
+            unsubscribe();
+            if (deferTimer) clearTimeout(deferTimer);
+        };
+    }, [updateAvailable, updatePolicy, applyUpdate, getAutoPostponeUntil]);
+
+    // Re-evaluar únicamente cuando cambia la política del rol en caliente (heartbeat o cambio de contexto)
+    useEffect(() => {
+        const prev = prevPolicyRef.current;
+        prevPolicyRef.current = updatePolicy;
+        if (prev === updatePolicy) return;
+        if (!updateAvailable || isUpdatingRef.current) return;
+
+        const current = updateInfoRef.current;
+        if (updatePolicy === 'auto') {
+            if (Date.now() < getAutoPostponeUntil(current)) return;
+            if (isAnyDirty()) {
+                setWaitingForCleanState(true);
+                setAutoCountdown(null);
+                setIsModalOpen(false);
+            } else {
+                setWaitingForCleanState(false);
+                setIsModalOpen(true);
+                setAutoCountdown(AUTO_COUNTDOWN_SECONDS);
+            }
+        } else {
+            setAutoCountdown(null);
+            setWaitingForCleanState(false);
+            if (updatePolicy === 'manual') {
+                setIsModalOpen(false);
+            }
+        }
+    }, [updatePolicy, updateAvailable, getAutoPostponeUntil]);
+
+    // Escuchador global para WebSocket, Service Worker y simulaciones
     useEffect(() => {
         window.__notifyAppUpdate = (data) => {
             handleUpdateDetected(data || {});
         };
 
-        // Función accesible desde consola para probar / simular la actualización
-        window.__simulateUpdate = (customVersion, customCommit) => {
+        if (window.__pendingAppUpdate) {
+            const pending = window.__pendingAppUpdate;
+            delete window.__pendingAppUpdate;
+            handleUpdateDetected(pending);
+        }
+
+        window.__simulateUpdate = (customVersion, customCommit, customSummary, customNotes) => {
             sessionStorage.clear();
             handleUpdateDetected({
-                version: customVersion || 'v2.08.02',
+                version: customVersion || 'v2.08.99',
                 commit: customCommit || '44e35d6',
                 rawVersion: customCommit || '44e35d6',
+                summary: customSummary || 'Actualización segura con verificación de APIs y respaldo automático de borradores.',
+                notes: Array.isArray(customNotes) ? customNotes : [
+                    { type: 'Nuevo', scope: 'Actualizaciones', text: 'Verificación de MySQL, Backend y DTE API antes de recargar.' },
+                    { type: 'Mejora', scope: 'POS Ventas', text: 'Preservación automática del carrito y sesión activa al actualizar.' }
+                ],
                 isSimulated: true
             });
         };
@@ -203,16 +506,16 @@ export const UpdateProvider = ({ children }) => {
         };
     }, [handleUpdateDetected]);
 
-    // Consulta periódica al endpoint /health del servidor
+    // Consulta periódica al endpoint /api/health del servidor
     useEffect(() => {
-
-
         const checkServerVersion = async () => {
             if (isUpdatingRef.current || document.visibilityState !== 'visible') return;
             try {
                 const { data } = await axios.get('/api/health', {
                     headers: { 'Cache-Control': 'no-cache' }
                 });
+
+                if (data?.deployInProgress || data?.ready === false) return;
 
                 const serverCommit = data.commit || data.version || '';
                 const serverAppVersion = data.appVersion || '';
@@ -221,18 +524,20 @@ export const UpdateProvider = ({ children }) => {
                     handleUpdateDetected({
                         version: serverAppVersion,
                         commit: serverCommit,
-                        rawVersion: serverCommit
+                        rawVersion: serverCommit,
+                        summary: data.summary || '',
+                        notes: Array.isArray(data.notes) ? data.notes : [],
+                        publishedAt: data.publishedAt || null,
+                        ready: data.ready !== false,
+                        deployInProgress: Boolean(data.deployInProgress)
                     });
                 }
-            } catch (err) {
+            } catch {
                 // Silencioso ante desconexión de red temporal
             }
         };
 
-        // Verificar 5 segundos después de cargar
         const initialTimer = setTimeout(checkServerVersion, 5000);
-
-        // Polling cada 3 minutos en segundo plano
         const interval = setInterval(checkServerVersion, 3 * 60 * 1000);
 
         const handleVisibilityChange = () => {
@@ -254,22 +559,32 @@ export const UpdateProvider = ({ children }) => {
             value={{
                 updateAvailable,
                 updateInfo,
+                updatePolicy,
+                waitingForCleanState,
+                autoCountdown,
+                readinessStatus,
                 isModalOpen,
                 isUpdating,
                 openModal,
                 closeModal: dismissModal,
-                applyUpdate
+                postponeAutoUpdate,
+                applyUpdate: () => applyUpdate({ isAuto: false })
             }}
         >
             {children}
 
-            {/* Modal controlado de actualización disponible */}
             <UpdateAvailableModal
                 open={isModalOpen}
                 onClose={dismissModal}
-                onUpdate={applyUpdate}
+                onUpdate={() => applyUpdate({ isAuto: false })}
+                onPostponeAuto={postponeAutoUpdate}
                 version={updateInfo.version}
                 commit={updateInfo.commit}
+                summary={updateInfo.summary}
+                notes={updateInfo.notes}
+                updatePolicy={updatePolicy}
+                autoCountdown={autoCountdown}
+                readinessStatus={readinessStatus}
                 isUpdating={isUpdating}
             />
         </UpdateContext.Provider>

@@ -112,17 +112,30 @@ const login = async (req, res) => {
         const isSuperAdmin = roles.some(r => r.name === 'SuperAdmin');
 
         let companies;
+        let superAdminPolicy = 'prompt';
         if (isSuperAdmin) {
+            const [saRole] = await pool.query(
+                "SELECT id, update_policy FROM roles WHERE id = 1 OR name = 'SuperAdmin' LIMIT 1"
+            );
+            const saRoleId = saRole[0]?.id || 1;
+            superAdminPolicy = saRole[0]?.update_policy || 'prompt';
             [companies] = await pool.query(
-                `SELECT c.id, c.razon_social, c.nombre_comercial, c.enabled_modules, 1 as role_id, 'SuperAdmin' as role_name, '[]' as permissions, 'general' as default_dashboard 
-                 FROM companies c`
+                `SELECT c.id, c.razon_social, c.nombre_comercial, c.enabled_modules, ? as role_id, 'SuperAdmin' as role_name, '[]' as permissions, 'general' as default_dashboard,
+                        COALESCE(crup.update_policy, ?, 'prompt') as update_policy
+                 FROM companies c
+                 LEFT JOIN company_role_update_policies crup
+                   ON crup.company_id = c.id AND crup.role_id = ?`,
+                [saRoleId, superAdminPolicy, saRoleId]
             );
         } else {
             [companies] = await pool.query(
-                `SELECT c.id, c.razon_social, c.nombre_comercial, c.enabled_modules, ue.role_id, r.name as role_name, r.permissions, r.default_dashboard 
+                `SELECT c.id, c.razon_social, c.nombre_comercial, c.enabled_modules, ue.role_id, r.name as role_name, r.permissions, r.default_dashboard,
+                        COALESCE(crup.update_policy, r.update_policy, 'prompt') as update_policy 
                  FROM usuario_empresa ue 
                  JOIN companies c ON ue.empresa_id = c.id 
                  JOIN roles r ON ue.role_id = r.id 
+                 LEFT JOIN company_role_update_policies crup
+                   ON crup.company_id = ue.empresa_id AND crup.role_id = ue.role_id
                  WHERE ue.usuario_id = ? AND ue.has_access = 1`,
                 [user.id]
             );
@@ -188,6 +201,7 @@ const login = async (req, res) => {
                 role: company.role_name,
                 permissions: parsePermissions(company.permissions),
                 default_dashboard: company.default_dashboard || 'general',
+                update_policy: company.update_policy || 'prompt',
                 enabled_modules: parseModules(company.enabled_modules, company.razon_social, company.id),
                 enable_workspace_tabs: Boolean(user.enable_workspace_tabs),
                 company_id: company.id,
@@ -277,10 +291,14 @@ const selectContext = async (req, res) => {
 
             // Get detailed company and branch info for non-SuperAdmin
             const [emp] = await pool.query(
-                `SELECT ue.role_id, r.name as role_name, r.permissions, r.default_dashboard, c.razon_social, c.enabled_modules 
+                `SELECT ue.role_id, r.name as role_name, r.permissions, r.default_dashboard,
+                        COALESCE(crup.update_policy, r.update_policy, 'prompt') as update_policy,
+                        c.razon_social, c.enabled_modules 
                  FROM usuario_empresa ue 
                  JOIN roles r ON ue.role_id = r.id 
                  JOIN companies c ON ue.empresa_id = c.id
+                 LEFT JOIN company_role_update_policies crup
+                   ON crup.company_id = ue.empresa_id AND crup.role_id = ue.role_id
                  WHERE ue.usuario_id = ? AND ue.empresa_id = ? AND ue.has_access = 1`,
                 [userId, company_id]
             );
@@ -309,10 +327,19 @@ const selectContext = async (req, res) => {
                 return res.status(404).json({ message: 'Empresa o sucursal no encontrada' });
             }
 
+            const [saRole] = await pool.query(
+                "SELECT id, update_policy FROM roles WHERE id = 1 OR name = 'SuperAdmin' LIMIT 1"
+            );
+            const saRoleId = saRole[0]?.id || 1;
+            const [saCompanyOverride] = await pool.query(
+                'SELECT update_policy FROM company_role_update_policies WHERE company_id = ? AND role_id = ? LIMIT 1',
+                [company_id, saRoleId]
+            );
             empData = { 
                 role_name: 'SuperAdmin', 
                 permissions: '[]', 
                 default_dashboard: 'general',
+                update_policy: saCompanyOverride[0]?.update_policy || saRole[0]?.update_policy || 'prompt',
                 razon_social: companyInfo[0].razon_social,
                 enabled_modules: companyInfo[0].enabled_modules
             };
@@ -380,6 +407,7 @@ const selectContext = async (req, res) => {
             role: empData.role_name,
             permissions: parsePermissions(empData.permissions),
             default_dashboard: empData.default_dashboard || 'general',
+            update_policy: empData.update_policy || 'prompt',
             enabled_modules: parseModules(empData.enabled_modules, empData.razon_social, company_id),
             enable_workspace_tabs: Boolean(user.enable_workspace_tabs),
             company_id,
@@ -498,10 +526,44 @@ const heartbeat = async (req, res) => {
             [req.user.id]
         );
 
+        let updatePolicy = 'prompt';
+        try {
+            if (req.user.role === 'SuperAdmin') {
+                const [saRole] = await pool.query(
+                    "SELECT id, update_policy FROM roles WHERE id = 1 OR name = 'SuperAdmin' LIMIT 1"
+                );
+                const saRoleId = saRole[0]?.id || 1;
+                let companyOverride = null;
+                if (req.user.company_id) {
+                    const [ovRows] = await pool.query(
+                        'SELECT update_policy FROM company_role_update_policies WHERE company_id = ? AND role_id = ? LIMIT 1',
+                        [req.user.company_id, saRoleId]
+                    );
+                    companyOverride = ovRows[0]?.update_policy || null;
+                }
+                updatePolicy = companyOverride || saRole[0]?.update_policy || 'prompt';
+            } else if (req.user.company_id) {
+                const [roleRows] = await pool.query(
+                    `SELECT COALESCE(crup.update_policy, r.update_policy, 'prompt') as update_policy
+                     FROM usuario_empresa ue
+                     JOIN roles r ON ue.role_id = r.id
+                     LEFT JOIN company_role_update_policies crup
+                       ON crup.company_id = ue.empresa_id AND crup.role_id = ue.role_id
+                     WHERE ue.usuario_id = ? AND ue.empresa_id = ? AND ue.has_access = 1
+                     LIMIT 1`,
+                    [req.user.id, req.user.company_id]
+                );
+                updatePolicy = roleRows[0]?.update_policy || 'prompt';
+            }
+        } catch {
+            updatePolicy = 'prompt';
+        }
+
         res.json({
             ok: true,
             forceLogout: false,
-            enable_workspace_tabs: Boolean(uPref[0]?.enable_workspace_tabs)
+            enable_workspace_tabs: Boolean(uPref[0]?.enable_workspace_tabs),
+            update_policy: ['prompt', 'auto', 'manual'].includes(updatePolicy) ? updatePolicy : 'prompt'
         });
     } catch (error) {
         console.error('Heartbeat error:', error);

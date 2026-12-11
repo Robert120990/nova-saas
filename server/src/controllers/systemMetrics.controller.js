@@ -1,6 +1,7 @@
 const os = require('os');
 const fs = require('fs');
 const pool = require('../config/db');
+const releaseStateService = require('../services/releaseState.service');
 
 // In-memory cache for CPU delta calculations
 let prevCpuTimes = null;
@@ -246,6 +247,7 @@ const getSystemMetrics = async (req, res) => {
                     ...webhookStatus,
                 },
             },
+            deploy: releaseStateService.getDeployState(),
             timestamp: new Date().toISOString(),
         };
 
@@ -264,7 +266,11 @@ const triggerDeploy = async (req, res) => {
         const resp = await fetch(`http://127.0.0.1:${webhookPort}/deploy`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ force: true, triggered_by: req.user?.username || 'admin' }),
+            body: JSON.stringify({
+                force: true,
+                triggered_by: req.user?.username || 'admin',
+                release_note: typeof req.body?.release_note === 'string' ? req.body.release_note.trim() : ''
+            }),
             signal: ctrl.signal,
         });
         clearTimeout(timeoutId);

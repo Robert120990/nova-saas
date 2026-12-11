@@ -10,6 +10,8 @@ const integrationContractRoutes = require('./routes/integrationContract.routes')
 const apiRoutes = require('./routes/api.routes');
 const { syncAllCrtCertificates } = require('./utils/certSync');
 const { ensureGasCreditosSaleLinkSchema } = require('./services/gasCloseout/gasCreditoSaleLink.service');
+const releaseStateService = require('./services/releaseState.service');
+const { ensureRoleUpdatePolicyColumn } = require('./controllers/role.controller');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -110,50 +112,41 @@ app.post('/api/restart', express.json(), async (req, res) => {
     }
 });
 
-// Health check & Versioning
-const formatSemanticVersion = (commitCount) => {
-    const count = parseInt(commitCount, 10);
-    if (!isNaN(count) && count >= 1000) {
-        const patch = String(count - 999).padStart(2, '0');
-        return `v2.08.${patch}`;
-    }
-    const patch = String(count || 0).padStart(2, '0');
-    return `v2.07.${patch}`;
-};
+// Health check, Versioning & Update Readiness Gate
+const getAppVersionInfo = (forceFresh = false) => releaseStateService.getPublishedReleaseInfo(forceFresh);
 
-let cachedVersionInfo = { commit: 'unknown', version: 'v2.08.02', lastCheck: 0 };
-
-const getAppVersionInfo = () => {
-    const now = Date.now();
-    if (now - cachedVersionInfo.lastCheck < 5000) {
-        return cachedVersionInfo;
-    }
-    try {
-        const commit = require('child_process').execSync('git rev-parse --short HEAD', { cwd: __dirname }).toString().trim();
-        const count = require('child_process').execSync('git rev-list --count HEAD', { cwd: __dirname }).toString().trim();
-        cachedVersionInfo = {
-            commit,
-            version: formatSemanticVersion(count),
-            lastCheck: now
-        };
-    } catch {
-        cachedVersionInfo.lastCheck = now;
-    }
-    return cachedVersionInfo;
-};
-
-const initialVersionInfo = getAppVersionInfo();
+const initialVersionInfo = getAppVersionInfo(true);
 
 app.get(['/health', '/api/health'], (req, res) => {
     const current = getAppVersionInfo();
-    res.json({ 
-        status: 'OK', 
-        version: current.commit, 
+    res.json({
+        status: 'OK',
+        version: current.commit,
         commit: current.commit,
         appVersion: current.version,
-        environment: process.env.NODE_ENV, 
-        timestamp: new Date() 
+        summary: current.summary || '',
+        notes: Array.isArray(current.notes) ? current.notes : [],
+        publishedAt: current.publishedAt || null,
+        ready: current.ready !== false,
+        deployInProgress: Boolean(current.deployInProgress),
+        deployStage: current.deployStage || null,
+        environment: process.env.NODE_ENV,
+        timestamp: new Date()
     });
+});
+
+app.get('/api/system/update-readiness', async (req, res) => {
+    try {
+        const readiness = await releaseStateService.checkUpdateReadiness();
+        res.json(readiness);
+    } catch (err) {
+        res.status(500).json({
+            ready: false,
+            deployInProgress: true,
+            reason: 'Error verificando estado de servicios del servidor.',
+            error: err.message
+        });
+    }
 });
 
 app.use('/api', apiRoutes);
@@ -224,18 +217,38 @@ const PORT = process.env.PORT || 4000;
 const server = http.createServer(app);
 
 // Inicializar el WebSocket acoplado al servidor HTTP con la versión del servidor
-initWebSocket(server, { version: initialVersionInfo.version, commit: initialVersionInfo.commit });
+initWebSocket(server, {
+    version: initialVersionInfo.version,
+    commit: initialVersionInfo.commit,
+    summary: initialVersionInfo.summary || '',
+    notes: initialVersionInfo.notes || [],
+    publishedAt: initialVersionInfo.publishedAt || null,
+    ready: initialVersionInfo.ready !== false
+});
 
-// Monitoreo de nuevas versiones para difusión en tiempo real vía WebSocket
+// Monitoreo de nuevas versiones publicadas y verificadas para difusión vía WebSocket
 let lastBroadcastCommit = initialVersionInfo.commit;
 const versionWatcherInterval = setInterval(() => {
     const current = getAppVersionInfo();
-    if (current.commit && current.commit !== 'unknown' && current.commit !== lastBroadcastCommit) {
+    if (
+        !current.deployInProgress &&
+        current.ready !== false &&
+        current.commit &&
+        current.commit !== 'unknown' &&
+        current.commit !== lastBroadcastCommit
+    ) {
         lastBroadcastCommit = current.commit;
-        console.log(`[VersionWatcher] Nueva versión detectada: ${current.version} (#${current.commit}), notificando a clientes...`);
-        setAppVersion({ version: current.version, commit: current.commit });
+        console.log(`[VersionWatcher] Nueva versión lista y verificada: ${current.version} (#${current.commit}), notificando a clientes...`);
+        setAppVersion({
+            version: current.version,
+            commit: current.commit,
+            summary: current.summary || '',
+            notes: current.notes || [],
+            publishedAt: current.publishedAt || null,
+            ready: true
+        });
     }
-}, 10000);
+}, 8000);
 
 let isShuttingDown = false;
 const gracefulShutdown = async (signal) => {
@@ -295,6 +308,10 @@ startWorker();
 
 ensureGasCreditosSaleLinkSchema().catch(err => {
     console.error('[Startup] Error verifying gas_station_closeout_creditos sale_id schema:', err.message);
+});
+
+ensureRoleUpdatePolicyColumn().catch(err => {
+    console.error('[Startup] Error verifying roles.update_policy schema:', err.message);
 });
 
 server.listen(PORT, () => {

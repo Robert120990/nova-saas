@@ -1,9 +1,9 @@
 import { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
-import { Settings, Calculator } from 'lucide-react';
+import { Settings, Calculator, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
-import { GeneralSettingsTab, TaxSettingsTab } from '../components/settings';
+import { GeneralSettingsTab, TaxSettingsTab, UpdatePoliciesTab } from '../components/settings';
 
 const SystemSettings = () => {
     const queryClient = useQueryClient();
@@ -168,20 +168,27 @@ const SystemSettings = () => {
             </div>
 
             {/* Tabs */}
-            <div className="flex border-b border-slate-200">
+            <div className="flex flex-wrap border-b border-slate-200 gap-1">
                 <button 
                     onClick={() => setActiveTab('general')}
-                    className={`flex items-center gap-2 px-6 py-3 font-bold text-sm transition-colors border-b-2 ${activeTab === 'general' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-slate-500 hover:text-slate-900 border-b-transparent hover:border-slate-300'}`}
+                    className={`flex items-center gap-2 px-4 sm:px-6 py-3 font-bold text-sm transition-colors border-b-2 cursor-pointer ${activeTab === 'general' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-slate-500 hover:text-slate-900 border-b-transparent hover:border-slate-300'}`}
                 >
                     <Settings size={18} />
                     Personalización
                 </button>
                 <button 
                     onClick={() => setActiveTab('taxes')}
-                    className={`flex items-center gap-2 px-6 py-3 font-bold text-sm transition-colors border-b-2 ${activeTab === 'taxes' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-slate-500 hover:text-slate-900 border-b-transparent hover:border-slate-300'}`}
+                    className={`flex items-center gap-2 px-4 sm:px-6 py-3 font-bold text-sm transition-colors border-b-2 cursor-pointer ${activeTab === 'taxes' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-slate-500 hover:text-slate-900 border-b-transparent hover:border-slate-300'}`}
                 >
                     <Calculator size={18} />
                     Impuestos y Libros
+                </button>
+                <button 
+                    onClick={() => setActiveTab('updates')}
+                    className={`flex items-center gap-2 px-4 sm:px-6 py-3 font-bold text-sm transition-colors border-b-2 cursor-pointer ${activeTab === 'updates' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-slate-500 hover:text-slate-900 border-b-transparent hover:border-slate-300'}`}
+                >
+                    <RefreshCw size={18} />
+                    Actualizaciones
                 </button>
             </div>
 
@@ -207,6 +214,8 @@ const SystemSettings = () => {
                     isPending={taxMutation.isPending}
                 />
             )}
+
+            {activeTab === 'updates' && <UpdatePoliciesTab />}
         </div>
     );
 };

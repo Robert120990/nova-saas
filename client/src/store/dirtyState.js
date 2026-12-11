@@ -67,9 +67,26 @@ export const subscribeDirty = (listener) => {
     return () => listeners.delete(listener);
 };
 
+let controlledReloadBypass = false;
+let controlledReloadTimer = null;
+
+/**
+ * Permite una recarga controlada (por ejemplo al aplicar una actualización del sistema
+ * tras haber volcado borradores) sin que el navegador muestre el diálogo nativo beforeunload.
+ */
+export const allowControlledReload = () => {
+    controlledReloadBypass = true;
+    if (controlledReloadTimer) clearTimeout(controlledReloadTimer);
+    controlledReloadTimer = setTimeout(() => {
+        controlledReloadBypass = false;
+        controlledReloadTimer = null;
+    }, 10000);
+};
+
 // Protección global nativa contra recarga accidental o cierre de pestaña cuando hay datos sin guardar
 if (typeof window !== 'undefined') {
     window.addEventListener('beforeunload', (e) => {
+        if (controlledReloadBypass) return;
         if (isAnyDirty()) {
             e.preventDefault();
             e.returnValue = '';

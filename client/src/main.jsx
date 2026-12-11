@@ -5,7 +5,6 @@ import './index.css'
 import { registerSW } from 'virtual:pwa-register'
 import { initSentry } from './config/sentry'
 import ErrorBoundary from './components/ui/ErrorBoundary'
-import { UpdateProvider } from './context/UpdateContext'
 import { setupAxiosRetry } from './utils/resilientAxios'
 import { isAnyDirty } from './store/dirtyState'
 
@@ -41,17 +40,23 @@ try {
 
 let swRegistration = null;
 
+const notifyOrQueueUpdate = (payload) => {
+    if (typeof window.__notifyAppUpdate === 'function') {
+        window.__notifyAppUpdate(payload);
+    } else {
+        window.__pendingAppUpdate = payload;
+    }
+};
+
 // Capturar errores de carga de chunks dinámicos en despliegues
 window.addEventListener('vite:preloadError', (event) => {
     if (isAnyDirty()) {
         event.preventDefault();
         console.warn('Vite preload error con formularios sin guardar; solicitando actualización manual al usuario...', event);
-        if (typeof window.__notifyAppUpdate === 'function') {
-            window.__notifyAppUpdate({
-                version: 'Nueva versión',
-                commit: 'chunk_mismatch'
-            });
-        }
+        notifyOrQueueUpdate({
+            version: 'Nueva versión',
+            commit: 'chunk_mismatch'
+        });
         return;
     }
     console.warn('Vite preload error (chunk no encontrado tras despliegue), recargando página...', event);
@@ -66,20 +71,21 @@ const updateSW = registerSW({
         fetch('/api/health', { headers: { 'Cache-Control': 'no-cache' } })
             .then(res => res.json())
             .then(data => {
-                if (typeof window.__notifyAppUpdate === 'function') {
-                    window.__notifyAppUpdate({
-                        version: data.appVersion || data.version,
-                        commit: data.commit || data.version
-                    });
-                }
+                if (data?.deployInProgress || data?.ready === false) return;
+                notifyOrQueueUpdate({
+                    version: data.appVersion || data.version,
+                    commit: data.commit || data.version,
+                    summary: data.summary || '',
+                    notes: Array.isArray(data.notes) ? data.notes : [],
+                    publishedAt: data.publishedAt || null,
+                    ready: data.ready !== false
+                });
             })
             .catch(() => {
-                if (typeof window.__notifyAppUpdate === 'function') {
-                    window.__notifyAppUpdate({
-                        version: 'v2.08',
-                        commit: 'sw_pending'
-                    });
-                }
+                notifyOrQueueUpdate({
+                    version: 'v2.08',
+                    commit: 'sw_pending'
+                });
             });
     },
     onRegisteredSW(_swUrl, registration) {
@@ -107,20 +113,16 @@ window.__triggerSWUpdate = async () => {
 
 // Receptor para notificaciones en tiempo real vía WebSocket
 window.__onVersionReceived = (data) => {
-    if (typeof window.__notifyAppUpdate === 'function') {
-        const payload = typeof data === 'object' && data !== null
-            ? data
-            : { version: data, commit: data };
-        window.__notifyAppUpdate(payload);
-    }
+    const payload = typeof data === 'object' && data !== null
+        ? data
+        : { version: data, commit: data };
+    notifyOrQueueUpdate(payload);
 };
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <ErrorBoundary showDetails={isDev}>
-      <UpdateProvider>
-        <App />
-      </UpdateProvider>
+      <App />
     </ErrorBoundary>
   </React.StrictMode>,
 )

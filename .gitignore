@@ -38,6 +38,14 @@ certificados-p12pfx/
 database/data/
 *.db
 *.log
+
+# Deploy & Release Runtime Artifacts
+server/release-manifest.json
+server/release-manifest.json.tmp
+server/deploy-state.json
+server/deploy-state.json.tmp
+client/dist-staging/
+client/dist-old/
 .DS_Store
 .vscode/
 .idea/

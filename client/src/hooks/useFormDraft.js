@@ -11,6 +11,8 @@ import { useEffect, useRef, useCallback } from 'react';
  */
 export function useFormDraft(draftKey, formData, enabled = true) {
     const timerRef = useRef(null);
+    const latestDataRef = useRef(formData);
+    latestDataRef.current = formData;
 
     // Guardado continuo con debounce en sessionStorage
     useEffect(() => {
@@ -32,6 +34,24 @@ export function useFormDraft(draftKey, formData, enabled = true) {
             if (timerRef.current) clearTimeout(timerRef.current);
         };
     }, [draftKey, formData, enabled]);
+
+    // Guardado inmediato ante evento global de actualización controlada
+    useEffect(() => {
+        if (!enabled || !draftKey || typeof window === 'undefined') return undefined;
+        const flushNow = () => {
+            if (!latestDataRef.current) return;
+            try {
+                sessionStorage.setItem(draftKey, JSON.stringify({
+                    data: latestDataRef.current,
+                    savedAt: Date.now()
+                }));
+            } catch {
+                // Ignore quota exceeded or private mode errors
+            }
+        };
+        window.addEventListener('sipe:flush-drafts', flushNow);
+        return () => window.removeEventListener('sipe:flush-drafts', flushNow);
+    }, [draftKey, enabled]);
 
     const getDraft = useCallback(() => {
         if (!draftKey) return null;

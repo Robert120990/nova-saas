@@ -3,6 +3,8 @@ import react from '@vitejs/plugin-react'
 import basicSsl from '@vitejs/plugin-basic-ssl'
 import { VitePWA } from 'vite-plugin-pwa'
 import { execSync } from 'child_process'
+import fs from 'fs'
+import path from 'path'
 
 const commitHash = (() => {
   try {
@@ -30,6 +32,31 @@ const semanticVersion = (() => {
   return `v2.07.${patch}`;
 })()
 
+const writeVersionManifest = () => {
+  let resolvedOutDir = 'dist';
+  let resolvedRoot = process.cwd();
+  return {
+    name: 'write-version-manifest',
+    configResolved(config) {
+      resolvedRoot = config.root || process.cwd();
+      resolvedOutDir = config.build?.outDir || 'dist';
+    },
+    closeBundle() {
+      const targetDir = path.resolve(resolvedRoot, resolvedOutDir);
+      fs.mkdirSync(targetDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(targetDir, 'version.json'),
+        JSON.stringify({
+          commit: commitHash,
+          version: semanticVersion,
+          builtAt: new Date().toISOString(),
+        }, null, 2) + '\n',
+        'utf8'
+      );
+    },
+  };
+};
+
 export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(commitHash),
@@ -38,6 +65,7 @@ export default defineConfig({
   plugins: [
     basicSsl(),
     react(),
+    writeVersionManifest(),
     VitePWA({
       registerType: 'prompt',
       includeAssets: ['favicon.ico', 'icons/icon-192.png', 'icons/icon-512.png'],

@@ -12,7 +12,7 @@ import { toast } from 'sonner';
 
 const Navbar = ({ onToggleMobileMenu }) => {
     const { logout, user, selectContext, updateUser } = useAuth();
-    const { updateAvailable, updateInfo, openModal } = useUpdate();
+    const { updateAvailable, updateInfo, waitingForCleanState, openModal } = useUpdate();
     const { openQuickTicket } = useTickets();
     const { confirmAction, safeNavigate } = useSafeNavigate();
     const location = useLocation();
@@ -236,10 +236,16 @@ const Navbar = ({ onToggleMobileMenu }) => {
                         type="button"
                         onClick={openModal}
                         className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#f95700]/15 border border-[#f95700]/40 text-[#f95700] hover:bg-[#f95700]/25 text-xs font-bold transition-all shadow-sm cursor-pointer animate-pulse"
-                        title="Nueva actualización disponible en el servidor. Clic para ver detalles."
+                        title={
+                            waitingForCleanState
+                                ? 'Actualización lista: se aplicará automáticamente al finalizar la operación actual sin perder datos.'
+                                : (updateInfo?.summary || 'Nueva actualización disponible en el servidor. Clic para ver detalles.')
+                        }
                     >
                         <Sparkles size={13} className="text-[#f95700]" />
-                        <span className="hidden sm:inline">Actualización</span>
+                        <span className="hidden sm:inline">
+                            {waitingForCleanState ? 'Act. al terminar' : 'Actualización'}
+                        </span>
                         <span className="font-mono text-[11px]">{updateInfo?.version || ''}</span>
                     </button>
                 )}

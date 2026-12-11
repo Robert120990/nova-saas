@@ -193,7 +193,8 @@ const permissionsParser = z.any().superRefine((val, ctx) => {
 const roleCreateSchema = z.object({
     name: requiredString('El nombre del rol es obligatorio'),
     permissions: permissionsParser,
-    default_dashboard: z.enum(['general', 'pista', 'tienda', 'andelsa', 'server']).optional().default('general')
+    default_dashboard: z.enum(['general', 'pista', 'tienda', 'andelsa', 'server', 'energy']).optional().default('general'),
+    update_policy: z.enum(['prompt', 'auto', 'manual']).optional().default('prompt')
 }).passthrough();
 
 const roleUpdateSchema = z.object({
@@ -202,7 +203,8 @@ const roleUpdateSchema = z.object({
         z.string().min(1, 'El nombre del rol no puede estar vacío').max(100).optional()
     ),
     permissions: permissionsParser.optional(),
-    default_dashboard: z.enum(['general', 'pista', 'tienda', 'andelsa', 'server']).optional()
+    default_dashboard: z.enum(['general', 'pista', 'tienda', 'andelsa', 'server', 'energy']).optional(),
+    update_policy: z.enum(['prompt', 'auto', 'manual']).optional()
 }).passthrough();
 
 module.exports = {

@@ -510,6 +510,8 @@ router.post('/smtp/test', checkPermission(['manage_smtp', 'manage_settings', 'ma
 // System Settings
 router.get('/settings', settingsController.getSettings);
 router.put('/settings', checkPermission(['manage_settings', 'manage_companies']), settingsController.updateSettings);
+router.get('/settings/update-policies', checkPermission(['manage_settings', 'manage_companies', 'manage_roles']), settingsController.getCompanyUpdatePolicies);
+router.put('/settings/update-policies', checkPermission(['manage_settings', 'manage_companies', 'manage_roles']), settingsController.saveCompanyUpdatePolicies);
 
 // Taxes Configuration
 router.use('/taxes', taxRoutes);

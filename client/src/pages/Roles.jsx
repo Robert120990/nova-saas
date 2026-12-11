@@ -16,7 +16,7 @@ import { useMenuPermissions } from "../hooks/useMenuItems";
 const Roles = () => {
     const queryClient = useQueryClient();
     const [selectedRole, setSelectedRole] = useState(null);
-    const [formData, setFormData] = useState({ name: "", description: "", permissions: [], default_dashboard: "general" });
+    const [formData, setFormData] = useState({ name: "", description: "", permissions: [], default_dashboard: "general", update_policy: "prompt" });
     const [isDeleting, setIsDeleting] = useState(null);
 
     const permissionGroups = useMenuPermissions();
@@ -51,9 +51,10 @@ const Roles = () => {
                 description: selectedRole.description || "",
                 permissions: parsePermissions(selectedRole.permissions),
                 default_dashboard: selectedRole.default_dashboard || "general",
+                update_policy: selectedRole.update_policy || "prompt",
             });
         } else {
-            setFormData({ name: "", description: "", permissions: [], default_dashboard: "general" });
+            setFormData({ name: "", description: "", permissions: [], default_dashboard: "general", update_policy: "prompt" });
         }
     }, [selectedRole]);
 
@@ -67,7 +68,7 @@ const Roles = () => {
         onSuccess: () => {
             queryClient.invalidateQueries(["roles"]);
             toast.success(selectedRole ? "Rol actualizado" : "Rol creado");
-            if (!selectedRole) setFormData({ name: "", description: "", permissions: [] });
+            if (!selectedRole) setFormData({ name: "", description: "", permissions: [], default_dashboard: "general", update_policy: "prompt" });
         },
     });
 
@@ -174,6 +175,16 @@ const Roles = () => {
                                                     {role.default_dashboard}
                                                 </span>
                                             )}
+                                            {role.update_policy === 'auto' && (
+                                                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 uppercase tracking-wider" title="Auto-actualización segura sin perder datos">
+                                                    AUTO
+                                                </span>
+                                            )}
+                                            {role.update_policy === 'manual' && (
+                                                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-500/20 text-slate-300 border border-slate-500/30 uppercase tracking-wider" title="Solo aviso discreto en barra">
+                                                    MANUAL
+                                                </span>
+                                            )}
                                         </div>
                                         <p className="text-[11px] text-slate-500 mt-1 font-medium">
                                             {rolePerms.length} módulos accesibles
@@ -217,8 +228,8 @@ const Roles = () => {
                         </div>
                     </div>
 
-                    <div className="flex-1 overflow-y-auto p-8 space-y-8 custom-scrollbar">
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                    <div className="flex-1 overflow-y-auto p-6 sm:p-8 space-y-8 custom-scrollbar">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
                             <div className="space-y-2">
                                 <label className="text-xs font-bold text-slate-400 px-1">Nombre del Rol</label>
                                 <input 
@@ -250,6 +261,18 @@ const Roles = () => {
                                     <option value="andelsa" className="bg-[#0f172a] text-white">🥚 Planta Andelsa</option>
                                     <option value="server" className="bg-[#0f172a] text-white">🖥️ Monitor del Servidor</option>
                                     <option value="energy" className="bg-[#0f172a] text-white">⚡ Sistema Energético</option>
+                                </select>
+                            </div>
+                            <div className="space-y-2">
+                                <label className="text-xs font-bold text-slate-400 px-1">Política de Actualización</label>
+                                <select
+                                    value={formData.update_policy || 'prompt'}
+                                    onChange={(e) => setFormData({ ...formData, update_policy: e.target.value })}
+                                    className="w-full bg-[#1e293b]/40 border border-slate-700/50 rounded-xl px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 transition-all text-sm font-medium"
+                                >
+                                    <option value="prompt" className="bg-[#0f172a] text-white">🔔 Preguntar con pop-up</option>
+                                    <option value="auto" className="bg-[#0f172a] text-white">⚡ Automática (Ventas/Caja, sin perder datos)</option>
+                                    <option value="manual" className="bg-[#0f172a] text-white">🔕 Solo aviso en barra</option>
                                 </select>
                             </div>
                         </div>

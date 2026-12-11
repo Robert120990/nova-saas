@@ -49,15 +49,19 @@ export default function ServerMetrics() {
     const [showRestartConfirm, setShowRestartConfirm] = useState(false);
     const [isDeploying, setIsDeploying] = useState(false);
     const [showDeployConfirm, setShowDeployConfirm] = useState(false);
+    const [releaseNote, setReleaseNote] = useState('');
 
     const handleTriggerDeploy = async () => {
         setShowDeployConfirm(false);
         setIsDeploying(true);
         const toastId = toast.loading('Iniciando auto-despliegue y compilación...');
         try {
-            const res = await axios.post('/api/system/trigger-deploy');
+            const res = await axios.post('/api/system/trigger-deploy', {
+                release_note: releaseNote.trim()
+            });
             if (res.data?.success || res.status === 200) {
-                toast.success('Despliegue iniciado en segundo plano. La aplicación se actualizará automáticamente.', { id: toastId, duration: 6000 });
+                setReleaseNote('');
+                toast.success('Despliegue iniciado en segundo plano. Se publicará cuando MySQL y las APIs estén listas.', { id: toastId, duration: 6000 });
             } else {
                 toast.warning('Solicitud enviada al servicio de auto-despliegue', { id: toastId });
             }
@@ -675,8 +679,25 @@ export default function ServerMetrics() {
                         </div>
 
                         <p className="text-[13px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                            Se ordenará al servidor webhook sincronizar la rama <strong>{metrics?.services?.webhook?.branch || 'main'}</strong> desde GitHub, instalar dependencias, compilar el frontend y reiniciar los servicios. El proceso se ejecuta en segundo plano.
+                            Se ordenará al servidor webhook sincronizar la rama <strong>{metrics?.services?.webhook?.branch || 'main'}</strong> desde GitHub, compilar el frontend, reiniciar backend y DTE API y verificar MySQL antes de notificar la actualización.
                         </p>
+
+                        <div className="space-y-1.5">
+                            <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase">
+                                Resumen breve para los usuarios (opcional)
+                            </label>
+                            <textarea
+                                rows={2}
+                                maxLength={220}
+                                value={releaseNote}
+                                onChange={(e) => setReleaseNote(e.target.value)}
+                                placeholder="Ej: Mejoras en facturación rápida y corrección de cierre de caja..."
+                                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 px-3 py-2 text-[13px] font-medium text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+                            />
+                            <p className="text-[11px] text-slate-400">
+                                Si lo dejas vacío, se mostrarán automáticamente los últimos cambios de Git.
+                            </p>
+                        </div>
 
                         <div className="flex items-center justify-end gap-3 pt-2">
                             <button

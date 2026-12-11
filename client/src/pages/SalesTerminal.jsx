@@ -90,11 +90,31 @@ const SalesTerminal = () => {
     const queryClient = useQueryClient();
     const { user } = useAuth();
     const { isActive: isTabActive } = useTabActive();
-    const [activeView, setActiveView] = useState('pos'); // 'pos' o 'pago'
-    
     // Claves de persistencia de borrador y sesión de vendedor por usuario, empresa y sucursal
     const DRAFT_KEY = `sipe_pos_sale_draft_${user?.id || '0'}_${user?.company_id || '0'}_${user?.branch_id || '0'}`;
     const SELLER_KEY = `sipe_pos_seller_session_${user?.id || '0'}_${user?.company_id || '0'}_${user?.branch_id || '0'}`;
+    const UPDATE_SNAPSHOT_KEY = `sipe_pos_update_snapshot_${user?.id || '0'}_${user?.company_id || '0'}_${user?.branch_id || '0'}`;
+
+    // Snapshot temporal creado justo antes de una recarga controlada por actualización (solo lectura en init)
+    const getFreshUpdateSnapshot = () => {
+        try {
+            const raw = sessionStorage.getItem(UPDATE_SNAPSHOT_KEY);
+            if (!raw) return null;
+            const parsed = JSON.parse(raw);
+            if (parsed && parsed.savedAt && (Date.now() - parsed.savedAt) < 2 * 60 * 1000) {
+                return parsed;
+            }
+            sessionStorage.removeItem(UPDATE_SNAPSHOT_KEY);
+            return null;
+        } catch {
+            return null;
+        }
+    };
+
+    const [activeView, setActiveView] = useState(() => {
+        const snap = getFreshUpdateSnapshot();
+        return snap?.activeView === 'pago' ? 'pago' : 'pos';
+    }); // 'pos' o 'pago'
 
     // Helper para obtener y validar un borrador guardado en localStorage
     // Regla de Negocio: Un borrador SOLO es válido si contiene productos en el carrito.
@@ -116,9 +136,15 @@ const SalesTerminal = () => {
         }
     };
 
+    const getInitialStateDraft = () => getFreshUpdateSnapshot() || getValidStoredDraft();
+
     // Logistic/Seller Auth State
     const [sellerSession, setSellerSession] = useState(() => {
         try {
+            const snap = getFreshUpdateSnapshot();
+            if (snap?.sellerSession && Number(snap.sellerSession.branch_id) === Number(user?.branch_id)) {
+                return snap.sellerSession;
+            }
             const validDraft = getValidStoredDraft();
             const rawSeller = sessionStorage.getItem(SELLER_KEY);
             if (!rawSeller || !validDraft) return null;
@@ -133,6 +159,10 @@ const SalesTerminal = () => {
     });
     const [isAuthModalOpen, setIsAuthModalOpen] = useState(() => {
         try {
+            const snap = getFreshUpdateSnapshot();
+            if (snap?.sellerSession && Number(snap.sellerSession.branch_id) === Number(user?.branch_id)) {
+                return false;
+            }
             const validDraft = getValidStoredDraft();
             const rawSeller = sessionStorage.getItem(SELLER_KEY);
             if (validDraft && rawSeller) {
@@ -149,29 +179,31 @@ const SalesTerminal = () => {
     
     // Header State
     const [customerId, setCustomerId] = useState(() => {
-        const draft = getValidStoredDraft();
+        const draft = getInitialStateDraft();
         return draft?.customerId || '';
     });
     const [customerBranchId, setCustomerBranchId] = useState(() => {
-        const draft = getValidStoredDraft();
+        const draft = getInitialStateDraft();
         return draft?.customerBranchId || '';
     });
     const [customerFleetId, setCustomerFleetId] = useState(() => {
-        const draft = getValidStoredDraft();
+        const draft = getInitialStateDraft();
         return draft?.customerFleetId || '';
     });
     const [customerExemptOverride, setCustomerExemptOverride] = useState(null);
     const [applyRetencion, setApplyRetencion] = useState(() => {
-        const draft = getValidStoredDraft();
+        const draft = getInitialStateDraft();
         return Boolean(draft?.applyRetencion);
     });
     const [applyPercepcion, setApplyPercepcion] = useState(() => {
-        const draft = getValidStoredDraft();
+        const draft = getInitialStateDraft();
         return Boolean(draft?.applyPercepcion);
     });
     const userDisabledRetencionRef = useRef(false);
     const userDisabledPercepcionRef = useRef(false);
     const [sellerId, setSellerId] = useState(() => {
+        const snap = getFreshUpdateSnapshot();
+        if (snap?.sellerId !== undefined) return snap.sellerId || '';
         const draft = getValidStoredDraft();
         if (draft) {
             try {
@@ -186,21 +218,21 @@ const SalesTerminal = () => {
         return '';
     });
     const [tipoDte, setTipoDte] = useState(() => {
-        const draft = getValidStoredDraft();
+        const draft = getInitialStateDraft();
         return draft?.tipoDte || '01';
     });
     const [condicionPago, setCondicionPago] = useState(() => {
-        const draft = getValidStoredDraft();
+        const draft = getInitialStateDraft();
         return draft?.condicionPago || '1';
     });
     const [manualCustomerName, setManualCustomerName] = useState(() => {
-        const draft = getValidStoredDraft();
+        const draft = getInitialStateDraft();
         return draft?.manualCustomerName || '';
     });
     
     // Linked Documents (NC, NR)
     const [linkedDocs, setLinkedDocs] = useState(() => {
-        const draft = getValidStoredDraft();
+        const draft = getInitialStateDraft();
         return draft?.linkedDocs || [];
     });
     const [isLinkedDocModalOpen, setIsLinkedDocModalOpen] = useState(false);
@@ -236,27 +268,27 @@ const SalesTerminal = () => {
 
     // Export Data (FEX)
     const [fexData, setFexData] = useState(() => {
-        const draft = getValidStoredDraft();
+        const draft = getInitialStateDraft();
         return draft?.fexData || { itemType: 1, enclosure: '', country: '' };
     });
 
     // Remission Data (NR)
     const [nrData, setNrData] = useState(() => {
-        const draft = getValidStoredDraft();
+        const draft = getInitialStateDraft();
         return draft?.nrData || { type: '02', transporterName: '', vehiclePlate: '' };
     });
     
     // Items State
     const [cart, setCart] = useState(() => {
-        const draft = getValidStoredDraft();
+        const draft = getInitialStateDraft();
         return draft?.cart || [];
     });
     const [generalDiscount, setGeneralDiscount] = useState(() => {
-        const draft = getValidStoredDraft();
+        const draft = getInitialStateDraft();
         return draft?.generalDiscount || 0;
     });
     const [generalDiscountPercentage, setGeneralDiscountPercentage] = useState(() => {
-        const draft = getValidStoredDraft();
+        const draft = getInitialStateDraft();
         return draft?.generalDiscountPercentage ?? null;
     });
     const [isGeneralDiscountModalOpen, setIsGeneralDiscountModalOpen] = useState(false);
@@ -264,7 +296,7 @@ const SalesTerminal = () => {
 
     // Payment State
     const [payments, setPayments] = useState(() => {
-        const draft = getValidStoredDraft();
+        const draft = getInitialStateDraft();
         return draft?.payments || [];
     });
     const [currentPayment, setCurrentPayment] = useState({
@@ -275,7 +307,7 @@ const SalesTerminal = () => {
         last_digits: ''
     });
     const [entregado, setEntregado] = useState(() => {
-        const draft = getValidStoredDraft();
+        const draft = getInitialStateDraft();
         return draft?.entregado || '';
     });
     
@@ -341,7 +373,7 @@ const SalesTerminal = () => {
 
     // Reference Management State
     const [referencingSale, setReferencingSale] = useState(() => {
-        const draft = getValidStoredDraft();
+        const draft = getInitialStateDraft();
         return draft?.referencingSale || null;
     });
 
@@ -401,7 +433,60 @@ const SalesTerminal = () => {
         };
     }, []);
 
-    useDirtyTracker('terminal', Array.isArray(cart) && cart.length > 0);
+    useDirtyTracker('terminal', (Array.isArray(cart) && cart.length > 0) || isSuccessModalOpen);
+
+    // Snapshot sincrónico para preservar todo el contexto POS ante una recarga controlada de actualización
+    const updateSnapshotRef = useRef(null);
+    updateSnapshotRef.current = {
+        activeView,
+        sellerSession,
+        cart,
+        customerId,
+        customerBranchId,
+        customerFleetId,
+        manualCustomerName,
+        sellerId,
+        tipoDte,
+        condicionPago,
+        linkedDocs,
+        referencingSale: referencingSale || null,
+        fexData,
+        nrData,
+        generalDiscount,
+        generalDiscountPercentage,
+        applyRetencion,
+        applyPercepcion,
+        payments,
+        entregado,
+    };
+
+    useEffect(() => {
+        const timer = setTimeout(() => {
+            try { sessionStorage.removeItem(UPDATE_SNAPSHOT_KEY); } catch {}
+        }, 1500);
+        return () => clearTimeout(timer);
+    }, [UPDATE_SNAPSHOT_KEY]);
+
+    useEffect(() => {
+        const handleFlushDrafts = () => {
+            const snap = updateSnapshotRef.current;
+            if (!snap) return;
+            const now = Date.now();
+            try {
+                sessionStorage.setItem(UPDATE_SNAPSHOT_KEY, JSON.stringify({ ...snap, savedAt: now }));
+                if (snap.sellerSession) {
+                    sessionStorage.setItem(SELLER_KEY, JSON.stringify(snap.sellerSession));
+                }
+                if (Array.isArray(snap.cart) && snap.cart.length > 0 && user?.id && user?.company_id) {
+                    localStorage.setItem(DRAFT_KEY, JSON.stringify({ ...snap, savedAt: now }));
+                }
+            } catch (e) {
+                console.warn('Error guardando snapshot POS previo a actualización:', e);
+            }
+        };
+        window.addEventListener('sipe:flush-drafts', handleFlushDrafts);
+        return () => window.removeEventListener('sipe:flush-drafts', handleFlushDrafts);
+    }, [UPDATE_SNAPSHOT_KEY, SELLER_KEY, DRAFT_KEY, user?.id, user?.company_id]);
 
     // Auto-guardado dinámico de borrador de venta en localStorage
     useEffect(() => {

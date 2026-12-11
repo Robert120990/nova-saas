@@ -1,6 +1,6 @@
 const http = require('http');
 const crypto = require('crypto');
-const { execSync } = require('child_process');
+const { execSync, execFileSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 
@@ -8,14 +8,13 @@ const PORT = process.env.WEBHOOK_PORT || 7777;
 const SECRET = process.env.WEBHOOK_SECRET || process.env.RESTART_KEY || '';
 const BRANCH = process.env.AUTO_UPDATE_BRANCH || 'main';
 const PROJECT_DIR = __dirname;
+const RELEASE_GATE_PATH = path.join(PROJECT_DIR, 'scripts', 'release-gate.js');
 
 function getPathVar() {
-  // Windows may use PATH or Path
   return process.env.PATH || process.env.Path || '';
 }
 
 function getEnv() {
-  // Find node/npm via fnm on Windows
   const fnmPaths = [];
   const candidates = [
     process.env.LOCALAPPDATA,
@@ -28,7 +27,6 @@ function getEnv() {
       break;
     }
   }
-  // Also try common fnm node version path
   const userDir = process.env.LOCALAPPDATA || process.env.USERPROFILE || '';
   const versionDir = path.join(userDir, 'fnm', 'node-versions', 'v20.18.0', 'installation');
   if (fs.existsSync(path.join(versionDir, 'node.exe'))) {
@@ -48,15 +46,31 @@ function getEnv() {
   return env;
 }
 
-function run(cmd, cwd = PROJECT_DIR) {
+function run(cmd, cwd = PROJECT_DIR, customEnv = null) {
   console.log(`[webhook] Exec: ${cmd}`);
   try {
-    const out = execSync(cmd, { cwd, timeout: 180000, encoding: 'utf8', env: getEnv() });
-    console.log(out);
+    const out = execSync(cmd, { cwd, timeout: 180000, encoding: 'utf8', env: customEnv || getEnv() });
+    if (out) console.log(out);
     return out;
   } catch (err) {
     if (err.stderr) console.error(`[webhook] stderr: ${err.stderr}`);
     console.error(`[webhook] Error: ${err.message}`);
+    throw err;
+  }
+}
+
+function runReleaseGate(args) {
+  if (!fs.existsSync(RELEASE_GATE_PATH)) return;
+  try {
+    const out = execFileSync(process.execPath, [RELEASE_GATE_PATH, ...args], {
+      cwd: PROJECT_DIR,
+      timeout: 90000,
+      encoding: 'utf8',
+      env: getEnv(),
+    });
+    if (out) console.log(out.trim());
+  } catch (err) {
+    console.error(`[webhook] release-gate (${args[0]}) error: ${err.message}`);
     throw err;
   }
 }
@@ -66,52 +80,160 @@ function pnpmInstall(dir, prodOnly = false) {
   run(cmd, dir);
 }
 
-function deploy(force = false) {
-  console.log('[webhook] Starting auto-deploy...');
+function deploy(force = false, releaseNote = '') {
+  console.log('[webhook] Starting safe auto-deploy...');
+  let prevCommit = '';
+  try {
+    prevCommit = execSync('git rev-parse --short HEAD', { cwd: PROJECT_DIR, encoding: 'utf8', env: getEnv() }).trim();
+  } catch {
+    prevCommit = '';
+  }
 
-  run('git fetch origin');
-  const status = run('git status -b');
+  try {
+    run('git fetch origin');
+    const status = run('git status -b');
 
-  if (force || (status.includes(`origin/${BRANCH}`) && !status.includes('up to date'))) {
-    // Descarta cambios locales en archivos trackeados y fuerza sincronización limpia
+    if (!(force || (status.includes(`origin/${BRANCH}`) && !status.includes('up to date')))) {
+      console.log(`[webhook] No changes on ${BRANCH}.`);
+      return;
+    }
+
+    let targetCommit = '';
+    try {
+      targetCommit = execSync(`git rev-parse --short origin/${BRANCH}`, { cwd: PROJECT_DIR, encoding: 'utf8', env: getEnv() }).trim();
+    } catch {
+      targetCommit = '';
+    }
+
+    const startArgs = ['start', '--prev', prevCommit, '--target', targetCommit];
+    if (releaseNote) {
+      startArgs.push('--note', releaseNote);
+    }
+    runReleaseGate(startArgs);
+
     run('git checkout -- .');
     run(`git reset --hard origin/${BRANCH}`);
 
-    console.log('[webhook] Installing server dependencies...');
-    pnpmInstall(path.join(PROJECT_DIR, 'server'), true);
+    let changedFiles = '';
+    if (prevCommit && targetCommit && prevCommit !== targetCommit) {
+      try {
+        changedFiles = execSync(`git diff --name-only ${prevCommit} ${targetCommit}`, {
+          cwd: PROJECT_DIR,
+          encoding: 'utf8',
+          env: getEnv(),
+        });
+      } catch {
+        changedFiles = '';
+      }
+    }
 
-    console.log('[webhook] Installing dte-api dependencies...');
+    runReleaseGate(['stage', 'installing']);
+    console.log('[webhook] Installing server & dte-api dependencies...');
+    pnpmInstall(path.join(PROJECT_DIR, 'server'), true);
     pnpmInstall(path.join(PROJECT_DIR, 'dte-api'), true);
 
-    console.log('[webhook] Installing & building client...');
-    // Unset NODE_ENV so devDependencies (vite, etc.) are installed
+    runReleaseGate(['stage', 'migrating_db']);
+    runReleaseGate(['wait-mysql', '--timeout', '45']);
+
+    const dbDir = path.join(PROJECT_DIR, 'database');
+    const changedMigrations = changedFiles
+      .split(/\r?\n/)
+      .map(f => f.trim())
+      .filter(f => /^database\/run_migration_.*\.js$/.test(f))
+      .map(f => path.basename(f));
+
+    for (const mig of changedMigrations) {
+      const fullPath = path.join(dbDir, mig);
+      if (fs.existsSync(fullPath)) {
+        try {
+          run(`node "${fullPath}"`, dbDir);
+        } catch (migErr) {
+          console.warn(`[webhook] Migration warning (${mig}): ${migErr.message}`);
+        }
+      }
+    }
+    for (const requiredMig of ['run_migration_v642_role_update_policy.js', 'run_migration_v643_company_role_update_policies.js']) {
+      if (!changedMigrations.includes(requiredMig) && fs.existsSync(path.join(dbDir, requiredMig))) {
+        try {
+          run(`node "${path.join(dbDir, requiredMig)}"`, dbDir);
+        } catch (migErr) {
+          console.warn(`[webhook] Migration warning (${requiredMig}): ${migErr.message}`);
+        }
+      }
+    }
+    runReleaseGate(['wait-mysql', '--timeout', '30']);
+
+    runReleaseGate(['stage', 'building_client']);
+    console.log('[webhook] Installing & building client into dist-staging...');
     const envWithoutProd = { ...getEnv() };
     delete envWithoutProd.NODE_ENV;
+    const clientDir = path.join(PROJECT_DIR, 'client');
     execSync('pnpm install --prefer-offline', {
-      cwd: path.join(PROJECT_DIR, 'client'),
+      cwd: clientDir,
       timeout: 180000,
       encoding: 'utf8',
-      env: envWithoutProd
+      env: envWithoutProd,
     });
 
-    // Empty = same origin (server serves both API and frontend on port 4000)
     const VITE_API_URL = process.env.VITE_API_URL || '';
     const buildEnv = { ...envWithoutProd, VITE_API_URL };
+    const distStaging = path.join(clientDir, 'dist-staging');
+    const distLive = path.join(clientDir, 'dist');
+    const distOld = path.join(clientDir, 'dist-old');
+
+    fs.rmSync(distStaging, { recursive: true, force: true });
+    fs.rmSync(distOld, { recursive: true, force: true });
+
     console.log(`[webhook] Building client with VITE_API_URL=${VITE_API_URL || '(same origin)'}...`);
-    execSync('pnpm run build', {
-      cwd: path.join(PROJECT_DIR, 'client'),
+    execSync('pnpm exec vite build --outDir dist-staging', {
+      cwd: clientDir,
       timeout: 180000,
       encoding: 'utf8',
-      env: buildEnv
+      env: buildEnv,
     });
 
-    console.log('[webhook] Restarting PM2 processes...');
-    run('npx pm2 restart server');
-    run('npx pm2 restart dte-api');
+    if (!fs.existsSync(path.join(distStaging, 'index.html')) || !fs.existsSync(path.join(distStaging, 'version.json'))) {
+      throw new Error('Build incompleto en client/dist-staging');
+    }
 
-    console.log('[webhook] Deploy complete.');
-  } else {
-    console.log(`[webhook] No changes on ${BRANCH}.`);
+    if (fs.existsSync(distLive)) {
+      fs.renameSync(distLive, distOld);
+    }
+    fs.renameSync(distStaging, distLive);
+    fs.rmSync(distOld, { recursive: true, force: true });
+
+    runReleaseGate(['stage', 'restarting_apis']);
+    console.log('[webhook] Restarting PM2 processes...');
+    for (const target of ['sipewebgas-dte', 'dte-api', 'sipewebgas-server', 'server']) {
+      try {
+        run(`npx pm2 restart ${target}`);
+      } catch {
+        // Ignorar nombres de PM2 que no apliquen en este host
+      }
+    }
+
+    const extraApps = String(process.env.SIPE_EXTRA_PM2_APPS || '').split(/[\s,]+/).filter(Boolean);
+    for (const extra of extraApps) {
+      try {
+        run(`npx pm2 restart ${extra}`);
+      } catch {
+        // Ignore
+      }
+    }
+
+    const publishArgs = ['publish', '--prev', prevCommit, '--timeout', '60'];
+    if (releaseNote) {
+      publishArgs.push('--note', releaseNote);
+    }
+    runReleaseGate(publishArgs);
+    console.log('[webhook] Safe deploy complete.');
+  } catch (err) {
+    try {
+      runReleaseGate(['fail', '--reason', String(err.message || 'Error en despliegue').slice(0, 220)]);
+    } catch {
+      // Ignore
+    }
+    throw err;
   }
 }
 
@@ -182,11 +304,19 @@ const server = http.createServer((req, res) => {
         res.writeHead(401, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ success: false, message: 'Unauthorized' }));
       }
+      let parsedBody = {};
+      try {
+        parsedBody = body ? JSON.parse(body) : {};
+      } catch {
+        parsedBody = {};
+      }
+      const releaseNote = typeof parsedBody.release_note === 'string' ? parsedBody.release_note.trim() : '';
+
       res.writeHead(202, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ success: true, message: 'Despliegue iniciado en segundo plano' }));
+      res.end(JSON.stringify({ success: true, message: 'Despliegue seguro iniciado en segundo plano' }));
       setImmediate(() => {
         try {
-          deploy(true);
+          deploy(true, releaseNote);
         } catch (e) {
           console.error('[webhook] Manual deploy failed:', e.message);
         }

@@ -55,7 +55,11 @@ REGLAS DE MULTI-TENENCIA:
 - UNIQUE(company_id, username)
 
 ### roles (Roles de usuario)
-- id, name, permissions JSON (lista de permisos), created_at
+- id, name, description, permissions JSON (lista de permisos), default_dashboard VARCHAR(50) DEFAULT 'general', update_policy VARCHAR(20) DEFAULT 'prompt' ('prompt'|'auto'|'manual'), created_at
+
+### company_role_update_policies (Políticas de actualización por empresa y rol)
+- company_id INT NOT NULL, role_id INT NOT NULL, update_policy VARCHAR(20) NOT NULL DEFAULT 'prompt', updated_at TIMESTAMP
+- PK compuesto (company_id, role_id)
 
 ### usuario_empresa (Acceso usuario → empresa)
 - usuario_id, empresa_id, role_id, has_access BOOLEAN, created_at

@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'sonner';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ConfirmProvider } from './context/ConfirmContext';
+import { UpdateProvider } from './context/UpdateContext';
 import { Suspense } from 'react';
 import { lazyWithRetry } from './utils/lazyRetry';
 
@@ -261,6 +262,7 @@ function App() {
         <ConfirmProvider>
         <BrowserRouter>
             <AuthProvider>
+                <UpdateProvider>
                 <Routes>
                     <Route path="/login" element={<Login />} />
                     <Route path="/dte" element={<Suspense fallback={<div className="min-h-screen flex items-center justify-center bg-slate-900 text-white text-xs">Cargando...</div>}><PublicDTE /></Suspense>} />
@@ -504,6 +506,7 @@ function App() {
                     <Route path="*" element={<Navigate to="/dashboard" replace />} />
                 </Routes>
                 <Toaster closeButton closeButtonAriaLabel="Cerrar notificación" richColors position="top-right" offset={{ top: 76, right: 24 }} expand visibleToasts={5} duration={4000} />
+                </UpdateProvider>
             </AuthProvider>
         </BrowserRouter>
         </ConfirmProvider>

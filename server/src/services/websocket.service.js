@@ -3,6 +3,7 @@ const jwt = require('jsonwebtoken');
 const { getAccess, hasPermission } = require('./eggAccess.service');
 const telemetry = require('./eggTelemetry.service');
 const { checkSessionStatus } = require('../middlewares/auth');
+const releaseStateService = require('./releaseState.service');
 const companyClients = new Map();
 const userClients = new Map();
 let currentAppVersion = 'unknown';
@@ -53,9 +54,7 @@ function initWebSocket(server, appVersion = 'unknown') {
         ws.sessionId = user?.session_id ? Number(user.session_id) : null;
         add(companyClients, companyId, ws);
         if (user?.id) add(userClients, Number(user.id), ws);
-        const versionPayload = typeof currentAppVersion === 'object' && currentAppVersion !== null
-            ? currentAppVersion
-            : { version: currentAppVersion, commit: currentAppVersion };
+        const versionPayload = releaseStateService.enrichVersionPayload(currentAppVersion);
         send([ws], 'app_version', versionPayload);
         if (path === '/ws/egg-industrial') send([ws], 'telemetry_initial', telemetry.stateFor(companyId));
         const expiry = setTimeout(() => ws.close(1008, 'Sesión expirada'), Math.min(Math.max(0, (user.exp * 1000) - Date.now()), 2147483647));
@@ -125,7 +124,7 @@ function disconnectUserSessions(userId, { excludeSessionId = null, targetSession
 function broadcastToAll(event, data) { for (const clients of companyClients.values()) send(clients, event, data); }
 function setAppVersion(version) { 
     currentAppVersion = version; 
-    const payload = typeof version === 'object' && version !== null ? version : { version, commit: version };
+    const payload = releaseStateService.enrichVersionPayload(version);
     broadcastToAll('app_version', payload); 
 }
 module.exports = {
