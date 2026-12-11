@@ -1,4 +1,24 @@
 const pool = require('../config/db');
+const {
+    sanitizeBarcodeInput,
+    isValidGtin,
+    buildBarcodeLookupCandidates,
+    pickBestMatchedProduct,
+} = require('../utils/barcodeLookupHelper');
+
+const resolveBranchOmitCheckDigit = async (companyId, branchId, explicitFlag) => {
+    if (explicitFlag !== undefined && explicitFlag !== null && explicitFlag !== '') {
+        const normalized = String(explicitFlag).trim().toLowerCase();
+        if (normalized === '1' || normalized === 'true') return true;
+        if (normalized === '0' || normalized === 'false') return false;
+    }
+    if (!branchId) return false;
+    const [rows] = await pool.query(
+        'SELECT omitir_digito_verificador FROM branches WHERE id = ? AND company_id = ? LIMIT 1',
+        [branchId, companyId]
+    );
+    return !!rows[0]?.omitir_digito_verificador;
+};
 
 const getProducts = async (req, res) => {
     try {
@@ -45,16 +65,33 @@ const getProducts = async (req, res) => {
             params.push(pos_id);
         }
 
-        const rawSearch = String(search || '').trim();
+        const rawSearch = sanitizeBarcodeInput(search);
         const tokens = rawSearch ? rawSearch.split(/\s+/).filter(Boolean) : [];
+        let normBarcodeCandidates = [];
+        if (tokens.length === 1 && /^\d{6,14}$/.test(tokens[0])) {
+            const omitCheckDigit = await resolveBranchOmitCheckDigit(req.company_id, branch_id, undefined);
+            normBarcodeCandidates = buildBarcodeLookupCandidates(tokens[0], { omitCheckDigit }).map(c => c.code);
+        }
 
-        for (const tok of tokens) {
-            query += ` AND (p.nombre LIKE ? OR p.descripcion LIKE ? OR p.codigo LIKE ? OR p.codigo_barra LIKE ? OR EXISTS (
-                SELECT 1 FROM product_barcodes pb_alt 
-                WHERE pb_alt.company_id = p.company_id AND pb_alt.product_id = p.id AND pb_alt.barcode LIKE ?
-            ))`;
+        for (let i = 0; i < tokens.length; i++) {
+            const tok = tokens[i];
             const tokTerm = `%${tok}%`;
-            params.push(tokTerm, tokTerm, tokTerm, tokTerm, tokTerm);
+            if (tokens.length === 1 && i === 0 && normBarcodeCandidates.length > 1) {
+                query += ` AND (p.nombre LIKE ? OR p.descripcion LIKE ? OR p.codigo LIKE ? OR p.codigo_barra LIKE ? OR EXISTS (
+                    SELECT 1 FROM product_barcodes pb_alt 
+                    WHERE pb_alt.company_id = p.company_id AND pb_alt.product_id = p.id AND pb_alt.barcode LIKE ?
+                ) OR p.codigo IN (?) OR p.codigo_barra IN (?) OR EXISTS (
+                    SELECT 1 FROM product_barcodes pb_norm
+                    WHERE pb_norm.company_id = p.company_id AND pb_norm.product_id = p.id AND pb_norm.barcode IN (?)
+                ))`;
+                params.push(tokTerm, tokTerm, tokTerm, tokTerm, tokTerm, normBarcodeCandidates, normBarcodeCandidates, normBarcodeCandidates);
+            } else {
+                query += ` AND (p.nombre LIKE ? OR p.descripcion LIKE ? OR p.codigo LIKE ? OR p.codigo_barra LIKE ? OR EXISTS (
+                    SELECT 1 FROM product_barcodes pb_alt 
+                    WHERE pb_alt.company_id = p.company_id AND pb_alt.product_id = p.id AND pb_alt.barcode LIKE ?
+                ))`;
+                params.push(tokTerm, tokTerm, tokTerm, tokTerm, tokTerm);
+            }
         }
 
         if (category_ids) {
@@ -87,6 +124,13 @@ const getProducts = async (req, res) => {
             const firstToken = tokens[0];
             const prefixFull = `${rawSearch}%`;
             const prefixFirst = `${firstToken}%`;
+            const hasNormCandidates = normBarcodeCandidates.length > 1;
+            const normCaseSql = hasNormCandidates
+                ? `WHEN sub.codigo IN (?) OR sub.codigo_barra IN (?) OR EXISTS (
+                            SELECT 1 FROM product_barcodes pb_norm2
+                            WHERE pb_norm2.company_id = sub.company_id AND pb_norm2.product_id = sub.id AND pb_norm2.barcode IN (?)
+                        ) THEN 2`
+                : '';
             finalQuery = `
                 SELECT sub.* FROM (${query}) AS sub
                 ORDER BY
@@ -99,10 +143,11 @@ const getProducts = async (req, res) => {
                             SELECT 1 FROM product_barcodes pb_ex2
                             WHERE pb_ex2.company_id = sub.company_id AND pb_ex2.product_id = sub.id AND pb_ex2.barcode = ?
                         ) THEN 1
-                        WHEN sub.codigo LIKE ? OR sub.codigo_barra LIKE ? THEN 2
+                        ${normCaseSql}
                         WHEN sub.codigo LIKE ? OR sub.codigo_barra LIKE ? THEN 3
-                        WHEN sub.nombre LIKE ? OR sub.nombre LIKE ? THEN 4
-                        ELSE 5
+                        WHEN sub.codigo LIKE ? OR sub.codigo_barra LIKE ? THEN 4
+                        WHEN sub.nombre LIKE ? OR sub.nombre LIKE ? THEN 5
+                        ELSE 6
                     END ASC,
                     LEAST(
                         IF(sub.codigo IS NOT NULL AND sub.codigo != '', LENGTH(sub.codigo), 999),
@@ -117,6 +162,7 @@ const getProducts = async (req, res) => {
                 ...params,
                 exactTerm, exactTerm, exactTerm,
                 firstToken, firstToken, firstToken,
+                ...(hasNormCandidates ? [normBarcodeCandidates, normBarcodeCandidates, normBarcodeCandidates] : []),
                 prefixFull, prefixFull,
                 prefixFirst, prefixFirst,
                 prefixFull, prefixFirst,
@@ -339,60 +385,111 @@ const updateProduct = async (req, res) => {
 
 const lookupProduct = async (req, res) => {
     try {
-        const cleanCode = String(req.params.code || '').trim();
+        const rawInput = req.query.code !== undefined ? req.query.code : req.params.code;
+        const cleanCode = sanitizeBarcodeInput(rawInput);
         if (!cleanCode) {
             return res.status(400).json({ message: 'Debe ingresar un código para buscar' });
         }
-        const { branch_id, pos_id } = req.query;
-        let query = `
+        const { branch_id, pos_id, omit_check_digit } = req.query;
+        const omitCheckDigit = await resolveBranchOmitCheckDigit(req.company_id, branch_id, omit_check_digit);
+        const candidates = buildBarcodeLookupCandidates(cleanCode, { omitCheckDigit });
+        const candidateCodes = candidates.map(c => c.code);
+        const candidateTierMap = new Map();
+        for (const c of candidates) {
+            const key = String(c.code || '').trim().toUpperCase();
+            if (!candidateTierMap.has(key) || candidateTierMap.get(key) > c.tier) {
+                candidateTierMap.set(key, c.tier);
+            }
+        }
+
+        const posFilterSql = pos_id
+            ? ` AND (NOT EXISTS (SELECT 1 FROM product_pos pp WHERE pp.product_id = p.id)
+                     OR EXISTS (SELECT 1 FROM product_pos pp WHERE pp.product_id = p.id AND pp.pos_id = ?))`
+            : '';
+        const posFilterParams = pos_id ? [pos_id] : [];
+
+        const unionQuery = `
             SELECT p.id, p.company_id, p.codigo, p.codigo_barra, p.nombre, p.descripcion,
                    p.costo, p.unidad_medida, p.tipo_item, p.category_id, p.provider_id,
                    p.tipo_combustible, p.tipo_operacion, p.stock_minimo, p.afecta_inventario,
                    p.permitir_existencia_negativa, p.discount_from_id, p.status, p.created_at,
                    COALESCE(pbp.precio_unitario, 0) as precio_unitario,
                    pr.nombre as provider_name
-            FROM products p
+            FROM (
+                SELECT id AS product_id FROM products WHERE company_id = ? AND codigo IN (?)
+                UNION
+                SELECT id AS product_id FROM products WHERE company_id = ? AND codigo_barra IN (?)
+                UNION
+                SELECT product_id FROM product_barcodes WHERE company_id = ? AND barcode IN (?)
+            ) matched
+            JOIN products p ON p.id = matched.product_id
             JOIN product_branch pb ON p.id = pb.product_id AND pb.branch_id = ?
             LEFT JOIN product_branch_prices pbp ON p.id = pbp.product_id AND pbp.branch_id = pb.branch_id
             LEFT JOIN providers pr ON p.provider_id = pr.id
-            WHERE p.company_id = ? AND (
-                p.codigo = ? 
-                OR p.codigo_barra = ?
-                OR EXISTS (
-                    SELECT 1 FROM product_barcodes pb_alt 
-                    WHERE pb_alt.company_id = p.company_id 
-                      AND pb_alt.product_id = p.id 
-                      AND pb_alt.barcode = ?
-                )
-            )
+            WHERE p.company_id = ?${posFilterSql}
+            LIMIT 25
         `;
-        let params = [branch_id, req.company_id, cleanCode, cleanCode, cleanCode];
+        const unionParams = [
+            req.company_id, candidateCodes,
+            req.company_id, candidateCodes,
+            req.company_id, candidateCodes,
+            branch_id,
+            req.company_id,
+            ...posFilterParams,
+        ];
 
-        if (pos_id) {
-            query += ` AND (NOT EXISTS (SELECT 1 FROM product_pos pp WHERE pp.product_id = p.id)
-                            OR EXISTS (SELECT 1 FROM product_pos pp WHERE pp.product_id = p.id AND pp.pos_id = ?))`;
-            params.push(pos_id);
+        let [rows] = await pool.query(unionQuery, unionParams);
+
+        // Fallback acotado para códigos con prefijo de proveedor/tienda (ej: 08411-7401090801318)
+        if (rows.length === 0 && /^\d{8,14}$/.test(cleanCode)) {
+            const suffixPatterns = [`%-${cleanCode}`];
+            if (omitCheckDigit || isValidGtin(cleanCode)) {
+                suffixPatterns.push(`%-${cleanCode.slice(0, -1)}`);
+            }
+            const likeClauses = suffixPatterns.map(() => '(p.codigo LIKE ? OR p.codigo_barra LIKE ?)').join(' OR ');
+            const likeParams = suffixPatterns.flatMap(pat => [pat, pat]);
+            const fallbackQuery = `
+                SELECT p.id, p.company_id, p.codigo, p.codigo_barra, p.nombre, p.descripcion,
+                       p.costo, p.unidad_medida, p.tipo_item, p.category_id, p.provider_id,
+                       p.tipo_combustible, p.tipo_operacion, p.stock_minimo, p.afecta_inventario,
+                       p.permitir_existencia_negativa, p.discount_from_id, p.status, p.created_at,
+                       COALESCE(pbp.precio_unitario, 0) as precio_unitario,
+                       pr.nombre as provider_name
+                FROM products p
+                JOIN product_branch pb ON p.id = pb.product_id AND pb.branch_id = ?
+                LEFT JOIN product_branch_prices pbp ON p.id = pbp.product_id AND pbp.branch_id = pb.branch_id
+                LEFT JOIN providers pr ON p.provider_id = pr.id
+                WHERE p.company_id = ? AND (${likeClauses})${posFilterSql}
+                LIMIT 10
+            `;
+            [rows] = await pool.query(fallbackQuery, [branch_id, req.company_id, ...likeParams, ...posFilterParams]);
         }
 
-        query += `
-            ORDER BY
-                CASE WHEN p.status = 'activo' THEN 0 ELSE 1 END ASC,
-                CASE
-                    WHEN p.codigo = ? THEN 0
-                    WHEN p.codigo_barra = ? THEN 1
-                    ELSE 2
-                END ASC,
-                p.id DESC
-            LIMIT 1
-        `;
-        params.push(cleanCode, cleanCode);
-
-        const [rows] = await pool.query(query, params);
         if (rows.length === 0) return res.status(404).json({ message: 'Producto no encontrado' });
 
-        const [branches] = await pool.query('SELECT branch_id FROM product_branch WHERE product_id = ?', [rows[0].id]);
-        const [additionalBarcodes] = await pool.query('SELECT id, barcode, description FROM product_barcodes WHERE product_id = ? ORDER BY id ASC', [rows[0].id]);
-        res.json({ ...rows[0], branches: branches.map(b => b.branch_id), additional_barcodes: additionalBarcodes });
+        const rowIds = rows.map(r => r.id);
+        const [allAltBarcodes] = await pool.query(
+            'SELECT id, product_id, barcode, description FROM product_barcodes WHERE product_id IN (?) ORDER BY id ASC',
+            [rowIds]
+        );
+        const altBarcodesByProductId = new Map();
+        for (const ab of allAltBarcodes) {
+            if (!altBarcodesByProductId.has(ab.product_id)) {
+                altBarcodesByProductId.set(ab.product_id, []);
+            }
+            altBarcodesByProductId.get(ab.product_id).push({
+                id: ab.id,
+                barcode: ab.barcode,
+                description: ab.description,
+            });
+        }
+
+        const bestProduct = pickBestMatchedProduct(rows, candidateTierMap, altBarcodesByProductId);
+        if (!bestProduct) return res.status(404).json({ message: 'Producto no encontrado' });
+
+        const [branches] = await pool.query('SELECT branch_id FROM product_branch WHERE product_id = ?', [bestProduct.id]);
+        const additionalBarcodes = altBarcodesByProductId.get(bestProduct.id) || [];
+        res.json({ ...bestProduct, branches: branches.map(b => b.branch_id), additional_barcodes: additionalBarcodes });
     } catch (error) {
         res.status(500).json({ message: error.message });
     }

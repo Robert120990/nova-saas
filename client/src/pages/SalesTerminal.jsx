@@ -3274,20 +3274,23 @@ const SalesTerminal = () => {
         }
     };
 
-    const performBarcodeLookup = async (autoAdd = true) => {
-        if (!quickBarcode) return;
+    const performBarcodeLookup = async (autoAdd = true, overrideRawCode = null) => {
+        // eslint-disable-next-line no-control-regex
+        const rawCode = String(overrideRawCode !== null ? overrideRawCode : (quickBarcode || '')).replace(/[\r\n\t\x00-\x1F\x7F]/g, '').trim();
+        if (!rawCode) return;
         if (barcodeLookupInFlightRef.current) return;
         barcodeLookupInFlightRef.current = true;
 
         try {
-            // Buscar directo en el servidor (búsqueda exacta por código o código de barras)
-            let code = String(quickBarcode || '').trim();
-            if (sellerSession?.omitir_digito_verificador && code.length > 1) {
-                code = code.slice(0, -1);
-            }
+            // Buscar en el servidor con resolución inteligente (exacto, ceros iniciales, dígito verificador y alias)
             try {
-                const res = await axios.get(`/api/products/lookup/${encodeURIComponent(code)}`, {
-                    params: { branch_id: sellerSession?.branch_id, pos_id: sellerSession?.pos_id }
+                const res = await axios.get('/api/products/lookup', {
+                    params: {
+                        code: rawCode,
+                        branch_id: sellerSession?.branch_id,
+                        pos_id: sellerSession?.pos_id,
+                        omit_check_digit: sellerSession?.omitir_digito_verificador ? 1 : 0
+                    }
                 });
                 const product = res.data;
                 if (product.status === 'inactivo') {
@@ -3296,9 +3299,23 @@ const SalesTerminal = () => {
                 }
                 finishBarcodeLookup(product, false, autoAdd);
             } catch {
-                // Si no es producto, buscar en combos
-                const normalizedCode = String(code || '').trim().toUpperCase();
-                const combo = combos.find(c => String(c.barcode || '').trim().toUpperCase() === normalizedCode);
+                // Si no es producto, buscar en combos (exacto primero; variantes numéricas >= 6 como respaldo)
+                const normalizedExact = rawCode.toUpperCase();
+                let combo = combos.find(c => String(c.barcode || '').trim().toUpperCase() === normalizedExact);
+                if (!combo && /^\d{6,14}$/.test(rawCode)) {
+                    const fallbackCodes = [];
+                    if (sellerSession?.omitir_digito_verificador && rawCode.length >= 7) {
+                        fallbackCodes.push(rawCode.slice(0, -1));
+                    }
+                    if (rawCode.startsWith('0') && rawCode.length >= 7) {
+                        fallbackCodes.push(rawCode.slice(1));
+                    }
+                    fallbackCodes.push(`0${rawCode}`);
+                    combo = combos.find(c => {
+                        const bc = String(c.barcode || '').trim().toUpperCase();
+                        return bc && fallbackCodes.includes(bc);
+                    });
+                }
                 if (combo) {
                     if (combo.status === 'inactive') {
                         setQuickBarcode('');
@@ -3325,9 +3342,13 @@ const SalesTerminal = () => {
     };
 
     const handleBarcodeSubmit = async (e) => {
-        recordBarcodeKeystroke();
         if (e.key === 'Enter') {
-            await performBarcodeLookup(classifyScanEntry());
+            e.preventDefault();
+            await performBarcodeLookup(classifyScanEntry(), e.currentTarget.value);
+            return;
+        }
+        if (e.key && e.key.length === 1) {
+            recordBarcodeKeystroke();
         }
     };
 

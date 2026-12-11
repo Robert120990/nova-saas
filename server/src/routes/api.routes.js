@@ -497,6 +497,7 @@ router.get('/products/price-analysis', productController.getPriceAnalysis);
 router.post('/products/update-branch-price', productController.updateProductBranchPrice);
 router.get('/products/fuel', productController.getFuelProducts);
 router.patch('/products/fuel/prices', productController.updateFuelPrices);
+router.get('/products/lookup', productController.lookupProduct);
 router.get('/products/lookup/:code', productController.lookupProduct);
 router.post('/products', validate(productSchema), productController.createProduct);
 router.put('/products/:id', validate(productUpdateSchema), productController.updateProduct);
