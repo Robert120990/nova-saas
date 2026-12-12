@@ -1,4 +1,4 @@
-const { TABLE, MESES, isBonificacionCuenta } = require('./shared');
+const { TABLE, MESES, isBonificacionCuenta, matchesDiscountAccount } = require('./shared');
 
 const generarPlanilla = async (req, res, pool, notificationService) => {
     try {
@@ -71,7 +71,7 @@ const generarPlanilla = async (req, res, pool, notificationService) => {
             `SELECT ed.*, dp.cuenta_id, dp.codigo as desc_codigo, dp.descripcion as desc_nombre
              FROM rh_empleado_descuentos ed
              JOIN rh_descuentos_programados dp ON ed.descuento_id = dp.id
-             WHERE ed.company_id = ? AND ed.activo = 1 AND ed.cuotas_restantes > 0
+             WHERE ed.company_id = ? AND ed.activo = 1 AND (ed.es_permanente = 1 OR ed.cuotas_restantes > 0)
                AND (ed.quincena = 'ambas' OR ed.quincena = ?)`,
             [req.company_id, quincena]
         );
@@ -166,16 +166,7 @@ const generarPlanilla = async (req, res, pool, notificationService) => {
                         totalPercepciones += valor;
                     } else {
                         // Deducción: buscar si hay descuento programado para esta cuenta
-                        const matchingDiscounts = myDiscounts.filter(d => {
-                            if (d.cuenta_id && d.cuenta_id === c.id) return true;
-                            const descD = (d.desc_nombre || '').toLowerCase();
-                            const descC = (c.descripcion || '').toLowerCase();
-                            if (descD.includes('prestamo') && descC.includes('prestamo')) return true;
-                            if (descD.includes('procuraduria') && descC.includes('procuraduria')) return true;
-                            if ((descD.includes('fondo social') || descD.includes('fsv')) && (descC.includes('fondo social') || descC.includes('fsv'))) return true;
-                            if (descD.includes('anticipo') && descC.includes('anticipo')) return true;
-                            return false;
-                        });
+                        const matchingDiscounts = myDiscounts.filter(d => matchesDiscountAccount(d, c));
 
                         if (matchingDiscounts.length > 0) {
                             const sumMonto = matchingDiscounts.reduce((sum, d) => sum + parseFloat(d.valor || 0), 0);

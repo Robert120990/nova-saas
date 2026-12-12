@@ -31,7 +31,7 @@ const getActivePgrEmployeeIds = async (companyId) => {
          FROM rh_empleado_descuentos ed
          JOIN rh_descuentos_programados dp ON ed.descuento_id = dp.id
          LEFT JOIN rh_cuentas_planillas cp ON dp.cuenta_id = cp.id
-         WHERE ed.company_id = ? AND ed.activo = 1 AND (ed.cuotas_restantes IS NULL OR ed.cuotas_restantes > 0)`,
+         WHERE ed.company_id = ? AND ed.activo = 1 AND (ed.es_permanente = 1 OR ed.cuotas_restantes IS NULL OR ed.cuotas_restantes > 0)`,
         [companyId]
     );
     const pgrEmployeeIds = new Set();

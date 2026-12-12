@@ -230,6 +230,11 @@ const rhDescuentoProgramadoSchema = z.object({
 }).passthrough();
 
 // Asignación de descuento a empleado (/rh/empleados/:id/descuentos)
+const optionalIntOrNull = (minVal) => z.preprocess(
+    (val) => (val === '' || val === null || val === undefined ? null : val),
+    z.coerce.number().int().min(minVal).nullable().optional()
+);
+
 const rhEmpleadoDescuentoSchema = z.object({
     descuento_id: z.coerce.number({ error: 'El descuento es obligatorio' })
         .int()
@@ -237,10 +242,29 @@ const rhEmpleadoDescuentoSchema = z.object({
     quincena: z.enum(['primera', 'segunda', 'ambas']).default('primera'),
     valor: z.coerce.number({ error: 'El valor debe ser numérico' })
         .gt(0, 'El valor debe ser mayor a 0'),
-    numero_cuotas: z.coerce.number().int().min(1).default(1),
-    cuotas_restantes: z.coerce.number().int().min(0).default(1),
-    numero_credito: emptyToNull.nullable().optional()
-}).passthrough();
+    es_permanente: z.preprocess(
+        (val) => val === true || val === 1 || val === '1' || val === 'true',
+        z.boolean()
+    ).default(false),
+    numero_cuotas: optionalIntOrNull(1),
+    cuotas_restantes: optionalIntOrNull(0),
+    numero_credito: emptyToNull.nullable().optional(),
+    activo: z.preprocess(
+        (val) => {
+            if (val === undefined || val === null || val === '') return undefined;
+            return (val === true || val === 1 || val === '1' || val === 'true') ? 1 : 0;
+        },
+        z.union([z.literal(0), z.literal(1)]).optional()
+    )
+}).passthrough().superRefine((data, ctx) => {
+    if (!data.es_permanente && (!data.numero_cuotas || data.numero_cuotas < 1)) {
+        ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['numero_cuotas'],
+            message: 'El número de cuotas debe ser al menos 1 cuando no es permanente'
+        });
+    }
+});
 
 // Mantener compatibilidad con rhDescuentoSchema
 const rhDescuentoSchema = z.object({

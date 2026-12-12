@@ -869,6 +869,18 @@ export default function usePlanillas() {
             queryClient.invalidateQueries({ queryKey: ['rh-planillas-grupos'] });
             queryClient.invalidateQueries({ queryKey: ['rh-planillas-abiertas'] });
             toast.success(res.data.message);
+            const finalizados = res.data?.descuentos_finalizados;
+            if (Array.isArray(finalizados) && finalizados.length > 0) {
+                const detalle = finalizados
+                    .slice(0, 5)
+                    .map((f) => `${f.empleado_nombre} (${f.descuento_nombre})`)
+                    .join(', ');
+                const extra = finalizados.length > 5 ? ` y ${finalizados.length - 5} más` : '';
+                toast.warning(
+                    `${finalizados.length} descuento(s) programado(s) completaron su última cuota y pasaron a Finalizado: ${detalle}${extra}.`,
+                    { duration: 10000 }
+                );
+            }
             if (empleadoIdRef.current) loadEmpleado(empleadoIdRef.current);
         },
         onError: (error) => {

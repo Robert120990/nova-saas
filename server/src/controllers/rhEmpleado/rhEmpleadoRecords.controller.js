@@ -24,11 +24,25 @@ const getDescuentos = async (req, res) => {
 const createDescuento = async (req, res) => {
     try {
         const { id } = req.params;
-        const { descuento_id, quincena, valor, numero_cuotas, cuotas_restantes, numero_credito } = req.body;
+        const { descuento_id, quincena, valor, numero_cuotas, cuotas_restantes, numero_credito, es_permanente } = req.body;
+        const isPerm = es_permanente === true || es_permanente === 1 || es_permanente === '1' || es_permanente === 'true';
+
+        let numCuotas = null;
+        let restCuotas = null;
+        let computedActivo = 1;
+
+        if (!isPerm) {
+            numCuotas = Math.max(1, parseInt(numero_cuotas, 10) || 1);
+            restCuotas = (cuotas_restantes !== undefined && cuotas_restantes !== null && cuotas_restantes !== '')
+                ? Math.max(0, parseInt(cuotas_restantes, 10))
+                : numCuotas;
+            computedActivo = restCuotas > 0 ? 1 : 0;
+        }
+
         const [result] = await pool.query(
-            `INSERT INTO rh_empleado_descuentos (company_id, empleado_id, descuento_id, quincena, valor, numero_cuotas, cuotas_restantes, numero_credito)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-            [req.company_id, id, descuento_id, quincena || 'primera', valor || 0, numero_cuotas || 1, cuotas_restantes ?? numero_cuotas ?? 1, numero_credito]
+            `INSERT INTO rh_empleado_descuentos (company_id, empleado_id, descuento_id, quincena, valor, numero_cuotas, cuotas_restantes, numero_credito, es_permanente, activo)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [req.company_id, id, descuento_id, quincena || 'primera', valor || 0, numCuotas, restCuotas, numero_credito || null, isPerm ? 1 : 0, computedActivo]
         );
         res.status(201).json({ id: result.insertId });
     } catch (error) {
@@ -39,11 +53,26 @@ const createDescuento = async (req, res) => {
 const updateDescuento = async (req, res) => {
     try {
         const { id, did } = req.params;
-        const { descuento_id, quincena, valor, numero_cuotas, cuotas_restantes, numero_credito, activo } = req.body;
+        const { descuento_id, quincena, valor, numero_cuotas, cuotas_restantes, numero_credito, activo, es_permanente } = req.body;
+        const isPerm = es_permanente === true || es_permanente === 1 || es_permanente === '1' || es_permanente === 'true';
+        const requestedInactive = activo === 0 || activo === false || activo === '0' || activo === 'false';
+
+        let numCuotas = null;
+        let restCuotas = null;
+        let computedActivo = requestedInactive ? 0 : 1;
+
+        if (!isPerm) {
+            numCuotas = Math.max(1, parseInt(numero_cuotas, 10) || 1);
+            restCuotas = (cuotas_restantes !== undefined && cuotas_restantes !== null && cuotas_restantes !== '')
+                ? Math.max(0, parseInt(cuotas_restantes, 10))
+                : numCuotas;
+            computedActivo = restCuotas <= 0 ? 0 : (requestedInactive ? 0 : 1);
+        }
+
         const [result] = await pool.query(
-            `UPDATE rh_empleado_descuentos SET descuento_id = ?, quincena = ?, valor = ?, numero_cuotas = ?, cuotas_restantes = ?, numero_credito = ?, activo = ?
+            `UPDATE rh_empleado_descuentos SET descuento_id = ?, quincena = ?, valor = ?, numero_cuotas = ?, cuotas_restantes = ?, numero_credito = ?, es_permanente = ?, activo = ?
              WHERE id = ? AND empleado_id = ? AND company_id = ?`,
-            [descuento_id, quincena, valor, numero_cuotas, cuotas_restantes, numero_credito, activo ?? 1, did, id, req.company_id]
+            [descuento_id, quincena, valor, numCuotas, restCuotas, numero_credito || null, isPerm ? 1 : 0, computedActivo, did, id, req.company_id]
         );
         if (result.affectedRows === 0) return res.status(404).json({ message: 'Descuento no encontrado' });
         res.json({ id: did });

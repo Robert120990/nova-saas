@@ -1,4 +1,4 @@
-const { TABLE, isBonificacionCuenta } = require('../../services/rhPayroll/shared');
+const { TABLE, isBonificacionCuenta, matchesDiscountAccount } = require('../../services/rhPayroll/shared');
 
 const { payrollRevision } = require('../../services/rhPayroll/revision.service');
 const { executePayrollMutation } = require('../../services/rhPayroll/transaction.service');
@@ -29,7 +29,7 @@ const getEmpleadoData = async (req, res, pool) => {
              FROM rh_empleado_descuentos ed
              JOIN rh_descuentos_programados dp ON ed.descuento_id = dp.id
              LEFT JOIN rh_cuentas_planillas cp ON dp.cuenta_id = cp.id
-             WHERE ed.company_id = ? AND ed.empleado_id = ? AND ed.activo = 1 AND ed.cuotas_restantes > 0
+             WHERE ed.company_id = ? AND ed.empleado_id = ? AND ed.activo = 1 AND (ed.es_permanente = 1 OR ed.cuotas_restantes > 0)
                AND (ed.quincena = 'ambas' OR ed.quincena = ?)`,
             [req.company_id, id, quincena || 'primera']
         );
@@ -101,16 +101,7 @@ const getEmpleadoData = async (req, res, pool) => {
                         valor = Math.round(sueldoBase * (pct / 100) * 100) / 100;
                     }
                 } else {
-                    const matching = empDescuentos.filter(d => {
-                        if (d.cuenta_id && d.cuenta_id === c.id) return true;
-                        const descD = (d.desc_nombre || '').toLowerCase();
-                        const descC = (c.descripcion || '').toLowerCase();
-                        if (descD.includes('prestamo') && descC.includes('prestamo')) return true;
-                        if (descD.includes('procuraduria') && descC.includes('procuraduria')) return true;
-                        if ((descD.includes('fondo social') || descD.includes('fsv')) && (descC.includes('fondo social') || descC.includes('fsv'))) return true;
-                        if (descD.includes('anticipo') && descC.includes('anticipo')) return true;
-                        return false;
-                    });
+                    const matching = empDescuentos.filter(d => matchesDiscountAccount(d, c));
 
                     if (matching.length > 0) {
                         valor = Math.round(matching.reduce((s, d) => s + parseFloat(d.valor || 0), 0) * 100) / 100;

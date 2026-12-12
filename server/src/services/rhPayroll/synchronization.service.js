@@ -1,4 +1,4 @@
-const { TABLE, isBonificacionCuenta } = require('./shared');
+const { TABLE, isBonificacionCuenta, matchesDiscountAccount } = require('./shared');
 
 const sincronizarPlanilla = async (req, res, pool) => {
     try {
@@ -54,7 +54,7 @@ const sincronizarPlanilla = async (req, res, pool) => {
             `SELECT ed.*, dp.cuenta_id, dp.codigo as desc_codigo, dp.descripcion as desc_nombre
              FROM rh_empleado_descuentos ed
              JOIN rh_descuentos_programados dp ON ed.descuento_id = dp.id
-             WHERE ed.company_id = ? AND ed.activo = 1 AND ed.cuotas_restantes > 0
+             WHERE ed.company_id = ? AND ed.activo = 1 AND (ed.es_permanente = 1 OR ed.cuotas_restantes > 0)
                AND (ed.quincena = 'ambas' OR ed.quincena = ?)`,
             [req.company_id, quincena]
         );
@@ -146,16 +146,7 @@ const sincronizarPlanilla = async (req, res, pool) => {
                             }
                             totalPercepciones += valor;
                         } else {
-                            const matchingDiscounts = myDiscounts.filter(d => {
-                                if (d.cuenta_id && d.cuenta_id === c.id) return true;
-                                const descD = (d.desc_nombre || '').toLowerCase();
-                                const descC = (c.descripcion || '').toLowerCase();
-                                if (descD.includes('prestamo') && descC.includes('prestamo')) return true;
-                                if (descD.includes('procuraduria') && descC.includes('procuraduria')) return true;
-                                if ((descD.includes('fondo social') || descD.includes('fsv')) && (descC.includes('fondo social') || descC.includes('fsv'))) return true;
-                                if (descD.includes('anticipo') && descC.includes('anticipo')) return true;
-                                return false;
-                            });
+                            const matchingDiscounts = myDiscounts.filter(d => matchesDiscountAccount(d, c));
 
                             if (matchingDiscounts.length > 0) {
                                 const sumMonto = matchingDiscounts.reduce((sum, d) => sum + parseFloat(d.valor || 0), 0);
@@ -322,16 +313,7 @@ const sincronizarPlanilla = async (req, res, pool) => {
                             hasChanges = true;
                         }
                     } else {
-                        const matchingDiscounts = myDiscounts.filter(disc => {
-                            if (disc.cuenta_id && disc.cuenta_id === d.cuenta_id) return true;
-                            const descD = (disc.desc_nombre || '').toLowerCase();
-                            const descC = (d.descripcion || '').toLowerCase();
-                            if (descD.includes('prestamo') && descC.includes('prestamo')) return true;
-                            if (descD.includes('procuraduria') && descC.includes('procuraduria')) return true;
-                            if ((descD.includes('fondo social') || descD.includes('fsv')) && (descC.includes('fondo social') || descC.includes('fsv'))) return true;
-                            if (descD.includes('anticipo') && descC.includes('anticipo')) return true;
-                            return false;
-                        });
+                        const matchingDiscounts = myDiscounts.filter(disc => matchesDiscountAccount(disc, d));
 
                         if (matchingDiscounts.length > 0) {
                             const sumMonto = matchingDiscounts.reduce((sum, disc) => sum + parseFloat(disc.valor || 0), 0);

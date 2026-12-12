@@ -8,13 +8,13 @@ import { useConfirm } from '../../context/ConfirmContext';
 import { toast } from 'sonner';
 import { useDirtyTracker } from '../../hooks/useDirtyTracker';
 import { IMaskInput } from 'react-imask';
-import { MoneyInput } from '../../components/ui/Money';
 import {
     Plus, Edit, Trash2, Search, X,
     UserCircle, Briefcase, Wallet, ScrollText, CalendarX, Loader2,
     FileSignature, FileText
 } from 'lucide-react';
 import AccionPersonalModal from '../../components/rh/AccionPersonalModal';
+import EmpleadoDescuentosTab from '../../components/rh/EmpleadoDescuentosTab';
 
 const TABS = [
     { id: 'personal', label: 'Información Personal', icon: <UserCircle size={14} /> },
@@ -804,7 +804,7 @@ const Empleados = () => {
                         </div>
 
                         {/* TAB 3: Descuentos Programados */}
-                        <DescuentosTab
+                        <EmpleadoDescuentosTab
                             visible={activeTab === 'descuentos'}
                             selected={selected}
                             descuentosAsignados={descuentosAsignados}
@@ -850,160 +850,6 @@ const Empleados = () => {
                     )}
                 </form>
             </Modal>
-        </div>
-    );
-};
-
-// --- Sub-component: Descuentos Programados ---
-const DescuentosTab = ({ visible, selected, descuentosAsignados, descuentosCatalogo, descuentoMutation, deleteDescuentoMutation }) => {
-    const [showForm, setShowForm] = useState(false);
-    const [editDescuento, setEditDescuento] = useState(null);
-    const [formData, setFormData] = useState({ descuento_id: '', quincena: 'primera', valor: 0, numero_cuotas: 1, cuotas_restantes: 1, numero_credito: '' });
-
-    const resetForm = () => {
-        setFormData({ descuento_id: '', quincena: 'primera', valor: 0, numero_cuotas: 1, cuotas_restantes: 1, numero_credito: '' });
-        setEditDescuento(null);
-        setShowForm(false);
-    };
-
-    const handleEdit = (item) => {
-        setEditDescuento(item);
-        setFormData({
-            descuento_id: item.descuento_id,
-            quincena: item.quincena,
-            valor: item.valor,
-            numero_cuotas: item.numero_cuotas,
-            cuotas_restantes: item.cuotas_restantes,
-            numero_credito: item.numero_credito || ''
-        });
-        setShowForm(true);
-    };
-
-    const handleSubmit = (e) => {
-        if (e && e.preventDefault) e.preventDefault();
-        if (!formData.descuento_id) {
-            toast.error('Selecciona un tipo de descuento');
-            return;
-        }
-        if (!formData.valor || formData.valor <= 0) {
-            toast.error('Ingresa un valor válido para el descuento');
-            return;
-        }
-        descuentoMutation.mutate({ data: formData, editId: editDescuento?.id }, { onSuccess: () => resetForm() });
-    };
-
-    const handleDelete = async (item) => {
-        const ok = await confirm({ title: '¿Eliminar descuento?', message: 'Se quitará este descuento del empleado.', confirmLabel: 'Sí, eliminar', variant: 'danger' });
-        if (ok) deleteDescuentoMutation.mutate(item.id);
-    };
-
-    if (!visible) return null;
-
-    if (!selected) {
-        return (
-            <div className="py-16 text-center border-2 border-dashed border-slate-200 rounded-2xl">
-                <Wallet size={32} className="mx-auto text-slate-300 mb-2" />
-                <p className="text-xs font-bold text-slate-400">Guarda el empleado primero para asignar descuentos</p>
-            </div>
-        );
-    }
-
-    return (
-        <div className="space-y-4 animate-in fade-in slide-in-from-left-2 duration-200">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                <div className="flex items-center gap-2">
-                    <Wallet size={16} className="text-indigo-600" />
-                    <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider">Descuentos Programados</h3>
-                </div>
-                {!showForm && (
-                    <button type="button" onClick={() => { resetForm(); setShowForm(true); }} className="flex items-center gap-1 text-xs font-bold text-indigo-600 hover:text-indigo-700">
-                        <Plus size={14} /> Agregar Descuento
-                    </button>
-                )}
-            </div>
-
-            {showForm && (
-                <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
-                    <div className="grid grid-cols-3 gap-3">
-                        <div>
-                            <label className={labelCls}>Descuento</label>
-                            <select value={formData.descuento_id} onChange={e => setFormData({ ...formData, descuento_id: e.target.value })} required className={fieldCls}>
-                                <option value="">Seleccionar...</option>
-                                {descuentosCatalogo.map(d => <option key={d.id} value={d.id}>{d.codigo} - {d.descripcion}</option>)}
-                            </select>
-                        </div>
-                        <div>
-                            <label className={labelCls}>Quincena</label>
-                            <select value={formData.quincena} onChange={e => setFormData({ ...formData, quincena: e.target.value })} className={fieldCls}>
-                                <option value="primera">Primera</option>
-                                <option value="segunda">Segunda</option>
-                                <option value="ambas">Ambas</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label className={labelCls}>Valor</label>
-                            <div className="relative">
-                                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm font-bold">$</span>
-                                <MoneyInput step="0.01" value={formData.valor} onChange={e => setFormData({ ...formData, valor: parseFloat(e.target.value) || 0 })} required className={`${fieldCls} pl-7`} />
-                            </div>
-                        </div>
-                    </div>
-                    <div className="grid grid-cols-3 gap-3">
-                        <div>
-                            <label className={labelCls}>N° Cuotas</label>
-                            <input type="number" value={formData.numero_cuotas} onChange={e => setFormData({ ...formData, numero_cuotas: parseInt(e.target.value) || 1 })} className={fieldCls} />
-                        </div>
-                        <div>
-                            <label className={labelCls}>Cuotas Restantes</label>
-                            <input type="number" value={formData.cuotas_restantes} onChange={e => setFormData({ ...formData, cuotas_restantes: parseInt(e.target.value) || 1 })} className={fieldCls} />
-                        </div>
-                        <div>
-                            <label className={labelCls}>N° Crédito</label>
-                            <input type="text" value={formData.numero_credito} onChange={e => setFormData({ ...formData, numero_credito: e.target.value })} placeholder="N° crédito" className={fieldCls} />
-                        </div>
-                    </div>
-                    <div className="flex justify-end gap-2 pt-2">
-                        <button type="button" onClick={resetForm} className="px-3 py-1.5 text-xs font-bold text-slate-500 hover:text-slate-700">Cancelar</button>
-                        <button type="button" onClick={handleSubmit} disabled={descuentoMutation.isPending} className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold disabled:opacity-50">
-                            {descuentoMutation.isPending ? 'Guardando...' : (editDescuento ? 'Actualizar' : 'Agregar')}
-                        </button>
-                    </div>
-                </div>
-            )}
-
-            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-                <table className="w-full text-xs">
-                    <thead>
-                        <tr className="bg-slate-50 border-b border-slate-200">
-                            <th className="text-left px-3 py-2 font-bold text-slate-500 uppercase text-[10px]">Descuento</th>
-                            <th className="text-left px-3 py-2 font-bold text-slate-500 uppercase text-[10px]">Quincena</th>
-                            <th className="text-right px-3 py-2 font-bold text-slate-500 uppercase text-[10px]">Valor</th>
-                            <th className="text-center px-3 py-2 font-bold text-slate-500 uppercase text-[10px]">Cuotas</th>
-                            <th className="text-center px-3 py-2 font-bold text-slate-500 uppercase text-[10px]">Restantes</th>
-                            <th className="text-left px-3 py-2 font-bold text-slate-500 uppercase text-[10px]">N° Crédito</th>
-                            <th className="px-3 py-2 font-bold text-slate-500 uppercase text-[10px]">Acciones</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {descuentosAsignados.length === 0 ? (
-                            <tr><td colSpan={7} className="text-center py-8 text-slate-400 italic">Sin descuentos asignados</td></tr>
-                        ) : descuentosAsignados.map(d => (
-                            <tr key={d.id} className="border-b border-slate-100 hover:bg-slate-50">
-                                <td className="px-3 py-2 font-bold text-slate-700">{d.descuento_nombre || d.descuento_codigo}</td>
-                                <td className="px-3 py-2 text-slate-500 capitalize">{d.quincena}</td>
-                                <td className="px-3 py-2 text-right font-bold text-slate-700">${parseFloat(d.valor).toFixed(2)}</td>
-                                <td className="px-3 py-2 text-center text-slate-600">{d.numero_cuotas}</td>
-                                <td className="px-3 py-2 text-center text-slate-600">{d.cuotas_restantes}</td>
-                                <td className="px-3 py-2 text-slate-500">{d.numero_credito || <span className="text-slate-300">-</span>}</td>
-                                <td className="px-3 py-2 flex gap-1">
-                                    <button type="button" onClick={() => handleEdit(d)} className="p-1 text-slate-600 hover:text-indigo-600 rounded"><Edit size={13} /></button>
-                                    <button type="button" onClick={() => handleDelete(d)} className="p-1 text-slate-600 hover:text-red-600 rounded"><Trash2 size={13} /></button>
-                                </td>
-                            </tr>
-                        ))}
-                    </tbody>
-                </table>
-            </div>
         </div>
     );
 };

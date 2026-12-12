@@ -1242,7 +1242,7 @@ const getDescuentosTercerosReport = async (req, res) => {
                 p.quincena, p.periodo_anio, p.periodo_mes,
                 e.id as empleado_id, e.codigo, e.nombres, e.apellidos,
                 d.descripcion as departamento_nombre,
-                ed.numero_credito, ed.numero_cuotas, ed.cuotas_restantes, ed.valor as cuota_programada
+                ed.numero_credito, ed.numero_cuotas, ed.cuotas_restantes, ed.es_permanente, ed.valor as cuota_programada
             FROM rh_planilla_detalles pd
             JOIN rh_planillas p ON pd.planilla_id = p.id
             JOIN rh_empleados e ON p.empleado_id = e.id
@@ -1283,12 +1283,17 @@ const getDescuentosTercerosReport = async (req, res) => {
 
         const items = rows.map(r => {
             const descontado = parseFloat(r.valor_ingresado || 0);
+            const esPermanente = !!r.es_permanente;
             const cuotasRest = r.cuotas_restantes !== null ? parseInt(r.cuotas_restantes) : null;
             const cuotasTot = r.numero_cuotas !== null ? parseInt(r.numero_cuotas) : null;
-            const saldoEst = (cuotasRest && r.cuota_programada) ? (cuotasRest * parseFloat(r.cuota_programada)) : 0;
+            const saldoEst = (!esPermanente && cuotasRest && r.cuota_programada)
+                ? (cuotasRest * parseFloat(r.cuota_programada))
+                : 0;
 
             let cuotasInfo = '---';
-            if (cuotasTot !== null && cuotasRest !== null) {
+            if (esPermanente) {
+                cuotasInfo = 'Permanente';
+            } else if (cuotasTot !== null && cuotasRest !== null) {
                 cuotasInfo = `${cuotasTot - cuotasRest}/${cuotasTot}`;
             }
 
