@@ -32,7 +32,7 @@ const PozoServicios = () => {
     }, [searchTerm]);
 
     const { data, isLoading } = useQuery({
-        queryKey: ['pozo-servicios', debouncedSearch, page],
+        queryKey: ['pozo-servicios', user?.company_id, user?.branch_id, debouncedSearch, page],
         queryFn: async () => (await axios.get('/api/pozo/servicios', {
             params: { search: debouncedSearch || undefined, page, limit: 15 }
         })).data

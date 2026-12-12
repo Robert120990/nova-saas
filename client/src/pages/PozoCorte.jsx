@@ -4,13 +4,13 @@ import axios from 'axios';
 import Modal from '../components/ui/Modal';
 import Table from '../components/ui/Table';
 import Pagination from '../components/ui/Pagination';
-import { Calculator, Search, Plus, Trash2, Save, Loader2, Gauge, FileText, Eye, Edit3, Banknote, Lock, Unlock, X } from 'lucide-react';
+import { Calculator, Search, Plus, Trash2, Save, Loader2, Gauge, FileText, Eye, Edit3, Banknote, Lock, Unlock, X, Droplets } from 'lucide-react';
 import { toast } from 'sonner';
 import { useDirtyTracker } from '../hooks/useDirtyTracker';
 import { useAuth } from '../context/AuthContext';
 import { useConfirm } from '../context/ConfirmContext';
 import Money, { MoneyInput } from '../components/ui/Money';
-import { getTodayString } from '../utils/dateUtils';
+import { formatDate, getTodayString } from '../utils/dateUtils';
 import { PozoQuotaBanner } from '../components/pozo';
 
 const today = () => getTodayString();
@@ -49,7 +49,7 @@ const PozoCorte = () => {
     }, [listSearch]);
 
     const { data: cortesData, isLoading: listLoading } = useQuery({
-        queryKey: ['pozo-cortes', debouncedSearch, listPage],
+        queryKey: ['pozo-cortes', user?.company_id, user?.branch_id, debouncedSearch, listPage],
         queryFn: async () => (await axios.get('/api/pozo/cortes', {
             params: { page: listPage, limit: 15, search: debouncedSearch || undefined }
         })).data
@@ -81,7 +81,10 @@ const PozoCorte = () => {
     useEffect(() => {
         if (corteData) {
             setGastos((corteData.gastos || []).map(g => ({ descripcion: g.descripcion || '', monto: String(g.monto ?? '') })));
-            setOdoFinalInput(corteData.corte?.odometro_final_manual ?? corteData.odometro_final ?? '');
+            const manual = corteData.corte?.odometro_final_manual;
+            const auto = corteData.odometro_final;
+            const resolved = (manual != null && Number(manual) > 0) ? manual : (auto ?? '');
+            setOdoFinalInput(resolved);
         }
     }, [corteData]);
 
@@ -90,7 +93,7 @@ const PozoCorte = () => {
             setFecha(editData.fecha ? editData.fecha.split('T')[0] : today());
             setEncargado(editData.encargado || '');
             setGastos((editData.gastos || []).map(g => ({ descripcion: g.descripcion || '', monto: String(g.monto ?? '') })));
-            setOdoFinalInput(editData.odometro_final_manual ?? '');
+            setOdoFinalInput(editData.odometro_final_manual != null && Number(editData.odometro_final_manual) > 0 ? editData.odometro_final_manual : '');
             setConsultarKey(editData.fecha ? editData.fecha.split('T')[0] : today());
         }
     }, [editData]);
@@ -106,8 +109,10 @@ const PozoCorte = () => {
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['pozo-corte-consultar'] });
             queryClient.invalidateQueries({ queryKey: ['pozo-cortes'] });
+            queryClient.invalidateQueries({ queryKey: ['pozo-despachos'] });
+            queryClient.invalidateQueries({ queryKey: ['pozo-entregas-pendiente'] });
             closeForm();
-            toast.success('Corte guardado exitosamente');
+            toast.success('Corte guardado y notificado por Telegram');
         },
         onError: (error) => toast.error(error.response?.data?.message || 'Error al guardar el corte'),
     });
@@ -117,6 +122,8 @@ const PozoCorte = () => {
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['pozo-cortes'] });
             queryClient.invalidateQueries({ queryKey: ['pozo-corte-consultar'] });
+            queryClient.invalidateQueries({ queryKey: ['pozo-despachos'] });
+            queryClient.invalidateQueries({ queryKey: ['pozo-entregas-pendiente'] });
             toast.success('Corte eliminado');
             if (showFormModal) closeForm();
         },
@@ -130,7 +137,9 @@ const PozoCorte = () => {
             queryClient.invalidateQueries({ queryKey: ['pozo-corte-consultar'] });
             queryClient.invalidateQueries({ queryKey: ['pozo-corte-ver'] });
             queryClient.invalidateQueries({ queryKey: ['pozo-cortes-entregas-estimadas'] });
-            toast.success('Corte cerrado');
+            queryClient.invalidateQueries({ queryKey: ['pozo-despachos'] });
+            queryClient.invalidateQueries({ queryKey: ['pozo-entregas-pendiente'] });
+            toast.success('Corte cerrado y notificado por Telegram');
         },
         onError: (error) => toast.error(error.response?.data?.message || 'Error al cerrar el corte'),
     });
@@ -142,6 +151,8 @@ const PozoCorte = () => {
             queryClient.invalidateQueries({ queryKey: ['pozo-corte-consultar'] });
             queryClient.invalidateQueries({ queryKey: ['pozo-corte-ver'] });
             queryClient.invalidateQueries({ queryKey: ['pozo-cortes-entregas-estimadas'] });
+            queryClient.invalidateQueries({ queryKey: ['pozo-despachos'] });
+            queryClient.invalidateQueries({ queryKey: ['pozo-entregas-pendiente'] });
             toast.success('Corte reabierto');
         },
         onError: (error) => toast.error(error.response?.data?.message || 'Error al reabrir el corte'),
@@ -205,7 +216,7 @@ const PozoCorte = () => {
     const handleClose = async (item) => {
         const ok = await confirm({
             title: '¿Cerrar corte?',
-            message: `El corte del ${fmtDate(item.fecha)} quedará cerrado y no podrá editarse ni eliminarse.`,
+            message: `El corte del ${formatDate(item.fecha)} quedará cerrado y no podrá editarse ni eliminarse.`,
             confirmLabel: 'Sí, cerrar',
             variant: 'danger',
         });
@@ -215,7 +226,7 @@ const PozoCorte = () => {
     const handleReopen = async (item) => {
         const ok = await confirm({
             title: '¿Reabrir corte?',
-            message: `El corte del ${fmtDate(item.fecha)} podrá editarse nuevamente.`,
+            message: `El corte del ${formatDate(item.fecha)} podrá editarse nuevamente.`,
             confirmLabel: 'Sí, reabrir',
         });
         if (ok) reopenMutation.mutate(item.id);
@@ -261,11 +272,6 @@ const PozoCorte = () => {
 
     const despachos = corteData?.despachos || [];
     const gastosValidosCount = gastos.filter(g => g.descripcion.trim() && parseFloat(g.monto) > 0).length;
-
-    const fmtDate = (v) => {
-        if (!v) return '—';
-        return new Date(v).toLocaleDateString('es-SV', { day: '2-digit', month: '2-digit', year: 'numeric' });
-    };
 
     const inputCls = "w-full bg-white border border-slate-200 rounded-xl text-[13px] font-medium py-2 px-3 outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 transition-all";
     const labelCls = "text-[11px] font-bold text-slate-500 uppercase";
@@ -363,7 +369,7 @@ const PozoCorte = () => {
                     renderRow={(item) => (
                         <tr key={item.id} className="hover:bg-slate-50 transition-colors border-b border-slate-100 last:border-0">
                             <td className="px-3 py-1">
-                                <span className="text-xs font-medium text-slate-800">{fmtDate(item.fecha)}</span>
+                                <span className="text-xs font-medium text-slate-800">{formatDate(item.fecha)}</span>
                             </td>
                             <td className="px-3 py-1 text-xs text-slate-600">{item.encargado || '—'}</td>
                             <td className="px-3 py-1">
@@ -444,9 +450,10 @@ const PozoCorte = () => {
                     {corteData && (
                         <>
                             <PozoQuotaBanner fecha={consultarKey || fecha} compact showConfigLink={false} />
-                            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+                            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
                                 {summaryCard(<Gauge size={18} className="text-indigo-600" />, 'Odómetro Inicial', corteData.odometro_inicial ?? '—', 'bg-indigo-50')}
                                 {odometroFinalCard(corteData.corte, corteData.odometro_final)}
+                                {summaryCard(<Droplets size={18} className="text-cyan-600" />, 'Consumo del Día', `${corteData.consumo_m3 ?? 0} m³`, 'bg-cyan-50')}
                                 {summaryCard(<FileText size={18} className="text-amber-600" />, 'Despachos del Día', corteData.total_despachos ?? despachos.length, 'bg-amber-50')}
                                 {summaryCard(<FileText size={18} className="text-sky-600" />, 'Servicios del Día', corteData.total_servicios ?? 0, 'bg-sky-50')}
                                 {summaryCard(<Banknote size={18} className="text-emerald-600" />, 'Total Ventas', <Money value={corteData.monto_total} />, 'bg-emerald-50')}
@@ -454,7 +461,7 @@ const PozoCorte = () => {
 
                             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                                 <Table
-                                    headers={['Número', 'Encargado', 'Cliente', 'Placa', 'Hora Entrada', 'Hora Salida', 'Odómetro Ini', 'Odómetro Fin', 'Total']}
+                                    headers={['Número', 'Encargado', 'Cliente', 'Placa', 'Hora Entrada', 'Hora Salida', 'Odómetro Ini', 'Odómetro Fin', 'm³', 'Total']}
                                     data={despachos}
                                     isLoading={consultando}
                                     renderRow={(item) => (
@@ -467,6 +474,7 @@ const PozoCorte = () => {
                                             <td className="px-3 py-1 text-xs font-mono text-slate-600">{item.hora_salida || '—'}</td>
                                             <td className="px-3 py-1 text-xs font-mono text-slate-600">{item.odometro_inicial ?? '—'}</td>
                                             <td className="px-3 py-1 text-xs font-mono text-slate-600">{item.odometro_final ?? '—'}</td>
+                                            <td className="px-3 py-1 text-xs font-bold font-mono text-indigo-700">{item.metros_cubicos != null ? `${item.metros_cubicos} m³` : '—'}</td>
                                             <td className="px-3 py-1"><span className="text-xs font-bold font-mono text-emerald-600"><Money value={item.monto_total} /></span></td>
                                         </tr>
                                     )}
@@ -542,7 +550,7 @@ const PozoCorte = () => {
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 bg-slate-50 rounded-xl">
                             <div>
                                 <span className="text-[10px] font-bold text-slate-500 uppercase block">Fecha</span>
-                                <span className="text-[13px] font-medium text-slate-800">{fmtDate(viewCorteData.fecha)}</span>
+                                <span className="text-[13px] font-medium text-slate-800">{formatDate(viewCorteData.fecha)}</span>
                             </div>
                             <div>
                                 <span className="text-[10px] font-bold text-slate-500 uppercase block">Encargado</span>
@@ -562,7 +570,7 @@ const PozoCorte = () => {
 
                         <PozoQuotaBanner fecha={viewFecha} compact showConfigLink={false} />
 
-                        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+                        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
                             {summaryCard(<Gauge size={18} className="text-indigo-600" />, 'Odómetro Inicial', viewCorteData.odometro_inicial ?? '—', 'bg-indigo-50')}
                             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 flex items-center gap-3">
                                 <div className="p-2 rounded-xl bg-emerald-50"><Gauge size={18} className="text-emerald-600" /></div>
@@ -578,6 +586,7 @@ const PozoCorte = () => {
                                     </p>
                                 </div>
                             </div>
+                            {summaryCard(<Droplets size={18} className="text-cyan-600" />, 'Consumo del Día', `${viewCorteData.consumo_m3 ?? 0} m³`, 'bg-cyan-50')}
                             {summaryCard(<FileText size={18} className="text-amber-600" />, 'Despachos del Día', viewCorteData.total_despachos ?? viewCorteData.despachos.length, 'bg-amber-50')}
                             {summaryCard(<FileText size={18} className="text-sky-600" />, 'Servicios del Día', viewCorteData.total_servicios ?? 0, 'bg-sky-50')}
                             {summaryCard(<Banknote size={18} className="text-emerald-600" />, 'Total Ventas', <Money value={viewCorteData.monto_total} />, 'bg-emerald-50')}
@@ -585,7 +594,7 @@ const PozoCorte = () => {
 
                         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                             <Table
-                                headers={['Número', 'Encargado', 'Cliente', 'Placa', 'Hora Entrada', 'Hora Salida', 'Odómetro Ini', 'Odómetro Fin', 'Total']}
+                                headers={['Número', 'Encargado', 'Cliente', 'Placa', 'Hora Entrada', 'Hora Salida', 'Odómetro Ini', 'Odómetro Fin', 'm³', 'Total']}
                                 data={viewCorteData.despachos}
                                 isLoading={viewLoading}
                                 renderRow={(item) => (
@@ -598,6 +607,7 @@ const PozoCorte = () => {
                                         <td className="px-3 py-1 text-xs font-mono text-slate-600">{item.hora_salida || '—'}</td>
                                         <td className="px-3 py-1 text-xs font-mono text-slate-600">{item.odometro_inicial ?? '—'}</td>
                                         <td className="px-3 py-1 text-xs font-mono text-slate-600">{item.odometro_final ?? '—'}</td>
+                                        <td className="px-3 py-1 text-xs font-bold font-mono text-indigo-700">{item.metros_cubicos != null ? `${item.metros_cubicos} m³` : '—'}</td>
                                         <td className="px-3 py-1"><span className="text-xs font-bold font-mono text-emerald-600"><Money value={item.monto_total} /></span></td>
                                     </tr>
                                 )}

@@ -1,6 +1,35 @@
 const pool = require('../config/db');
 const pozoCuotaService = require('../services/pozoCuota.service');
+const pozoCorteTelegramService = require('../services/pozoCorteTelegram.service');
 const pozoCuotasController = require('./pozo/pozoCuotas.controller');
+const pozoReportController = require('./pozo/pozoReport.controller');
+
+const isCorteClosedForDate = async (companyId, branchId, fecha) => {
+    const fechaIso = pozoCuotaService.toIsoDate(fecha);
+    if (!fechaIso) return false;
+    const [rows] = await pool.query(
+        `SELECT id FROM pozo_cortes WHERE company_id = ? AND branch_id = ? AND fecha = ? AND estado = 'cerrado' LIMIT 1`,
+        [companyId, branchId, fechaIso]
+    );
+    return rows.length > 0;
+};
+
+const findDuplicateOdometerRange = async (companyId, branchId, odoIni, odoFin, excludeId = null) => {
+    if (odoIni == null || odoFin == null || odoFin <= odoIni) return null;
+    let sql = `
+        SELECT id, numero, DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha
+        FROM pozo_despachos
+        WHERE company_id = ? AND branch_id = ? AND odometro_inicial = ? AND odometro_final = ?
+    `;
+    const params = [companyId, branchId, odoIni, odoFin];
+    if (excludeId) {
+        sql += ' AND id != ?';
+        params.push(excludeId);
+    }
+    sql += ' ORDER BY fecha DESC, id DESC LIMIT 1';
+    const [rows] = await pool.query(sql, params);
+    return rows[0] || null;
+};
 
 const parseDecimal = (v) => {
     const n = parseFloat(v);
@@ -92,10 +121,39 @@ exports.deleteServicio = async (req, res) => {
 const selectDespachosBase = `
     SELECT d.*,
            COUNT(ds.id) as total_servicios,
-           COALESCE(SUM(ds.subtotal), 0) as monto_total
+           COALESCE(SUM(ds.subtotal), 0) as monto_total,
+           CASE WHEN d.odometro_inicial IS NOT NULL AND d.odometro_final IS NOT NULL
+                     AND d.odometro_final >= d.odometro_inicial
+                THEN (d.odometro_final - d.odometro_inicial)
+                ELSE NULL END as metros_cubicos,
+           EXISTS(
+               SELECT 1 FROM pozo_cortes pc
+               WHERE pc.company_id = d.company_id AND pc.branch_id = d.branch_id
+                 AND pc.fecha = d.fecha AND pc.estado = 'cerrado'
+           ) as corte_cerrado
     FROM pozo_despachos d
     LEFT JOIN pozo_despacho_servicios ds ON ds.despacho_id = d.id
 `;
+
+exports.getUltimoOdometro = async (req, res) => {
+    try {
+        const [rows] = await pool.query(
+            `SELECT odometro_final AS ultimo_odometro_final,
+                    DATE_FORMAT(fecha, '%Y-%m-%d') AS ultima_fecha,
+                    numero AS ultimo_numero
+             FROM pozo_despachos
+             WHERE company_id = ? AND branch_id = ?
+               AND odometro_final IS NOT NULL AND odometro_final > 0
+             ORDER BY fecha DESC, id DESC
+             LIMIT 1`,
+            [req.company_id, req.user.branch_id]
+        );
+        res.json(rows[0] || { ultimo_odometro_final: null, ultima_fecha: null, ultimo_numero: null });
+    } catch (error) {
+        console.error('Error getUltimoOdometro:', error);
+        res.status(500).json({ message: 'Error al obtener el último odómetro' });
+    }
+};
 
 exports.getDespachos = async (req, res) => {
     try {
@@ -166,8 +224,17 @@ exports.createDespacho = async (req, res) => {
         const { numero, fecha, encargado, cliente, placa, hora_entrada, hora_salida, odometro_inicial, odometro_final, servicios } = req.body;
         if (!fecha) return res.status(400).json({ message: 'La fecha es obligatoria' });
 
+        if (await isCorteClosedForDate(req.company_id, req.user.branch_id, fecha)) {
+            return res.status(400).json({
+                message: 'No se puede registrar un despacho en una fecha con corte cerrado. Reabra el corte primero.'
+            });
+        }
+
         const items = normalizeServicios(servicios);
         if (items.length === 0) return res.status(400).json({ message: 'Debe agregar al menos un servicio con cantidad y monto válidos' });
+
+        const odoIni = odometro_inicial != null && odometro_inicial !== '' ? parseInt(odometro_inicial) : null;
+        const odoFin = odometro_final != null && odometro_final !== '' ? parseInt(odometro_final) : null;
 
         await conn.beginTransaction();
 
@@ -179,8 +246,8 @@ exports.createDespacho = async (req, res) => {
                 String(numero || '').trim(), fecha,
                 String(encargado || '').trim(), String(cliente || '').trim(), String(placa || '').trim(),
                 hora_entrada || null, hora_salida || null,
-                odometro_inicial != null && odometro_inicial !== '' ? parseInt(odometro_inicial) : null,
-                odometro_final != null && odometro_final !== '' ? parseInt(odometro_final) : null,
+                odoIni,
+                odoFin,
             ]
         );
         const despachoId = result.insertId;
@@ -198,7 +265,16 @@ exports.createDespacho = async (req, res) => {
         } catch (alertErr) {
             console.error('Error evaluando cuota tras createDespacho:', alertErr);
         }
-        res.status(201).json({ id: despachoId, message: 'Despacho creado', quota_alert });
+
+        let duplicate_odometer_warning = null;
+        try {
+            const dup = await findDuplicateOdometerRange(req.company_id, req.user.branch_id, odoIni, odoFin, despachoId);
+            if (dup) {
+                duplicate_odometer_warning = `Lectura de odómetro (${odoIni} → ${odoFin}) coincide con el despacho #${dup.numero || dup.id} del ${dup.fecha}. Verifique que no esté duplicada.`;
+            }
+        } catch {}
+
+        res.status(201).json({ id: despachoId, message: 'Despacho creado', quota_alert, duplicate_odometer_warning });
     } catch (error) {
         await conn.rollback();
         console.error('Error createDespacho:', error);
@@ -216,13 +292,27 @@ exports.updateDespacho = async (req, res) => {
         if (!fecha) return res.status(400).json({ message: 'La fecha es obligatoria' });
 
         const [despachos] = await conn.query(
-            `SELECT id FROM pozo_despachos WHERE id = ? AND company_id = ? AND branch_id = ?`,
+            `SELECT id, DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha_actual FROM pozo_despachos WHERE id = ? AND company_id = ? AND branch_id = ?`,
             [id, req.company_id, req.user.branch_id]
         );
         if (despachos.length === 0) return res.status(404).json({ message: 'Despacho no encontrado' });
 
+        if (await isCorteClosedForDate(req.company_id, req.user.branch_id, despachos[0].fecha_actual)) {
+            return res.status(400).json({
+                message: 'El corte de la fecha original del despacho está cerrado y no puede editarse.'
+            });
+        }
+        if (await isCorteClosedForDate(req.company_id, req.user.branch_id, fecha)) {
+            return res.status(400).json({
+                message: 'No se puede mover ni guardar el despacho en una fecha con corte cerrado.'
+            });
+        }
+
         const items = normalizeServicios(servicios);
         if (items.length === 0) return res.status(400).json({ message: 'Debe agregar al menos un servicio con cantidad y monto válidos' });
+
+        const odoIni = odometro_inicial != null && odometro_inicial !== '' ? parseInt(odometro_inicial) : null;
+        const odoFin = odometro_final != null && odometro_final !== '' ? parseInt(odometro_final) : null;
 
         await conn.beginTransaction();
 
@@ -233,8 +323,8 @@ exports.updateDespacho = async (req, res) => {
                 String(numero || '').trim(), fecha,
                 String(encargado || '').trim(), String(cliente || '').trim(), String(placa || '').trim(),
                 hora_entrada || null, hora_salida || null,
-                odometro_inicial != null && odometro_inicial !== '' ? parseInt(odometro_inicial) : null,
-                odometro_final != null && odometro_final !== '' ? parseInt(odometro_final) : null,
+                odoIni,
+                odoFin,
                 id, req.company_id, req.user.branch_id,
             ]
         );
@@ -254,7 +344,16 @@ exports.updateDespacho = async (req, res) => {
         } catch (alertErr) {
             console.error('Error evaluando cuota tras updateDespacho:', alertErr);
         }
-        res.json({ message: 'Despacho actualizado', quota_alert });
+
+        let duplicate_odometer_warning = null;
+        try {
+            const dup = await findDuplicateOdometerRange(req.company_id, req.user.branch_id, odoIni, odoFin, id);
+            if (dup) {
+                duplicate_odometer_warning = `Lectura de odómetro (${odoIni} → ${odoFin}) coincide con el despacho #${dup.numero || dup.id} del ${dup.fecha}. Verifique que no esté duplicada.`;
+            }
+        } catch {}
+
+        res.json({ message: 'Despacho actualizado', quota_alert, duplicate_odometer_warning });
     } catch (error) {
         await conn.rollback();
         console.error('Error updateDespacho:', error);
@@ -267,6 +366,18 @@ exports.updateDespacho = async (req, res) => {
 exports.deleteDespacho = async (req, res) => {
     try {
         const { id } = req.params;
+        const [despachos] = await pool.query(
+            `SELECT id, DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha FROM pozo_despachos WHERE id = ? AND company_id = ? AND branch_id = ?`,
+            [id, req.company_id, req.user.branch_id]
+        );
+        if (despachos.length === 0) return res.status(404).json({ message: 'Despacho no encontrado' });
+
+        if (await isCorteClosedForDate(req.company_id, req.user.branch_id, despachos[0].fecha)) {
+            return res.status(400).json({
+                message: 'No se puede eliminar un despacho perteneciente a un corte cerrado. Reabra el corte primero.'
+            });
+        }
+
         const [result] = await pool.query(
             `DELETE FROM pozo_despachos WHERE id = ? AND company_id = ? AND branch_id = ?`,
             [id, req.company_id, req.user.branch_id]
@@ -362,6 +473,9 @@ exports.consultarCorte = async (req, res) => {
 
         const totalServicios = despachos.reduce((s, d) => s + (parseFloat(d.total_servicios) || 0), 0);
         const montoTotal = despachos.reduce((s, d) => s + (parseFloat(d.monto_total) || 0), 0);
+        const consumoM3 = pozoCuotaService.round2(
+            despachos.reduce((s, d) => s + (d.metros_cubicos != null ? (parseFloat(d.metros_cubicos) || 0) : 0), 0)
+        );
 
         let corte = null;
         let gastos = [];
@@ -383,6 +497,7 @@ exports.consultarCorte = async (req, res) => {
             despachos,
             odometro_inicial: odometroRows[0]?.odometro_inicial ?? null,
             odometro_final: odometroRows[0]?.odometro_final ?? null,
+            consumo_m3: consumoM3,
             total_despachos: odometroRows[0]?.total_despachos ?? despachos.length,
             total_servicios: totalServicios,
             monto_total: montoTotal,
@@ -428,7 +543,8 @@ exports.saveCorte = async (req, res) => {
         );
 
         let corteId;
-        if (cortes.length > 0) {
+        const isUpdate = cortes.length > 0;
+        if (isUpdate) {
             if (cortes[0].estado === 'cerrado') {
                 await conn.rollback();
                 return res.status(400).json({ message: 'El corte está cerrado y no puede editarse' });
@@ -455,6 +571,17 @@ exports.saveCorte = async (req, res) => {
         }
 
         await conn.commit();
+        const companyId = req.company_id;
+        const branchId = req.user.branch_id;
+        setImmediate(() => {
+            pozoCorteTelegramService.notifyCorteTelegram({
+                companyId,
+                branchId,
+                corteId,
+                fecha,
+                evento: isUpdate ? 'actualizado' : 'creado',
+            });
+        });
         res.json({ id: corteId, message: 'Corte guardado' });
     } catch (error) {
         await conn.rollback();
@@ -492,7 +619,7 @@ exports.closeCorte = async (req, res) => {
     try {
         const { id } = req.params;
         const [cortes] = await pool.query(
-            `SELECT estado FROM pozo_cortes WHERE id = ? AND company_id = ? AND branch_id = ?`,
+            `SELECT estado, DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha FROM pozo_cortes WHERE id = ? AND company_id = ? AND branch_id = ?`,
             [id, req.company_id, req.user.branch_id]
         );
         if (cortes.length === 0) return res.status(404).json({ message: 'Corte no encontrado' });
@@ -502,6 +629,18 @@ exports.closeCorte = async (req, res) => {
             `UPDATE pozo_cortes SET estado = 'cerrado' WHERE id = ?`,
             [id]
         );
+        const companyId = req.company_id;
+        const branchId = req.user.branch_id;
+        const fechaCorte = cortes[0].fecha;
+        setImmediate(() => {
+            pozoCorteTelegramService.notifyCorteTelegram({
+                companyId,
+                branchId,
+                corteId: id,
+                fecha: fechaCorte,
+                evento: 'cerrado',
+            });
+        });
         res.json({ message: 'Corte cerrado' });
     } catch (error) {
         console.error('Error closeCorte:', error);
@@ -534,6 +673,7 @@ exports.reopenCorte = async (req, res) => {
 
 exports.getPendienteEntregas = async (req, res) => {
     try {
+        const todaySv = pozoCuotaService.getElSalvadorToday();
         const [estimadoRows] = await pool.query(
             `SELECT
                 COALESCE(SUM(
@@ -545,8 +685,8 @@ exports.getPendienteEntregas = async (req, res) => {
                                 FROM pozo_corte_gastos g WHERE g.corte_id = c.id), 0)
                 ), 0) as total_estimado
              FROM pozo_cortes c
-             WHERE c.company_id = ? AND c.branch_id = ? AND c.fecha <= CURDATE()`,
-            [req.company_id, req.user.branch_id]
+             WHERE c.company_id = ? AND c.branch_id = ? AND c.fecha <= ?`,
+            [req.company_id, req.user.branch_id, todaySv]
         );
         const [entregadoRows] = await pool.query(
             `SELECT COALESCE(SUM(monto), 0) as total_entregado
@@ -681,4 +821,4 @@ exports.deleteEntregaEfectivo = async (req, res) => {
     }
 };
 
-Object.assign(exports, pozoCuotasController);
+Object.assign(exports, pozoCuotasController, pozoReportController);

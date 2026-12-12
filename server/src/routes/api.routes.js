@@ -1205,40 +1205,42 @@ router.get('/gas-station/coupon-liquidations/:id/pdf', gasCouponLiquidationContr
 router.get('/gas-station/coupon-liquidations/:id/excel', gasCouponLiquidationController.exportExcel);
 
 // Control de Pozo - Servicios
-router.get('/pozo/servicios', pozoController.getServicios);
-router.post('/pozo/servicios', validate(pozoServicioSchema), pozoController.createServicio);
-router.put('/pozo/servicios/:id', validate(pozoServicioUpdateSchema), pozoController.updateServicio);
-router.delete('/pozo/servicios/:id', pozoController.deleteServicio);
+router.get('/pozo/servicios', checkPermission(['manage_pozo_servicios', 'manage_pozo_despachos', 'manage_pozo_corte']), pozoController.getServicios);
+router.post('/pozo/servicios', checkPermission('manage_pozo_servicios'), validate(pozoServicioSchema), pozoController.createServicio);
+router.put('/pozo/servicios/:id', checkPermission('manage_pozo_servicios'), validate(pozoServicioUpdateSchema), pozoController.updateServicio);
+router.delete('/pozo/servicios/:id', checkPermission('manage_pozo_servicios'), pozoController.deleteServicio);
 
 // Control de Pozo - Despachos
-router.get('/pozo/despachos', pozoController.getDespachos);
-router.get('/pozo/despachos/:id', pozoController.getDespacho);
-router.post('/pozo/despachos', validate(pozoDespachoSchema), pozoController.createDespacho);
-router.put('/pozo/despachos/:id', validate(pozoDespachoUpdateSchema), pozoController.updateDespacho);
-router.delete('/pozo/despachos/:id', pozoController.deleteDespacho);
+router.get('/pozo/despachos/ultimo-odometro', checkPermission(['manage_pozo_despachos', 'manage_pozo_corte']), pozoController.getUltimoOdometro);
+router.get('/pozo/despachos', checkPermission(['manage_pozo_despachos', 'manage_pozo_corte']), pozoController.getDespachos);
+router.get('/pozo/despachos/:id', checkPermission(['manage_pozo_despachos', 'manage_pozo_corte']), pozoController.getDespacho);
+router.post('/pozo/despachos', checkPermission('manage_pozo_despachos'), validate(pozoDespachoSchema), pozoController.createDespacho);
+router.put('/pozo/despachos/:id', checkPermission('manage_pozo_despachos'), validate(pozoDespachoUpdateSchema), pozoController.updateDespacho);
+router.delete('/pozo/despachos/:id', checkPermission('manage_pozo_despachos'), pozoController.deleteDespacho);
 
 // Control de Pozo - Cortes
-router.get('/pozo/cortes', pozoController.getCortes);
-router.get('/pozo/cortes/consultar', pozoController.consultarCorte);
-router.post('/pozo/cortes', validate(pozoCorteSchema), pozoController.saveCorte);
-router.get('/pozo/cortes/:id', pozoController.getCorte);
-router.delete('/pozo/cortes/:id', pozoController.deleteCorte);
-router.post('/pozo/cortes/:id/close', pozoController.closeCorte);
+router.get('/pozo/cortes', checkPermission('manage_pozo_corte'), pozoController.getCortes);
+router.get('/pozo/cortes/consultar', checkPermission('manage_pozo_corte'), pozoController.consultarCorte);
+router.post('/pozo/cortes', checkPermission('manage_pozo_corte'), validate(pozoCorteSchema), pozoController.saveCorte);
+router.get('/pozo/cortes/:id', checkPermission('manage_pozo_corte'), pozoController.getCorte);
+router.delete('/pozo/cortes/:id', checkPermission('manage_pozo_corte'), pozoController.deleteCorte);
+router.post('/pozo/cortes/:id/close', checkPermission('manage_pozo_corte'), pozoController.closeCorte);
 router.post('/pozo/cortes/:id/reopen', checkPermission('close_pozo_cortes'), pozoController.reopenCorte);
-router.put('/pozo/cortes/:id/odometro-final', validate(pozoCorteOdometroSchema), pozoController.updateCorteOdometroFinal);
+router.put('/pozo/cortes/:id/odometro-final', checkPermission('manage_pozo_corte'), validate(pozoCorteOdometroSchema), pozoController.updateCorteOdometroFinal);
 
-router.get('/pozo/entregas-efectivo', pozoController.getEntregasEfectivo);
-router.get('/pozo/entregas-efectivo/pendiente', pozoController.getPendienteEntregas);
-router.post('/pozo/entregas-efectivo', validate(pozoEntregaEfectivoSchema), pozoController.createEntregaEfectivo);
-router.put('/pozo/entregas-efectivo/:id', validate(pozoEntregaEfectivoUpdateSchema), pozoController.updateEntregaEfectivo);
-router.delete('/pozo/entregas-efectivo/:id', pozoController.deleteEntregaEfectivo);
+router.get('/pozo/entregas-efectivo', checkPermission('manage_pozo_entregas_efectivo'), pozoController.getEntregasEfectivo);
+router.get('/pozo/entregas-efectivo/pendiente', checkPermission('manage_pozo_entregas_efectivo'), pozoController.getPendienteEntregas);
+router.post('/pozo/entregas-efectivo', checkPermission('manage_pozo_entregas_efectivo'), validate(pozoEntregaEfectivoSchema), pozoController.createEntregaEfectivo);
+router.put('/pozo/entregas-efectivo/:id', checkPermission('manage_pozo_entregas_efectivo'), validate(pozoEntregaEfectivoUpdateSchema), pozoController.updateEntregaEfectivo);
+router.delete('/pozo/entregas-efectivo/:id', checkPermission('manage_pozo_entregas_efectivo'), pozoController.deleteEntregaEfectivo);
 
-// Control de Pozo - Cuotas Anuales (m³)
+// Control de Pozo - Cuotas Anuales (m³) y Reporte PDF/Excel
 router.get('/pozo/cuotas/resumen', pozoController.getCuotaResumen);
 router.get('/pozo/cuotas', pozoController.getCuotas);
 router.post('/pozo/cuotas', checkPermission(['manage_pozo_cuotas', 'manage_pozo_corte', 'manage_pozo_despachos']), validate(pozoCuotaSchema), pozoController.createCuota);
 router.put('/pozo/cuotas/:id', checkPermission(['manage_pozo_cuotas', 'manage_pozo_corte', 'manage_pozo_despachos']), validate(pozoCuotaUpdateSchema), pozoController.updateCuota);
 router.delete('/pozo/cuotas/:id', checkPermission(['manage_pozo_cuotas']), pozoController.deleteCuota);
+router.get('/pozo/reporte', checkPermission(['view_pozo_report', 'manage_pozo_corte', 'manage_pozo_cuotas']), pozoController.getPozoReport);
 
 // RRHH - AFPs
 router.get('/rh/afps', rhAfpController.getAfps);

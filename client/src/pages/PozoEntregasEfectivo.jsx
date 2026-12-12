@@ -9,7 +9,7 @@ import { toast } from 'sonner';
 import { useConfirm } from '../context/ConfirmContext';
 import { useAuth } from '../context/AuthContext';
 import Money, { MoneyInput } from '../components/ui/Money';
-import { getTodayString } from '../utils/dateUtils';
+import { formatDate, getTodayString } from '../utils/dateUtils';
 
 const today = () => getTodayString();
 
@@ -36,7 +36,7 @@ const PozoEntregasEfectivo = () => {
     }, [searchTerm]);
 
     const { data, isLoading } = useQuery({
-        queryKey: ['pozo-entregas-efectivo', debouncedSearch, page],
+        queryKey: ['pozo-entregas-efectivo', user?.company_id, user?.branch_id, debouncedSearch, page],
         queryFn: async () => (await axios.get('/api/pozo/entregas-efectivo', {
             params: { search: debouncedSearch || undefined, page, limit: 15 }
         })).data
@@ -47,7 +47,7 @@ const PozoEntregasEfectivo = () => {
     const totalPages = data?.totalPages || 0;
 
     const { data: pendienteData, isLoading: pendienteLoading } = useQuery({
-        queryKey: ['pozo-entregas-pendiente'],
+        queryKey: ['pozo-entregas-pendiente', user?.company_id, user?.branch_id],
         queryFn: async () => (await axios.get('/api/pozo/entregas-efectivo/pendiente')).data,
         enabled: isModalOpen,
     });
@@ -70,6 +70,7 @@ const PozoEntregasEfectivo = () => {
         mutationFn: (id) => axios.delete(`/api/pozo/entregas-efectivo/${id}`),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['pozo-entregas-efectivo'] });
+            queryClient.invalidateQueries({ queryKey: ['pozo-entregas-pendiente'] });
             toast.success('Entrega eliminada');
         },
         onError: (error) => toast.error(error.response?.data?.message || 'Error al eliminar')
@@ -116,11 +117,6 @@ const PozoEntregasEfectivo = () => {
             fecha,
             monto,
         });
-    };
-
-    const fmtDate = (v) => {
-        if (!v) return '—';
-        return new Date(v).toLocaleDateString('es-SV', { day: '2-digit', month: '2-digit', year: 'numeric' });
     };
 
     const fieldCls = "w-full px-3 py-2 bg-white border border-slate-200 rounded-lg outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 transition-all text-sm";
@@ -173,7 +169,7 @@ const PozoEntregasEfectivo = () => {
                                 </div>
                             </td>
                             <td className="px-3 py-1 text-xs text-slate-600">{item.persona_recibe || '—'}</td>
-                            <td className="px-3 py-1 text-xs text-slate-600">{fmtDate(item.fecha)}</td>
+                            <td className="px-3 py-1 text-xs text-slate-600">{formatDate(item.fecha)}</td>
                             <td className="px-3 py-1">
                                 <span className="text-xs font-bold font-mono text-emerald-600"><Money value={item.monto} /></span>
                             </td>

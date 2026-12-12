@@ -44,6 +44,7 @@ export const STATIC_ROUTE_META = {
     '/pozo/corte': { label: 'Corte de Pozo', icon: 'Calculator' },
     '/pozo/entregas-efectivo': { label: 'Entregas Efectivo Pozo', icon: 'Wallet' },
     '/pozo/cuotas': { label: 'Cuota Anual m³', icon: 'Gauge' },
+    '/pozo/reporte': { label: 'Reporte de Pozo', icon: 'FileText' },
 };
 
 const RH_REPORT_LABELS = {

@@ -5,14 +5,14 @@ import Modal from '../components/ui/Modal';
 import Pagination from '../components/ui/Pagination';
 import Table from '../components/ui/Table';
 import SearchableSelect from '../components/ui/SearchableSelect';
-import { Truck, Plus, Trash2, Search, Save, X, Loader2, Eye, Edit3, AlertTriangle } from 'lucide-react';
+import { Truck, Plus, Trash2, Search, Save, X, Loader2, Eye, Edit3, AlertTriangle, Lock } from 'lucide-react';
 import { toast } from 'sonner';
 import { useDirtyTracker } from '../hooks/useDirtyTracker';
 import { useAuth } from '../context/AuthContext';
 import { useConfirm } from '../context/ConfirmContext';
 import Money, { MoneyInput } from '../components/ui/Money';
 import { PozoQuotaBanner } from '../components/pozo';
-import { getTodayString } from '../utils/dateUtils';
+import { formatDate, getTodayString } from '../utils/dateUtils';
 
 const today = () => getTodayString();
 
@@ -60,7 +60,7 @@ const PozoDespachos = () => {
     }, [listSearch]);
 
     const { data: listData, isLoading: listLoading } = useQuery({
-        queryKey: ['pozo-despachos', debouncedSearch, listPage],
+        queryKey: ['pozo-despachos', user?.company_id, user?.branch_id, debouncedSearch, listPage],
         queryFn: async () => (await axios.get('/api/pozo/despachos', {
             params: { page: listPage, limit: 15, search: debouncedSearch || undefined }
         })).data
@@ -71,7 +71,7 @@ const PozoDespachos = () => {
     const totalDespachoPages = listData?.totalPages || 0;
 
     const { data: serviciosCatalogo = [] } = useQuery({
-        queryKey: ['pozo-servicios-all'],
+        queryKey: ['pozo-servicios-all', user?.company_id, user?.branch_id],
         queryFn: async () => (await axios.get('/api/pozo/servicios', { params: { limit: 5000 } })).data?.data || []
     });
 
@@ -81,6 +81,18 @@ const PozoDespachos = () => {
         enabled: !!editId && showFormModal,
         staleTime: 0,
     });
+
+    const { data: ultimoOdoData } = useQuery({
+        queryKey: ['pozo-ultimo-odometro', user?.company_id, user?.branch_id],
+        queryFn: async () => (await axios.get('/api/pozo/despachos/ultimo-odometro')).data,
+        enabled: showFormModal && !isEditing,
+    });
+
+    useEffect(() => {
+        if (showFormModal && !isEditing && ultimoOdoData?.ultimo_odometro_final != null && odometroInicial === '') {
+            setOdometroInicial(String(ultimoOdoData.ultimo_odometro_final));
+        }
+    }, [showFormModal, isEditing, ultimoOdoData, odometroInicial]);
 
     const { data: modalQuotaSummary } = useQuery({
         queryKey: ['pozo-cuota-resumen', user?.company_id, user?.branch_id, fecha || 'today'],
@@ -116,8 +128,12 @@ const PozoDespachos = () => {
             queryClient.invalidateQueries({ queryKey: ['pozo-corte-consultar'] });
             queryClient.invalidateQueries({ queryKey: ['pozo-cuota-resumen'] });
             queryClient.invalidateQueries({ queryKey: ['pozo-cuotas'] });
+            queryClient.invalidateQueries({ queryKey: ['pozo-ultimo-odometro'] });
+            queryClient.invalidateQueries({ queryKey: ['pozo-entregas-pendiente'] });
             closeForm();
             toast.success('Despacho registrado exitosamente');
+            const dupWarn = res?.data?.duplicate_odometer_warning;
+            if (dupWarn) toast.warning(dupWarn, { duration: 7000 });
             const alert = res?.data?.quota_alert;
             if (alert?.level === 'exceeded') toast.error(alert.message, { duration: 8000 });
             else if (alert?.level === 'warning') toast.warning(alert.message, { duration: 7000 });
@@ -132,8 +148,12 @@ const PozoDespachos = () => {
             queryClient.invalidateQueries({ queryKey: ['pozo-corte-consultar'] });
             queryClient.invalidateQueries({ queryKey: ['pozo-cuota-resumen'] });
             queryClient.invalidateQueries({ queryKey: ['pozo-cuotas'] });
+            queryClient.invalidateQueries({ queryKey: ['pozo-ultimo-odometro'] });
+            queryClient.invalidateQueries({ queryKey: ['pozo-entregas-pendiente'] });
             closeForm();
             toast.success('Despacho actualizado exitosamente');
+            const dupWarn = res?.data?.duplicate_odometer_warning;
+            if (dupWarn) toast.warning(dupWarn, { duration: 7000 });
             const alert = res?.data?.quota_alert;
             if (alert?.level === 'exceeded') toast.error(alert.message, { duration: 8000 });
             else if (alert?.level === 'warning') toast.warning(alert.message, { duration: 7000 });
@@ -148,6 +168,8 @@ const PozoDespachos = () => {
             queryClient.invalidateQueries({ queryKey: ['pozo-corte-consultar'] });
             queryClient.invalidateQueries({ queryKey: ['pozo-cuota-resumen'] });
             queryClient.invalidateQueries({ queryKey: ['pozo-cuotas'] });
+            queryClient.invalidateQueries({ queryKey: ['pozo-ultimo-odometro'] });
+            queryClient.invalidateQueries({ queryKey: ['pozo-entregas-pendiente'] });
             toast.success('Despacho eliminado');
             if (showDetailModal) setShowDetailModal(false);
         },
@@ -331,11 +353,6 @@ const PozoDespachos = () => {
         setShowDetailModal(true);
     };
 
-    const fmtDate = (v) => {
-        if (!v) return '—';
-        return new Date(v).toLocaleDateString('es-SV', { day: '2-digit', month: '2-digit', year: 'numeric' });
-    };
-
     const inputCls = "w-full bg-white border border-slate-200 rounded-xl text-[13px] font-medium py-2 px-3 outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 transition-all";
     const labelCls = "text-[11px] font-bold text-slate-500 uppercase";
 
@@ -376,33 +393,64 @@ const PozoDespachos = () => {
 
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                 <Table
-                    headers={['Número', 'Fecha', 'Encargado', 'Cliente', 'Placa', 'Servicios', 'Total', 'Acciones']}
+                    headers={['Número', 'Fecha', 'Encargado', 'Cliente', 'Placa', 'm³', 'Servicios', 'Total', 'Acciones']}
                     data={despachos}
                     isLoading={listLoading}
-                    renderRow={(item) => (
-                        <tr key={item.id} className="hover:bg-slate-50 transition-colors border-b border-slate-100 last:border-0">
-                            <td className="px-3 py-1">
-                                <span className="text-xs font-bold font-mono text-indigo-600">{item.numero || '—'}</span>
-                            </td>
-                            <td className="px-3 py-1">
-                                <span className="text-xs font-medium text-slate-800">{fmtDate(item.fecha)}</span>
-                            </td>
-                            <td className="px-3 py-1 text-xs text-slate-600">{item.encargado || '—'}</td>
-                            <td className="px-3 py-1 text-xs text-slate-600">{item.cliente || '—'}</td>
-                            <td className="px-3 py-1 text-xs font-mono text-slate-600">{item.placa || '—'}</td>
-                            <td className="px-3 py-1">
-                                <span className="text-xs font-bold text-slate-800">{item.total_servicios || 0}</span>
-                            </td>
-                            <td className="px-3 py-1">
-                                <span className="text-xs font-bold font-mono text-emerald-600"><Money value={item.monto_total} /></span>
-                            </td>
-                            <td className="px-3 py-1 flex gap-1">
-                                <button onClick={() => handleViewDetail(item.id)} className="p-1 text-slate-600 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors" title="Ver detalle"><Eye size={15} /></button>
-                                <button onClick={() => openEditForm(item.id)} className="p-1 text-slate-600 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors" title="Editar"><Edit3 size={15} /></button>
-                                <button onClick={() => handleDelete(item.id)} className="p-1 text-slate-600 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors" title="Eliminar"><Trash2 size={15} /></button>
-                            </td>
-                        </tr>
-                    )}
+                    renderRow={(item) => {
+                        const isLocked = !!item.corte_cerrado;
+                        return (
+                            <tr key={item.id} className="hover:bg-slate-50 transition-colors border-b border-slate-100 last:border-0">
+                                <td className="px-3 py-1">
+                                    <span className="text-xs font-bold font-mono text-indigo-600">{item.numero || '—'}</span>
+                                </td>
+                                <td className="px-3 py-1">
+                                    <div className="flex items-center gap-1.5">
+                                        <span className="text-xs font-medium text-slate-800">{formatDate(item.fecha)}</span>
+                                        {isLocked && (
+                                            <span className="inline-flex items-center text-red-500" title="Fecha con corte cerrado">
+                                                <Lock size={11} />
+                                            </span>
+                                        )}
+                                    </div>
+                                </td>
+                                <td className="px-3 py-1 text-xs text-slate-600">{item.encargado || '—'}</td>
+                                <td className="px-3 py-1 text-xs text-slate-600">{item.cliente || '—'}</td>
+                                <td className="px-3 py-1 text-xs font-mono text-slate-600">{item.placa || '—'}</td>
+                                <td className="px-3 py-1">
+                                    {item.metros_cubicos != null ? (
+                                        <span className="text-xs font-bold font-mono text-indigo-700">{item.metros_cubicos} m³</span>
+                                    ) : (
+                                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700">Sin lectura</span>
+                                    )}
+                                </td>
+                                <td className="px-3 py-1">
+                                    <span className="text-xs font-bold text-slate-800">{item.total_servicios || 0}</span>
+                                </td>
+                                <td className="px-3 py-1">
+                                    <span className="text-xs font-bold font-mono text-emerald-600"><Money value={item.monto_total} /></span>
+                                </td>
+                                <td className="px-3 py-1 flex gap-1">
+                                    <button onClick={() => handleViewDetail(item.id)} className="p-1 text-slate-600 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors" title="Ver detalle"><Eye size={15} /></button>
+                                    <button
+                                        onClick={() => openEditForm(item.id)}
+                                        disabled={isLocked}
+                                        className="p-1 text-slate-600 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                                        title={isLocked ? 'Corte cerrado — reabra el corte para editar' : 'Editar'}
+                                    >
+                                        <Edit3 size={15} />
+                                    </button>
+                                    <button
+                                        onClick={() => handleDelete(item.id)}
+                                        disabled={isLocked}
+                                        className="p-1 text-slate-600 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                                        title={isLocked ? 'Corte cerrado — reabra el corte para eliminar' : 'Eliminar'}
+                                    >
+                                        <Trash2 size={15} />
+                                    </button>
+                                </td>
+                            </tr>
+                        );
+                    }}
                 />
                 {totalDespachoPages > 1 && (
                     <div className="px-2">
@@ -464,6 +512,11 @@ const PozoDespachos = () => {
                                 className={inputCls}
                                 onWheel={(e) => { e.preventDefault(); e.currentTarget.blur(); }}
                             />
+                            {!isEditing && ultimoOdoData?.ultimo_odometro_final != null && (
+                                <p className="text-[10px] text-slate-500 mt-0.5 font-mono">
+                                    Último fin: {ultimoOdoData.ultimo_odometro_final} ({formatDate(ultimoOdoData.ultima_fecha)})
+                                </p>
+                            )}
                         </div>
                         <div>
                             <label className={`${labelCls} block mb-1`}>Odómetro Final</label>
@@ -671,7 +724,7 @@ const PozoDespachos = () => {
                             </div>
                             <div>
                                 <span className="text-[10px] font-bold text-slate-500 uppercase block">Fecha</span>
-                                <span className="text-[13px] font-medium">{fmtDate(despachoDetail.fecha)}</span>
+                                <span className="text-[13px] font-medium">{formatDate(despachoDetail.fecha)}</span>
                             </div>
                             <div>
                                 <span className="text-[10px] font-bold text-slate-500 uppercase block">Encargado</span>
@@ -697,6 +750,9 @@ const PozoDespachos = () => {
                                 <span className="text-[10px] font-bold text-slate-500 uppercase block">Odómetro Ini / Fin</span>
                                 <span className="text-[13px] font-medium font-mono">
                                     {despachoDetail.odometro_inicial ?? '—'} / {despachoDetail.odometro_final ?? '—'}
+                                    {despachoDetail.metros_cubicos != null && (
+                                        <span className="ml-1.5 text-indigo-600 font-bold">({despachoDetail.metros_cubicos} m³)</span>
+                                    )}
                                 </span>
                             </div>
                         </div>
