@@ -36,20 +36,20 @@ const TIENDA_PISTA_TUTORIALS = [
             },
             {
                 title: 'Elegir cliente (F4), documento y agregar productos (F3 o lector)',
-                description: 'Arriba selecciona el cliente con la tecla F4 (o presiona la lupa para buscar por sucursal o vehículo/flota) y verifica el "TIPO DOCUMENTO". Luego escanea el código de barras en "SCAN...", presiona F3 o haz clic en la lupa para elegir productos del catálogo y ajustar cantidades.',
+                description: 'Arriba selecciona el cliente con la tecla F4 (la búsqueda muestra el NRC visible y prioriza coincidencias por relevancia/NIT) y verifica el "TIPO DOCUMENTO" (Factura 01 aplica el límite de identificación configurable por empresa). Luego escanea el código de barras en "SCAN..." (el sistema resuelve automáticamente ceros iniciales EAN-13 ↔ GTIN-14, dígito verificador GTIN/UPC-E, prefijos y guiones) o presiona F3 y Enter para agregar productos. Si necesitas cobrar envío o retención/percepción 1%, usa el ítem editable de transporte o los botones manuales de retención/percepción.',
                 image: 'pos-terminal.png',
                 annotations: [
-                    { n: 1, x: 20, y: 9.5, w: 38, h: 12.5, label: 'Selector de Cliente (F4), lupa de búsqueda, crear cliente rápido (+) y editar datos.' },
-                    { n: 2, x: 58.5, y: 10, w: 37.5, h: 16, label: 'Selector de Tipo de Documento DTE, sucursal de despacho (camión) y referencia DTE (F9).' },
-                    { n: 3, x: 20, y: 31, w: 55, h: 6.5, label: 'Barra rápida: Código de barras (SCAN), lupa (F3), nota opcional, cantidad y botón Agregar (+).' },
+                    { n: 1, x: 20, y: 9.5, w: 38, h: 12.5, label: 'Selector de Cliente (F4) con NRC visible, lupa de búsqueda, crear cliente rápido (+) y editar datos.' },
+                    { n: 2, x: 58.5, y: 10, w: 37.5, h: 16, label: 'Tipo de Documento DTE, ítem de transporte editable, sucursal de despacho y referencia DTE (F9).' },
+                    { n: 3, x: 20, y: 31, w: 55, h: 6.5, label: 'Barra rápida: SCAN (cruce EAN-13/GTIN-14 y UPC-E), lupa F3 (Enter para elegir), nota y cantidad.' },
                     { n: 4, x: 19.5, y: 38.2, w: 55.7, h: 15, label: 'Carrito editable: aumenta o disminuye cantidad (- / +), revisa descuentos o elimina líneas.' },
-                    { n: 5, x: 76.5, y: 29.5, w: 20.5, h: 48, label: 'Totales en tiempo real (Gravado, IVA 13%, FOVIAL/COTRANS, Retención) y botón "PAGAR (F10)".' }
+                    { n: 5, x: 76.5, y: 29.5, w: 20.5, h: 48, label: 'Totales en tiempo real, botones manuales de Retención/Percepción 1% (excluye combustible) y "PAGAR (F10)".' }
                 ],
-                tip: 'La tecla F3 abre el catálogo visual desde cualquier lugar de la pantalla y muestra únicamente los productos con precio configurado en tu sucursal.'
+                tip: 'F3 muestra productos activos con precio en tu sucursal (y si trabajas en Pantalla Dividida Alt+S, F3/F4/F10 actúan solo sobre el panel donde tienes el foco).'
             },
             {
                 title: 'Cobrar (F10), transmitir a Hacienda y verificar el estado en Historial',
-                description: 'Presiona F10 ("PAGAR (F10)") para elegir Contado (Efectivo, Tarjeta o Transferencia) o Crédito. Al confirmar, el sistema transmite el Documento Tributario Electrónico (DTE) al Ministerio de Hacienda, asigna su Número de Control e imprime el ticket. Puedes verificar su entrega en Ventas → Historial de Ventas.',
+                description: 'Presiona F10 ("PAGAR (F10)") para elegir Contado o Crédito; el terminal bloquea doble clic o envíos simultáneos para evitar ventas duplicadas y envía el DTE al Ministerio de Hacienda junto con la impresión automática de ticket. Revisa su código de generación y correo en Ventas → Historial de Ventas.',
                 image: 'sales-history.png',
                 annotations: [
                     { n: 1, x: 41, y: 40, w: 17, h: 10, label: 'Código de Generación (UUID) y Número de Control oficial asignado ante Hacienda.' },
@@ -84,8 +84,8 @@ const TIENDA_PISTA_TUTORIALS = [
         ],
         steps: [
             {
-                title: 'Filtrar documentos por fecha, cliente, número o estado en Hacienda',
-                description: 'En Ventas → Historial de Ventas usa el buscador por nombre de cliente, Código de Generación (UUID) o Número de Control. También puedes usar los botones rápidos ("Hoy", "Ayer", "Esta Semana", "Este Mes") y filtrar por Tipo de Documento o Estado MH (Aceptado, Rechazado, Anulado).',
+                title: 'Filtrar documentos por fecha, cliente, Notas de Crédito o estado en Hacienda',
+                description: 'En Ventas → Historial de Ventas usa el buscador por nombre de cliente, Código de Generación (UUID) o Número de Control. Utiliza los botones rápidos ("Hoy", "Ayer", "Esta Semana", "Este Mes"), filtra por Tipo de Documento (incluyendo filtro dedicado de Notas de Crédito 05 y su trazabilidad bidireccional contra la factura origen) y Estado MH.',
                 image: 'sales-history.png',
                 annotations: [
                     { n: 1, x: 64, y: 23, w: 23, h: 5, label: 'Atajos de fechas (Hoy, Ayer, Esta Semana, Este Mes) para filtrar con un clic.' },
@@ -107,7 +107,7 @@ const TIENDA_PISTA_TUTORIALS = [
             },
             {
                 title: 'Usar Diagnóstico IA y "Solventar / Corregir DTE" ante rechazos',
-                description: 'Si una venta aparece como "RECHAZADO", haz clic sobre la insignia roja o elige "Solventar / Corregir DTE" en el menú de acciones. El asistente te indicará el motivo exacto (por ejemplo Distrito faltante, DUI inválido o diferencia de centavos) para corregirlo y retransmitirlo en el momento.',
+                description: 'Si una venta o retransmisión aparece como "RECHAZADO", haz clic sobre la insignia roja o elige "Solventar / Corregir DTE" en el menú de acciones. El sistema preserva el error real exacto de Hacienda y su Diagnóstico IA te indica qué corregir (Distrito, DUI, precisión decimal de Notas de Crédito o número de control duplicado) antes de retransmitir.',
                 image: 'sales-history.png',
                 annotations: [
                     { n: 1, x: 73, y: 44, w: 9, h: 5, label: 'Insignia de Estado MH: si figura en rojo (Rechazado), haz clic para ver el diagnóstico.' },
@@ -128,8 +128,8 @@ const TIENDA_PISTA_TUTORIALS = [
         categoryLabel: 'Tienda y POS',
         requiredModule: 'sales',
         menuPath: 'Catálogos → Categorías / Productos',
-        title: 'Crear Productos, Categorías y Precios por Sucursal',
-        summary: 'Da de alta artículos o servicios, asigna códigos de barras para el escáner, define precios por sucursal, marca exención de IVA y organízalos en categorías.',
+        title: 'Crear Productos, Categorías, Estados y Etiquetas A4 por Sucursal',
+        summary: 'Da de alta artículos o servicios con códigos de barras principales y alias, controla productos Activos o Inactivos, define precios por sucursal e imprime etiquetas en hoja A4/PDF.',
         outcome: 'Tener tu catálogo de artículos bien clasificado y disponible para vender inmediatamente en el POS y en Compras.',
         duration: '4 min',
         modulePath: '/products',
@@ -152,20 +152,21 @@ const TIENDA_PISTA_TUTORIALS = [
                 tip: 'Una buena clasificación de categorías hace mucho más útiles los reportes de Ventas por Categoría y Rentabilidad de Tienda.'
             },
             {
-                title: 'Registrar el producto y habilitar sucursales con precio de venta',
-                description: 'Ve a Catálogos → Productos y haz clic en "+ Nuevo Producto". Ingresa Código interno, Código de barras (para lector POS), Nombre, Categoría y Unidad de medida. Indica si es Exento de IVA o Combustible, escribe el precio de venta (IVA incluido) y marca las sucursales donde estará habilitado.',
+                title: 'Registrar producto, códigos alternativos, estado Activo/Inactivo y etiquetas A4',
+                description: 'Ve a Catálogos → Productos y haz clic en "+ Nuevo Producto". Ingresa Código interno, Código de barras principal (y alias adicionales si el mismo producto trae varios códigos), Nombre, Categoría y precio por sucursal (IVA incluido). En el listado principal puedes filtrar por "Todos los estados / Activos / Inactivos": los productos desactivados muestran un badge rojo "Inactivo" y un acceso rápido en la ventana Editar → pestaña Inventario para reactivarlos. Con "Imprimir Etiquetas" generas viñetas por lotes en hoja A4 o PDF.',
                 image: 'products-list.png',
                 annotations: [
-                    { n: 1, x: 84, y: 12, w: 14, h: 6, label: 'Botón "+ Nuevo Producto" para abrir la ficha completa de creación.' },
-                    { n: 2, x: 55, y: 12, w: 28, h: 6, label: 'Accesos rápidos: "Rentabilidad y Precios" e "Imprimir Etiquetas" de código de barras.' },
-                    { n: 3, x: 21, y: 18, w: 43, h: 5, label: 'Buscador por código o nombre y filtro desplegable por Categoría.' },
-                    { n: 4, x: 86, y: 28, w: 8, h: 5, label: 'Acciones por producto: Imprimir etiqueta, Editar ficha o Desactivar.' }
+                    { n: 1, x: 85.5, y: 11.6, w: 11.3, h: 3.6, label: 'Botón "Nuevo Producto" para abrir la ficha completa de creación y sucursales.' },
+                    { n: 2, x: 58.7, y: 11.5, w: 26.3, h: 3.9, label: 'Accesos "Rentabilidad y Precios" e "Imprimir Etiquetas" (lotes múltiples en hoja A4 y PDF).' },
+                    { n: 3, x: 44.1, y: 17.3, w: 23.2, h: 3.6, label: 'Filtros combinables por Categoría y Estado ("Todos los estados / Activos / Inactivos").' },
+                    { n: 4, x: 86.9, y: 26.6, w: 5.5, h: 3.6, label: 'Acciones por producto: Imprimir etiqueta, Editar (muestra alerta si está Inactivo) o Desactivar.' }
                 ],
-                tip: 'No olvides marcar la casilla de cada sucursal donde se venderá el producto; si queda desmarcada, el POS de esa sucursal no lo mostrará.'
+                tip: 'Si un producto no aparece en el POS, filtra por "Inactivos" en esta pantalla o verifica en Editar → Disponibilidad que tenga marcada su sucursal y caja POS.'
             }
         ],
         troubleshooting: [
-            { issue: 'El sistema indica que el código de barras ya existe', fix: 'Busca ese código en Catálogos → Productos para editar el producto existente y actualizar su precio o activar la sucursal faltante.' },
+            { issue: 'Creé o edité un producto pero al buscarlo o escanearlo en el POS no sale', fix: 'En Catálogos → Productos revisa que no tenga el badge rojo "Inactivo" (reactívalo en Editar → Inventario) y confirma en Editar → Disponibilidad que esté marcado para esa sucursal y POS.' },
+            { issue: 'El sistema indica que el código de barras ya existe', fix: 'Busca ese código en Catálogos → Productos para editar el producto existente y actualizar su precio, códigos alias o activar la sucursal faltante.' },
             { issue: 'El producto sale con precio $0.00 en la tabla', fix: 'Edita el producto, ve a la sección de precios por sucursal e ingresa su precio de venta con IVA incluido.' }
         ]
     },

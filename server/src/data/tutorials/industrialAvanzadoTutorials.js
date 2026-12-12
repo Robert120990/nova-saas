@@ -24,8 +24,8 @@ const INDUSTRIAL_AVANZADO_TUTORIALS = [
         ],
         steps: [
             {
-                title: 'Auditar la Cadena Completa en Trazabilidad de Lotes e Inspección Forense',
-                description: 'En Huevo Industrial → Trazabilidad 360° busca por lote proveedor, lote juliano, lote comercial, producto o cliente. Usa los filtros por etapa ("Todos", "Materia Prima", "En Producción", "Inventario Final", "Con Alertas") y presiona el ícono de Lupa en cualquier fila para abrir la Inspección Forense 360°.',
+                title: 'Auditar Trazabilidad 360°, Lotes de Materia Prima y Reporte PRO-002 (PDF / Excel)',
+                description: 'En Huevo Industrial → Trazabilidad 360° busca por lote proveedor, lote juliano, lote comercial, producto o cliente. Usa los filtros por etapa ("Todos", "Materia Prima", "En Producción", "Inventario Final", "Con Alertas"), presiona la Lupa para la Inspección Forense 360° por lote de materia prima o genera el reporte oficial PRO-002 en PDF y Excel.',
                 image: 'egg-trazabilidad.png',
                 annotations: [
                     { n: 1, x: 51.3, y: 15.5, w: 48.7, h: 3.2, label: '4 sub-módulos integrados: Trazabilidad de Lotes, Control de Calidad (LAB-004), Normas COA y Sólidos HE+.' },
@@ -149,8 +149,8 @@ const INDUSTRIAL_AVANZADO_TUTORIALS = [
         ],
         steps: [
             {
-                title: 'Cargar Parámetros Reales de Planta y usar la Calculadora de Costeo',
-                description: 'Abre Huevo Industrial → Costeo por Libra & Simulador. Selecciona el rango de análisis arriba ("Mes Actual", "30 Días", "3 Meses", "Año Actual") para ver el "Costo Actual de Planta" y pulsa "Cargar Parámetros Reales al Simulador" para trasladar automáticamente tu costo por libra real, rendimientos y merma a la calculadora inferior.',
+                title: 'Motor Unificado de Costeo Real por Producción y Calculadora de Costos',
+                description: 'Abre Huevo Industrial → Costeo por Libra & Simulador. Selecciona el rango ("Mes Actual", "30 Días", "3 Meses", "Año Actual") para consultar el motor único de costeo real consolidado (materia prima, insumos de producción, empaque y absorción exacta de mermas con desglose de Costo Base, Impacto Merma y Costo Real/lb) y pulsa "Cargar Parámetros Reales al Simulador" para proyectar precios.',
                 image: 'egg-costeo.png',
                 annotations: [
                     { n: 1, x: 76.3, y: 15.6, w: 18.9, h: 3.9, label: 'Botones "Recalcular" con datos en vivo y "Guardar Escenario" actual.' },

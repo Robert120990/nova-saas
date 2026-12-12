@@ -190,7 +190,10 @@ const SCREENS_FASE2 = [
     { file: 'acc-retenciones.png', route: '/contabilidad/reportes/retenciones', companyId: 1, minWaitMs: 900, maxWaitMs: 14000 },
     { file: 'iva-ventas-ccf.png', route: '/iva/ventas-ccf', companyId: 1, minWaitMs: 900, maxWaitMs: 14000 },
     { file: 'iva-ventas-fac.png', route: '/iva/ventas-fac', companyId: 1, minWaitMs: 900, maxWaitMs: 14000 },
-    { file: 'iva-declaraciones.png', route: '/iva/declaraciones', companyId: 1, minWaitMs: 900, maxWaitMs: 14000 }
+    { file: 'iva-declaraciones.png', route: '/iva/declaraciones', companyId: 1, minWaitMs: 900, maxWaitMs: 14000 },
+    { file: 'cfg-tema.png', route: '/configuracion/tema', companyId: 1, minWaitMs: 900, maxWaitMs: 14000 },
+    { file: 'sales-comida-vista.png', route: '/ventas/comida-vista', companyId: 1, minWaitMs: 900, maxWaitMs: 14000 },
+    { file: 'pozo-reporte.png', route: '/pozo/reporte', companyId: 1, minWaitMs: 900, maxWaitMs: 14000 }
 ];
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));

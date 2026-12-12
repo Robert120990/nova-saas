@@ -11,7 +11,7 @@ const FINANZAS_CONTABILIDAD_TUTORIALS = [
         requiredModule: 'sales',
         menuPath: 'Cuentas por Cobrar → Consulta, Abonos y Reportes',
         title: 'Cuentas por Cobrar: Estados de Cuenta, Abonos y Saldos',
-        summary: 'Consulta la cartera pendiente por cliente, revisa antigüedad de saldos, anticipos y consumos Trupput, aplica abonos parciales o totales e imprime reportes de cobro.',
+        summary: 'Consulta la cartera pendiente por cliente (con vinculación automática entre créditos de cierre/vales y DTEs para evitar doble cobro), revisa antigüedad de saldos, anticipos y consumos Trupput, aplica abonos e imprime reportes configurables por sucursal.',
         outcome: 'Controlar exactamente cuánto debe cada cliente de crédito y registrar recibos de abono cuadrados contra sus facturas.',
         duration: '5 min',
         modulePath: '/cxc/estado-cuenta',
@@ -23,8 +23,8 @@ const FINANZAS_CONTABILIDAD_TUTORIALS = [
         ],
         steps: [
             {
-                title: 'Revisar el Estado de Cuenta integral del Cliente',
-                description: 'Entra a Cuentas por Cobrar → Consulta de Cliente. Elige la Sucursal y busca al cliente. Tienes 4 pestañas clave: "ESTADO DE CUENTA", "ANTIGÜEDAD DE SALDOS", "ANTICIPOS" y "TRUPPUT". Arriba a la derecha puedes exportar a Excel, PDF o enviárselo directo por correo.',
+                title: 'Revisar el Estado de Cuenta integral, vales de cierre y conciliación DTE',
+                description: 'Entra a Cuentas por Cobrar → Consulta de Cliente. Elige la Sucursal y busca al cliente. Tienes 4 pestañas clave: "ESTADO DE CUENTA", "ANTIGÜEDAD DE SALDOS", "ANTICIPOS" y "TRUPPUT". En gasolineras, los créditos/vales de cierre vinculados a su DTE se concilian automáticamente para ocultarse del saldo y evitar doble cobro, respetando el modo de origen CxC configurado por sucursal.',
                 image: 'cxc-statement.png',
                 annotations: [
                     { n: 1, x: 21.1, y: 24.5, w: 36.7, h: 4, label: 'Selector de Sucursal y campo de búsqueda del cliente de crédito.' },
@@ -160,8 +160,8 @@ const FINANZAS_CONTABILIDAD_TUTORIALS = [
                 tip: 'Antes de modificar un mes cerrado revisa tus numeraciones en Correlativos de Partidas (#35). Para contabilizar automáticamente Ventas, CxC, Turnos y Bancos consulta #41.'
             },
             {
-                title: 'Previsualizar Contabilización Automática desde Ventas y Compras',
-                description: 'En Contabilidad → Contabilizar → Ventas/Compras eliges "VENTAS" o "COMPRAS", seleccionas el período y pulsas "Calcular" para generar la propuesta contable. Si deseas conocer los 4 motores completos (CxC/CxP, Cierres de Turno y Bancos/Cheques), abre la guía #41.',
+                title: 'Previsualizar Contabilización Automática con búsqueda F3 y creación rápida de cuentas',
+                description: 'En Contabilidad → Contabilizar → Ventas/Compras eliges "VENTAS" o "COMPRAS", seleccionas el período y pulsas "Calcular" para generar la propuesta contable. Al editar cuentas puedes usar la búsqueda dinámica con F3 en desplegable amplio y crear cuentas contables al vuelo sin salir de la pantalla. Para CxC/CxP, Cierres de Turno y Bancos/Cheques, consulta la guía #41.',
                 image: 'accounting-generate.png',
                 annotations: [
                     { n: 1, x: 26.1, y: 23, w: 13.4, h: 4, label: 'Selector del flujo a contabilizar (Ventas / Compras).' },
@@ -240,8 +240,8 @@ const FINANZAS_CONTABILIDAD_TUTORIALS = [
                 tip: 'Revisa las 5 pestañas antes de cerrar F-07 para no omitir retenciones de tarjetas de crédito o percepciones del 1%.'
             },
             {
-                title: 'Revisar Anexo de IVA Ventas DTE y calcular Liquidación F-07',
-                description: 'En Libros de IVA → Anexo de IVA Ventas filtra por Tipo de DTE o Contribuyente y exporta el Excel listo para Hacienda. Luego en Libros de IVA → Liquidación IVA y Pago a Cuenta presiona "Actualizar Datos", verifica el remanente en "Ajustar Parámetros" y revisa los totales en "Formularios Hacienda".',
+                title: 'Revisar Anexo de IVA Ventas DTE, exportar CSV F-07 y calcular Liquidación',
+                description: 'En Libros de IVA → Anexo de IVA Ventas filtra por Tipo de DTE o Contribuyente y descarga el Excel oficial o los archivos CSV de Anexos F-07 listos para subir a la plataforma del Ministerio de Hacienda. Luego en Libros de IVA → Liquidación de IVA (F-07) presiona "Actualizar Datos", verifica el remanente en "Ajustar Parámetros" y revisa las casillas en "Formularios Hacienda".',
                 image: 'iva-anexos.png',
                 annotations: [
                     { n: 1, x: 76.6, y: 14.9, w: 18.6, h: 3.6, label: 'Botones "Exportar PDF" y "Exportar Excel" del Anexo de Ventas DTE.' },

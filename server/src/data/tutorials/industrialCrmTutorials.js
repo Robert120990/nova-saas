@@ -56,8 +56,8 @@ const INDUSTRIAL_CRM_TUTORIALS = [
                 tip: 'Cada tarima recibe un código único identificable para su traslado entre bodegas o envío directo a quebrado.'
             },
             {
-                title: 'Vincular Facturas y Dar de Baja Tarimas de Materia Prima',
-                description: 'En Huevo Industrial → Facturas y Baja de Tarimas selecciona las tarimas físicas en la pestaña "Lotes y Tarimas Disponibles" (puedes filtrar por Ubicación como Bodega Abajo o Bodega Arriba) y presiona "Vincular Factura / Dar de Baja" para respaldar su consumo o liquidación contra la factura de compra.',
+                title: 'Vincular Facturas, Dar de Baja Tarimas y Registrar Mermas de Huevo en Cáscara',
+                description: 'En Huevo Industrial → Facturas y Baja de Tarimas selecciona las tarimas disponibles en la pestaña "Lotes y Tarimas Disponibles" (filtrables por bodega). Puedes pulsar "Vincular Factura / Dar de Baja" contra compras o registrar mermas/daños con foto de evidencia y motivo; toda merma de huevo en cáscara se absorbe automáticamente en el motor de costeo real por producción y genera reportes dedicados.',
                 image: 'egg-baja-tarimas.png',
                 annotations: [
                     { n: 1, x: 73.2, y: 14.1, w: 22.2, h: 4.1, label: 'Botón "Actualizar" y acceso principal "Vincular Factura / Dar de Baja".' },
@@ -103,8 +103,8 @@ const INDUSTRIAL_CRM_TUTORIALS = [
                 tip: 'Si necesitas operar por contingencia sin registro CIP reciente, el rol Calidad cuenta con el permiso especial para autorizar una Excepción CIP.'
             },
             {
-                title: 'Crear Lotes de Quebrado, Pasteurizar y editar lotes controlados',
-                description: 'Regresa a la pestaña "Lotes de Producción". Pulsa "+ Iniciar Nueva Producción" para cargar tarimas al quebrado y "Pasteurizar" para iniciar el proceso térmico sobre lotes formulados. Al abrir el detalle de un lote puedes realizar cierres de pasteurización o ediciones autorizadas de lotes cerrados/reutilizables con bitácora de impacto.',
+                title: 'Crear Lotes de Quebrado, Registrar Insumos en Producción y Pasteurizar',
+                description: 'Regresa a la pestaña "Lotes de Producción". Pulsa "+ Iniciar Nueva Producción" para cargar tarimas al quebrado y registrar los insumos directos consumidos durante la producción (los cuales se integran de inmediato al costo real del lote), y "Pasteurizar" para iniciar el proceso térmico. Desde el detalle de un lote puedes cerrar pasteurización o realizar ediciones autorizadas con bitácora de impacto.',
                 image: 'egg-produccion.png',
                 annotations: [
                     { n: 1, x: 19.8, y: 26.2, w: 23.5, h: 4.5, label: 'Alternador entre "Lotes de Producción" y "Registros de Sanitización (CIP)".' },
@@ -160,8 +160,8 @@ const INDUSTRIAL_CRM_TUTORIALS = [
                 tip: 'Marca los pedidos con prioridad "Urgente" o "Alta" para que el planificador los priorice al armar los viajes del día.'
             },
             {
-                title: '2. Planificar Rutas, Asignar Lotes y Facturar en Bloque',
-                description: 'Pasa a la pestaña "2. Planificador de Rutas & Mapa". Elige una ruta en el selector o crea una con "+ Crear Nueva Ruta" asignando camión, motorista y pedidos; luego desde el detalle de la ruta asignas los lotes específicos y ejecutas la Facturación Automática de Ruta para emitir los DTEs en serie.',
+                title: '2. Planificar Rutas, Vender Huevo en Cáscara (Tarima/Caja/Cartón/Unidad) y Facturar',
+                description: 'Pasa a la pestaña "2. Planificador de Rutas & Mapa". Elige o crea una ruta con "+ Crear Nueva Ruta" asignando camión, motorista y pedidos; desde el detalle asignas lotes pasteurizados o huevo en cáscara vendido por tarima parcial, caja, cartón o unidad, y ejecutas la Facturación Automática de Ruta para emitir los DTEs en serie.',
                 image: 'egg-despachos-rutas.png',
                 annotations: [
                     { n: 1, x: 37.1, y: 32.8, w: 17.8, h: 3.6, label: 'Pestaña "2. Planificador de Rutas & Mapa" para organizar paradas y cargas.' },

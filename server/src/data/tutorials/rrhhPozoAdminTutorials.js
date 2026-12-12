@@ -11,8 +11,8 @@ const RRHH_POZO_ADMIN_TUTORIALS = [
         requiredModule: 'human_resources',
         menuPath: 'Recursos Humanos → Empleados, Contratos y Acciones',
         title: 'Expediente de Empleados, Contratos, Acciones y Marcador Digital',
-        summary: 'Administra el padrón laboral, genera contratos individuales listos para firma en PDF, documenta amonestaciones/acciones de personal y controla marcaciones biométricas.',
-        outcome: 'Centralizar la ficha del colaborador, emitir contratos legales y vincular su asistencia del reloj biométrico a planilla.',
+        summary: 'Administra el padrón laboral, programa descuentos por cuotas o permanentes (∞), genera contratos individuales en PDF, documenta acciones de personal y controla marcaciones biométricas.',
+        outcome: 'Centralizar la ficha y descuentos del colaborador, emitir contratos legales y vincular su asistencia del reloj biométrico a planilla.',
         duration: '5 min',
         modulePath: '/rh/empleados',
         roles: ['Contador', 'Operaciones', 'Produccion', 'Admin'],
@@ -23,8 +23,8 @@ const RRHH_POZO_ADMIN_TUTORIALS = [
         ],
         steps: [
             {
-                title: 'Crear y filtrar fichas en Empleados',
-                description: 'En Recursos Humanos → Empleados filtra por sucursal, departamento, cargo o estado (Activos/Inactivos) y busca por código, nombre o DUI. Presiona "Nuevo Empleado" para completar sus datos personales, cuenta bancaria, AFP/ISSS, salario base y fecha de ingreso.',
+                title: 'Crear fichas en Empleados y asignar Descuentos Programados o Permanentes (∞)',
+                description: 'En Recursos Humanos → Empleados filtra por sucursal, departamento, cargo o estado (Activos/Inactivos) y busca por código, nombre o DUI. Al crear o editar un trabajador puedes ir a la pestaña "Descuentos Programados" para asignar préstamos, embargos de Procuraduría o anticipos: al escribir "N° Cuotas" se sincronizan automáticamente las "Cuotas Restantes", puedes marcar "Descuento permanente (sin límite de cuotas)" para retenciones indefinidas (ej. PGR) y distinguir en la columna Estado entre Activo, Permanente (∞), Última cuota o Finalizado.',
                 image: 'rh-empleados.png',
                 annotations: [
                     { n: 1, x: 86.2, y: 11.6, w: 11.6, h: 3.6, label: 'Botón "Nuevo Empleado" para registrar una contratación en el padrón.' },
@@ -55,8 +55,8 @@ const RRHH_POZO_ADMIN_TUTORIALS = [
                 tip: 'Todas las acciones emitidas se pueden consultar consolidadas en Recursos Humanos → Reportes → Historial Acciones de Personal.'
             },
             {
-                title: 'Controlar asistencia y horas extras en Marcador Digital Biométrico',
-                description: 'Si la empresa tiene activo el módulo biométrico, entra a Recursos Humanos → Marcador Digital. Alterna entre las pestañas "Marcaciones del Reloj", "Inasistencias y Permisos" y "Cortes y Horas Extra", o usa "Marcación Manual" / "Reporte Asistencia" cuando requieras justificar una marca o exportar la quincena.',
+                title: 'Controlar asistencia, compensaciones y horas extras en Marcador Digital Biométrico',
+                description: 'Si la empresa tiene activo el módulo biométrico, entra a Recursos Humanos → Marcador Digital. Alterna entre "Marcaciones del Reloj", "Inasistencias y Permisos" y "Cortes y Horas Extra": el módulo soporta reglas de compensación semanal, redondeo a 0.5h, arrastre de horas pendientes, filtro por colaborador y exportación PDF/Excel con firmas en períodos congelados.',
                 image: 'rh-marcador.png',
                 annotations: [
                     { n: 1, x: 49.3, y: 13.9, w: 40, h: 9.2, label: 'Herramientas superiores: Nuevo Empleado, Reporte Asistencia, Configurar Reloj y Marcación Manual.' },
@@ -67,6 +67,7 @@ const RRHH_POZO_ADMIN_TUTORIALS = [
             }
         ],
         troubleshooting: [
+            { issue: 'Un descuento programado dejó de aparecer al generar una nueva planilla', fix: 'Entra a Empleados → Editar → Descuentos Programados y revisa la columna Estado: si dice "Finalizado" (0 cuotas restantes), edítalo para asignar las cuotas pendientes o márcalo como Permanente (∞).' },
             { issue: 'No encuentro a un empleado en Marcador Digital', fix: 'Confirma en "Configurar Reloj" o en su ficha de Empleados que tenga asignado su Código Biométrico / UID exacto.' },
             { issue: 'El PDF del contrato aparece con campos vacíos', fix: 'Edita primero al empleado en Recursos Humanos → Empleados y completa DUI, dirección y cargo antes de generar el contrato.' }
         ]
@@ -91,8 +92,8 @@ const RRHH_POZO_ADMIN_TUTORIALS = [
         ],
         steps: [
             {
-                title: 'Calcular, editar y cerrar una Planilla Quincenal',
-                description: 'En Recursos Humanos → Planillas presiona "+ Nueva Planilla" (o entra al aviso amarillo "Ver Planilla Abierta" si ya existe una en curso). Ajusta horas extras, comisiones o descuentos programados, verifica las columnas ISSS, AFP y RENTA y cuando esté aprobada pulsa "Cerrar Período" para bloquearla e imprimir boletas y planilla PDF.',
+                title: 'Calcular, importar corte biométrico, editar y cerrar una Planilla Quincenal',
+                description: 'En Recursos Humanos → Planillas presiona "+ Nueva Planilla" (o entra a "Ver Planilla Abierta"). Puedes importar directamente el corte de horas del Marcador Digital y ajustar hasta 31 días trabajados sin afectar períodos cerrados. Al pulsar "Cerrar Período", solo se rebaja 1 cuota a los descuentos no permanentes que sí tuvieron monto aplicado (> $0) en esa quincena, los permanentes (∞) nunca se agotan y el sistema muestra una alerta con los descuentos que completaron su última cuota.',
                 image: 'rh-planillas.png',
                 annotations: [
                     { n: 1, x: 86.3, y: 13.2, w: 10.4, h: 4.3, label: 'Botón "+ Nueva Planilla" para abrir un nuevo período quincenal.' },
@@ -113,8 +114,8 @@ const RRHH_POZO_ADMIN_TUTORIALS = [
                 tip: 'También dispones de módulos separados en el menú para Aguinaldos, Quincena 25, Liquidaciones y Honorarios.'
             },
             {
-                title: 'Generar Planilla ISSS, Planilla AFP, Renta y Constancias',
-                description: 'En Recursos Humanos → Reportes selecciona "Planilla de ISSS", "Planilla de AFP", "Informe Mensual de Renta", "Constancia de Sueldo" o "Carta de Renta". Elige Año, Mes y Quincena (o "Todo el Mes (Consolidado)") y haz clic en "GENERAR REPORTE".',
+                title: 'Generar Planilla ISSS, AFP, Renta y Constancias de Sueldo oficiales',
+                description: 'En Recursos Humanos → Reportes selecciona "Planilla de ISSS", "Planilla de AFP", "Informe Mensual de Renta", "Constancia de Sueldo" o "Carta de Renta". Las Constancias de Sueldo incluyen automáticamente el logo de la empresa, el nombre del contribuyente y el teléfono de contacto de Recursos Humanos. Elige Año, Mes y Quincena (o "Todo el Mes (Consolidado)") y haz clic en "GENERAR REPORTE".',
                 image: 'rh-reportes.png',
                 annotations: [
                     { n: 1, x: 23.5, y: 31, w: 13, h: 22, label: 'Filtros laterales: Año, Mes y alcance (Todo el Mes o Primera/Segunda Quincena).' },
@@ -134,17 +135,17 @@ const RRHH_POZO_ADMIN_TUTORIALS = [
         category: 'operaciones_admin',
         categoryLabel: 'Pozo, Seguridad y Soporte',
         requiredModule: 'pozo',
-        menuPath: 'Control de Pozo → Despachos, Corte y Entregas de Efectivo',
-        title: 'Control de Pozo: Despachos de Agua, Cortes y Entregas de Efectivo',
-        summary: 'Registra cada pipa o servicio despachado en pozo con placa y cliente, ejecuta el corte operativo comparando ventas y gastos, y controla entregas de efectivo.',
-        outcome: 'Tener trazabilidad total de despachos de pozo, gastos del día, cortes cerrados y efectivo entregado a gerencia o caja.',
-        duration: '4 min',
+        menuPath: 'Control de Pozo → Servicios, Despachos, Corte, Entregas y Reporte de Pozo',
+        title: 'Control de Pozo: Despachos, Cuota Anual m³, Cortes Telegram y Reporte',
+        summary: 'Registra pipas con volumen en m³ y autocompletado de odómetro, monitorea la cuota anual y alertas mensuales de consumo, cierra cortes con aviso automático por Telegram y emite el Reporte oficial PDF/Excel.',
+        outcome: 'Tener trazabilidad total de consumo en m³ contra la cuota anual autorizada, cortes blindados con notificación Telegram y reporte ejecutivo en PDF/Excel.',
+        duration: '5 min',
         modulePath: '/pozo/despachos',
         roles: ['Supervisor', 'Gerencia', 'Admin'],
-        requiredPermissions: ['manage_pozo_servicios', 'manage_pozo_despachos', 'manage_pozo_corte', 'manage_pozo_entregas_efectivo'],
+        requiredPermissions: ['manage_pozo_servicios', 'manage_pozo_despachos', 'manage_pozo_corte', 'manage_pozo_entregas_efectivo', 'view_pozo_report', 'manage_pozo_cuotas'],
         coverImage: 'pozo-despachos.png',
         prerequisites: [
-            'Tener definidos los tipos de servicio y precios en Control de Pozo → Servicios.'
+            'Tener definidos los tipos de servicio/tarifas en Control de Pozo → Servicios y la cuota anual autorizada en Configurar Cuota m³.'
         ],
         steps: [
             {
@@ -158,26 +159,26 @@ const RRHH_POZO_ADMIN_TUTORIALS = [
                 tip: 'Mantén los códigos cortos y claros para seleccionarlos rápidamente al registrar cada camión.'
             },
             {
-                title: 'Registrar Despachos diarios de Pozo',
-                description: 'En Control de Pozo → Despachos presiona "Nuevo Despacho". Indica la fecha, encargado del turno, cliente, número de placa del camión o pipa, selecciona los servicios prestados y guarda para generar el correlativo del despacho.',
+                title: 'Registrar Despachos diarios con odómetro automático y alerta de Cuota Anual m³',
+                description: 'En Control de Pozo → Despachos usa "Configurar Cuota m³" para definir el límite anual en metros cúbicos, su promedio mensual y porcentaje de alerta. Al pulsar "Nuevo Despacho", el campo odómetro inicial se autocompleta desde el último registro y el sistema advierte rangos duplicados, mostrando en tabla la columna M³ y el semáforo mensual de consumo.',
                 image: 'pozo-despachos.png',
                 annotations: [
-                    { n: 1, x: 86.3, y: 12.6, w: 11.5, h: 3.6, label: 'Botón "Nuevo Despacho" para registrar cada servicio realizado en pozo.' },
-                    { n: 2, x: 19.5, y: 19.3, w: 25.9, h: 3.4, label: 'Buscador por número de despacho, cliente, placa o encargado.' },
-                    { n: 3, x: 88, y: 28, w: 5.5, h: 4, label: 'Acciones por fila: Ver detalle completo, Editar o Eliminar (si no está en corte cerrado).' }
+                    { n: 1, x: 85.3, y: 12.6, w: 11.5, h: 3.6, label: 'Botón "Nuevo Despacho" con autocompletado de odómetro y detección de rangos duplicados.' },
+                    { n: 2, x: 85, y: 20.7, w: 10.9, h: 3.4, label: 'Botón "Configurar Cuota m³" para fijar el techo anual en m³ y umbral de alerta mensual.' },
+                    { n: 3, x: 63.6, y: 32.9, w: 28, h: 6, label: 'Columna M³ consumidos y candado protector cuando la fecha ya pertenece a un corte cerrado.' }
                 ],
-                tip: 'Anota siempre la placa exacta en cada despacho para facilitar consultas históricas por cliente transportista.'
+                tip: 'La tarjeta superior avisa en amarillo o rojo cuando el consumo acumulado del mes se acerca o supera la cuota mensual estimada en m³.'
             },
             {
-                title: 'Ejecutar y cerrar el Corte de Pozo',
-                description: 'Entra a Control de Pozo → Corte y pulsa "Nuevo Corte". Selecciona la fecha y encargado para consolidar los despachos realizados, añade gastos operativos del pozo si hubo, valida el total neto de ventas menos gastos y guarda/cierra el corte.',
+                title: 'Ejecutar el Corte de Pozo con blindaje y notificación automática por Telegram',
+                description: 'Entra a Control de Pozo → Corte y pulsa "Nuevo Corte". Consolida despachos, m³ consumidos y gastos operativos del pozo; al guardar o cerrar un corte, el sistema blinda los despachos de esa fecha para impedir modificaciones sin reapertura y envía un resumen automático por Telegram a los destinatarios configurados.',
                 image: 'pozo-corte.png',
                 annotations: [
-                    { n: 1, x: 88.2, y: 12.6, w: 9.7, h: 3.6, label: 'Botón "Nuevo Corte" para consolidar ventas y gastos de pozo de una jornada.' },
-                    { n: 2, x: 19.6, y: 24.3, w: 78.1, h: 20, label: 'Historial de cortes mostrando Encargado, Estado, Total Ventas, Gastos y Total Neto.' },
-                    { n: 3, x: 87.8, y: 28, w: 5.5, h: 4, label: 'Acciones: Ver detalle del corte o Reabrir corte (si tienes permiso de supervisión).' }
+                    { n: 1, x: 87.1, y: 12.6, w: 9.7, h: 3.6, label: 'Botón "Nuevo Corte" con resumen de ventas, m³, gastos y envío automático a Telegram.' },
+                    { n: 2, x: 85, y: 20.7, w: 10.9, h: 3.4, label: 'Botón "Configurar Cuota m³" y barra de seguimiento anual de metros cúbicos.' },
+                    { n: 3, x: 86.6, y: 36.1, w: 5.5, h: 6, label: 'Acciones: Ver detalle del corte, Reabrir corte y bloqueo de eliminación en cortes cerrados.' }
                 ],
-                tip: 'Los cortes cerrados protegen los despachos contra borrados accidentales; solo un usuario con permiso "Cerrar/Reabrir Cortes de Pozo" puede reabrirlos.'
+                tip: 'Configura los destinatarios en Notificaciones → Configuración (evento "Corte de Pozo Guardado") para recibir cada cierre al instante en Telegram.'
             },
             {
                 title: 'Registrar Entregas de Efectivo del Pozo',
@@ -188,10 +189,22 @@ const RRHH_POZO_ADMIN_TUTORIALS = [
                     { n: 2, x: 19.6, y: 24.3, w: 78.1, h: 11, label: 'Registro histórico con Persona Entrega, Persona Recibe, Fecha, Monto y acciones.' }
                 ],
                 tip: 'Usa el buscador superior para verificar entregas pendientes o cruzar el efectivo recibido contra el último corte cerrado.'
+            },
+            {
+                title: 'Emitir el Reporte Oficial de Control de Pozo (PDF y Excel multi-hoja)',
+                description: 'Entra a Control de Pozo → Reporte de Pozo. Elige el rango de fechas o los atajos ("Mes Actual", "Mes Anterior", "Año Actual") y pulsa "GENERAR REPORTE" para obtener la vista previa PDF oficial (despachos, cortes, m³ y cuota anual) o exporta a Excel con hojas separadas de Resumen, Despachos, Cortes y Entregas.',
+                image: 'pozo-reporte.png',
+                annotations: [
+                    { n: 1, x: 22, y: 49.1, w: 12.7, h: 11, label: 'Atajos rápidos de período ("Mes Actual", "Mes Anterior", "Año Actual") y filtros.' },
+                    { n: 2, x: 22, y: 66.4, w: 12.7, h: 5.7, label: 'Botón "GENERAR REPORTE" para abrir PDF oficial y habilitar descarga a Excel multi-hoja.' },
+                    { n: 3, x: 40, y: 24, w: 54, h: 66, label: 'Visor interactivo del Reporte de Control de Pozo con botón Expandir.' }
+                ],
+                tip: 'El Excel generado incluye hojas independientes de resumen, despachos con m³, cortes y entregas de efectivo listas para auditoría.'
             }
         ],
         troubleshooting: [
-            { issue: 'No puedo editar o borrar un despacho de pozo', fix: 'El despacho ya pertenece a un corte cerrado; solicita a Gerencia o Supervisor reabrir temporalmente el corte correspondiente.' },
+            { issue: 'No puedo editar o borrar un despacho de pozo (ni crear otro en esa fecha)', fix: 'Esa fecha ya pertenece a un corte cerrado; solicita a Gerencia o Supervisor reabrir temporalmente el corte desde Control de Pozo → Corte.' },
+            { issue: 'No llega la notificación por Telegram al guardar o cerrar un corte de pozo', fix: 'Verifica en Notificaciones → Configuración que esté activo el evento "Corte de Pozo Guardado" con chat/usuario de Telegram asignado.' },
             { issue: 'No aparece ningún servicio al crear un despacho', fix: 'Registra primero los servicios y tarifas vigentes en Control de Pozo → Servicios.' }
         ]
     },
@@ -226,19 +239,19 @@ const RRHH_POZO_ADMIN_TUTORIALS = [
                 tip: 'Los usuarios en SIPE-WEB son globales: una misma persona puede entrar a varias empresas según sus asignaciones en Accesos de Usuario.'
             },
             {
-                title: 'Asignar Empresas, Sucursales y Rol en Accesos de Usuario',
-                description: 'Abre Seguridad → Accesos de Usuario. Pulsa "Asignar Acceso" para habilitarle una empresa, un rol específico y sus sucursales permitidas a un usuario; o usa "Clonar Accesos" para copiar rápidamente la misma configuración multiempresa de un compañero con puesto similar.',
+                title: 'Asignar Empresas, Sucursales y Rol con buscador en Accesos de Usuario',
+                description: 'Abre Seguridad → Accesos de Usuario. Utiliza el buscador interactivo de usuarios globales y pulsa "Asignar Acceso" para habilitarle una empresa, un rol específico y sus sucursales permitidas; o usa "Clonar Accesos" para copiar rápidamente la misma configuración multiempresa de un compañero con puesto similar.',
                 image: 'admin-user-access.png',
                 annotations: [
                     { n: 1, x: 74.4, y: 11.9, w: 22.4, h: 4.8, label: 'Botones "Clonar Accesos" (copiar matriz de otro usuario) y "Asignar Acceso".' },
-                    { n: 2, x: 24.3, y: 24.3, w: 70, h: 2.5, label: 'Filtros globales por usuario, empresa asignada o rol para auditar accesos.' },
+                    { n: 2, x: 24.3, y: 24.3, w: 70, h: 2.5, label: 'Buscador interactivo global de usuarios y filtros por empresa asignada o rol.' },
                     { n: 3, x: 91.5, y: 38.6, w: 4.5, h: 3.2, label: 'Editar las sucursales/rol de esa empresa o revocar el acceso en el basurero.' }
                 ],
                 tip: 'Un mismo usuario puede tener rol "Contador" en una empresa y "Supervisor" en otra según su asignación individual.'
             },
             {
-                title: 'Personalizar permisos y ocultación de montos en Roles',
-                description: 'En Seguridad → Roles elige un rol de la lista izquierda (o crea uno nuevo), define su Dashboard predeterminado y marca o desmarca por módulo las opciones normales, reportes y permisos especiales (por ejemplo "Ver Montos en el Sistema" si deseas ocultar dinero a bodegueros). Al final pulsa "Guardar".',
+                title: 'Personalizar permisos granulares, clonar roles y ocultación de montos',
+                description: 'En Seguridad → Roles elige un rol de la lista izquierda (o crea/clona uno existente), define su Dashboard predeterminado y marca o desmarca por módulo las opciones granulares (por ejemplo separar Historial vs Arqueo en Corte de Caja), reportes y permisos especiales (como "Ver Montos en el Sistema"). Al final pulsa "Guardar".',
                 image: 'admin-roles.png',
                 annotations: [
                     { n: 1, x: 76.9, y: 14.7, w: 17.7, h: 4.1, label: 'Botones "Cancelar" y "Guardar" tras ajustar los permisos del rol seleccionado.' },
@@ -343,8 +356,8 @@ const RRHH_POZO_ADMIN_TUTORIALS = [
                 tip: 'También puedes escribir "tutoriales" dentro de Ctrl + K para regresar en un instante a este Centro de Tutoriales desde cualquier parte.'
             },
             {
-                title: 'Usar la Calculadora Instantánea con desglose de IVA 13%',
-                description: 'Sin abrir la calculadora de Windows, presiona Ctrl + K y escribe directamente cualquier operación matemática (por ejemplo "125*4", "500/1.13" o "150+45.50"). Aparecerá el resultado grande arriba junto con 4 tarjetas interactivas: "+ IVA 13%", "IVA (13%)", "Neto (sin IVA)" e "IVA Desglosado". Haz clic en cualquiera para copiar ese monto al portapapeles.',
+                title: 'Usar la Calculadora Instantánea con desglose y × 1.13 automático de IVA',
+                description: 'Sin abrir la calculadora de Windows, presiona Ctrl + K y escribe cualquier número simple (por ejemplo "100" → calcula automáticamente 100 × 1.13 = 113.00 con IVA) o una operación matemática ("125*4", "500/1.13"). Aparecerán las tarjetas interactivas "+ IVA 13%", "IVA (13%)", "Neto (sin IVA)" e "IVA Desglosado" listas para copiar al portapapeles con 1 clic.',
                 image: 'command-palette-calc.png',
                 annotations: [
                     { n: 1, x: 29.8, y: 12.8, w: 40.4, h: 6.2, label: 'Digita tu operación directa (+, -, *, / o paréntesis), por ejemplo "125*4".' },

@@ -6,7 +6,7 @@ const TUTORIAL_CATEGORIES = [
     {
         id: 'tienda',
         label: 'Tienda y POS',
-        description: 'Facturación DTE, historial y PDFs, contingencia/ERET, productos, promos/combos, clientes, corte de caja y remesas.'
+        description: 'Facturación DTE, Comida a la Vista, impresión directa, etiquetas A4, historial y PDFs, contingencia/ERET, productos, promos/combos, clientes, corte de caja y remesas.'
     },
     {
         id: 'pista',
@@ -36,7 +36,7 @@ const TUTORIAL_CATEGORIES = [
     {
         id: 'rrhh',
         label: 'Recursos Humanos',
-        description: 'Expediente de empleados, contratos, acciones de personal, marcador biométrico, planillas quincenales, vacaciones y reportes.'
+        description: 'Expediente de empleados, descuentos permanentes, contratos, acciones de personal, marcador biométrico, planillas quincenales, vacaciones y reportes.'
     },
     {
         id: 'industrial',
@@ -46,7 +46,7 @@ const TUTORIAL_CATEGORIES = [
     {
         id: 'operaciones_admin',
         label: 'Pozo, Seguridad y Soporte',
-        description: 'Despachos y corte de pozo, entregas de efectivo, usuarios, roles, accesos multiempresa, tickets de soporte y atajos Ctrl + K.'
+        description: 'Despachos, cuota anual m³ y reportes de pozo, pestañas y pantalla dividida, temas visuales, seguridad multiempresa, tickets de soporte y atajos Ctrl + K.'
     }
 ];
 
