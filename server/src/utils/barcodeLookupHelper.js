@@ -84,7 +84,7 @@ function collectLeadingZeroVariants(clean, add) {
         }
     }
 
-    if ([6, 7, 10, 11, 12].includes(clean.length)) {
+    if ([6, 7, 10, 11, 12, 13].includes(clean.length)) {
         const p1 = `0${clean}`;
         lzVariants.add(p1);
         add(p1, 2);

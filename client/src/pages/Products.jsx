@@ -36,6 +36,7 @@ const Products = () => {
     const [limit, setLimit] = useState(15);
     const [debouncedSearch, setDebouncedSearch] = useState('');
     const [selectedCategory, setSelectedCategory] = useState('');
+    const [selectedStatus, setSelectedStatus] = useState('');
 
     useEffect(() => {
         const timer = setTimeout(() => {
@@ -46,9 +47,15 @@ const Products = () => {
     }, [searchTerm]);
 
     const { data: response = { data: [], total: 0, totalPages: 0 }, isLoading } = useQuery({
-        queryKey: ['products', debouncedSearch, page, limit, selectedCategory],
+        queryKey: ['products', debouncedSearch, page, limit, selectedCategory, selectedStatus],
         queryFn: async () => (await axios.get('/api/products', {
-            params: { search: debouncedSearch, page, limit, category_id: selectedCategory || undefined }
+            params: {
+                search: debouncedSearch,
+                page,
+                limit,
+                category_id: selectedCategory || undefined,
+                status: selectedStatus || undefined
+            }
         })).data
     });
 
@@ -314,6 +321,15 @@ const Products = () => {
                         <option key={cat.id} value={cat.id}>{cat.name}</option>
                     ))}
                 </select>
+                <select
+                    value={selectedStatus}
+                    onChange={(e) => { setSelectedStatus(e.target.value); setPage(1); }}
+                    className="px-3 py-1.5 bg-white border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500/10 focus:border-indigo-400 transition-all text-xs font-medium shadow-sm sm:max-w-[170px]"
+                >
+                    <option value="">Todos los estados</option>
+                    <option value="activo">Activos</option>
+                    <option value="inactivo">Inactivos</option>
+                </select>
             </div>
 
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
@@ -322,7 +338,7 @@ const Products = () => {
                     data={products}
                     isLoading={isLoading}
                     renderRow={(p) => (
-                        <tr key={p.id} className="hover:bg-slate-50 transition-colors border-b border-slate-100 last:border-0">
+                        <tr key={p.id} className={`${p.status === 'inactivo' ? 'bg-red-50/40 hover:bg-red-50/60' : 'hover:bg-slate-50'} transition-colors border-b border-slate-100 last:border-0`}>
                             <td className="px-3 py-1">
                                 <span className="text-[10px] font-mono font-bold text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded">{p.codigo}</span>
                                 {p.codigo_barra && <div className="text-[9px] text-slate-400 flex items-center gap-1"><Barcode size={9}/> {p.codigo_barra}</div>}
@@ -338,7 +354,14 @@ const Products = () => {
                                 )}
                             </td>
                             <td className="px-3 py-1">
-                                <div className="text-xs font-bold text-slate-900">{p.nombre}</div>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                    <div className="text-xs font-bold text-slate-900">{p.nombre}</div>
+                                    {p.status === 'inactivo' && (
+                                        <span className="text-[9px] font-extrabold uppercase tracking-wide text-red-700 bg-red-100 border border-red-200 px-1.5 py-0.5 rounded">
+                                            Inactivo
+                                        </span>
+                                    )}
+                                </div>
                                 {p.provider_name && (
                                     <div className="text-[10px] text-slate-400 font-medium">Prov: {p.provider_name}</div>
                                 )}
@@ -384,6 +407,11 @@ const Products = () => {
                             <div className="flex items-start justify-between gap-2">
                                 <div className="min-w-0">
                                     <span className="text-[10px] font-mono font-bold text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded mr-1.5">{p.codigo}</span>
+                                    {p.status === 'inactivo' && (
+                                        <span className="text-[9px] font-extrabold uppercase tracking-wide text-red-700 bg-red-100 border border-red-200 px-1.5 py-0.5 rounded mr-1.5 align-middle">
+                                            Inactivo
+                                        </span>
+                                    )}
                                     <h4 className="text-sm font-bold text-slate-900 inline">{p.nombre}</h4>
                                     {p.provider_name && (
                                         <p className="text-[10px] text-slate-400 font-medium mt-0.5">
@@ -473,17 +501,38 @@ const Products = () => {
                 title={selectedProduct ? 'Editar Producto' : 'Nuevo Producto'}
                 maxWidth="max-w-2xl"
             >
-                <form onSubmit={handleSubmit} className="space-y-6 pb-4">
+                <form key={selectedProduct?.id || 'new'} onSubmit={handleSubmit} className="space-y-6 pb-4">
                     {/* Header with Product Name */}
                     {selectedProduct && (
-                        <div className="bg-indigo-50/50 p-3 rounded-xl border border-indigo-100 mb-2 flex items-center gap-3">
-                            <div className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center text-white font-bold text-xs uppercase">
-                                {selectedProduct.nombre.substring(0, 2)}
+                        <div className="space-y-2 mb-2">
+                            <div className="bg-indigo-50/50 p-3 rounded-xl border border-indigo-100 flex items-center gap-3">
+                                <div className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center text-white font-bold text-xs uppercase shrink-0">
+                                    {selectedProduct.nombre.substring(0, 2)}
+                                </div>
+                                <div className="flex flex-col min-w-0 flex-1">
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                        <span className="text-[10px] font-bold text-indigo-400 uppercase tracking-widest">Editando Producto</span>
+                                        {selectedProduct.status === 'inactivo' && (
+                                            <span className="text-[9px] font-extrabold uppercase tracking-wide text-red-700 bg-red-100 border border-red-200 px-1.5 py-0.5 rounded">
+                                                Inactivo
+                                            </span>
+                                        )}
+                                    </div>
+                                    <span className="text-sm font-bold text-slate-700 leading-none truncate">{selectedProduct.nombre}</span>
+                                </div>
                             </div>
-                            <div className="flex flex-col">
-                                <span className="text-[10px] font-bold text-indigo-400 uppercase tracking-widest">Editando Producto</span>
-                                <span className="text-sm font-bold text-slate-700 leading-none">{selectedProduct.nombre}</span>
-                            </div>
+                            {selectedProduct.status === 'inactivo' && (
+                                <div className="p-2.5 bg-red-50 border border-red-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-red-800">
+                                    <span className="font-medium">Este producto está <strong>inactivo</strong> y no aparece en las búsquedas del POS.</span>
+                                    <button
+                                        type="button"
+                                        onClick={() => setActiveTab('inventario')}
+                                        className="px-2.5 py-1 bg-white border border-red-300 text-red-700 hover:bg-red-100 rounded-lg font-bold text-[11px] shrink-0 self-start sm:self-auto transition-colors"
+                                    >
+                                        Ir a Inventario para activar
+                                    </button>
+                                </div>
+                            )}
                         </div>
                     )}
 
