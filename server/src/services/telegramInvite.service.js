@@ -203,17 +203,33 @@ async function handleStartInvite(chatId, from, fullText, { sendMessage, chatStat
 }
 
 async function routeTelegramCallback(query, { apiCall, sendMessage, chatStates }) {
-    const handledBinding = await handleBindingCallback(query, { apiCall, sendMessage, chatStates });
-    if (handledBinding) return;
-    const { handleTicketTelegramCallback } = require('./ticketTelegram.service');
-    const handledTicket = await handleTicketTelegramCallback(query);
-    if (handledTicket) return;
-    const { handleAgentTelegramCallback } = require('./telegramAgentBridge.service');
-    const handledAgent = await handleAgentTelegramCallback(query);
-    if (!handledAgent) {
+    const data = query?.data || '';
+
+    if (data.startsWith('bind_co:') || data.startsWith('bind_br:')) {
+        await handleBindingCallback(query, { apiCall, sendMessage, chatStates });
+        return;
+    }
+
+    if (data.startsWith('reopen_approve:') || data.startsWith('reopen_reject:')) {
         const { handleTelegramCallback } = require('./gasCloseoutReopenTelegram.service');
         await handleTelegramCallback(query);
+        return;
     }
+
+    if (data.startsWith('agy_') || data.startsWith('ticket_')) {
+        const { handleTicketTelegramCallback } = require('./ticketTelegram.service');
+        const handledTicket = await handleTicketTelegramCallback(query);
+        if (handledTicket) return;
+    }
+
+    if (data.startsWith('agent_post:') || data.startsWith('agent_cancel:')) {
+        const { handleAgentTelegramCallback } = require('./telegramAgentBridge.service');
+        const handledAgent = await handleAgentTelegramCallback(query);
+        if (handledAgent) return;
+    }
+
+    const { handleTelegramCallback } = require('./gasCloseoutReopenTelegram.service');
+    await handleTelegramCallback(query);
 }
 
 module.exports = {

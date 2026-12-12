@@ -11,12 +11,14 @@ const pool = require('../config/db');
 let memoryBotToken = process.env.TELEGRAM_BOT_TOKEN || null;
 const MAX_MESSAGE_LENGTH = 4000;
 const LONG_POLL_TIMEOUT = 25; // segundos
+const TOKEN_RETRY_DELAY_MS = 15000;
 
 let lastUpdateId = 0;
 let botRunning = false;
 let botStopped = false;
 let botInfoCache = null;
 let pollIntervalId = null;
+let tokenRetryTimer = null;
 let pollBackoffUntil = 0;
 let consecutivePollErrors = 0;
 const chatStates = new Map(); // chat_id -> { step, companyId, branchId, companies, branches, ... }
@@ -285,13 +287,13 @@ async function handleMessage(chatId, text, from) {
 // ============ Long polling ============
 
 async function pollOnce() {
-    if (botStopped || Date.now() < pollBackoffUntil) return;
-    const active = await checkIsActive();
-    if (!active) return;
-    const token = await getBotToken();
-    if (!token || botRunning) return;
+    if (botStopped || botRunning || Date.now() < pollBackoffUntil) return;
     botRunning = true;
     try {
+        const active = await checkIsActive();
+        if (!active) return;
+        const token = await getBotToken();
+        if (!token) return;
         const updates = await apiCall('getUpdates', {
             offset: lastUpdateId + 1,
             timeout: LONG_POLL_TIMEOUT,
@@ -303,9 +305,14 @@ async function pollOnce() {
             lastUpdateId = Math.max(lastUpdateId, upd.update_id);
             if (upd.callback_query) {
                 const { routeTelegramCallback } = require('./telegramInvite.service');
-                routeTelegramCallback(upd.callback_query, { apiCall, sendMessage, chatStates }).catch(err =>
-                    console.error('[Telegram] Error en callback_query:', redactSecrets(err.message))
-                );
+                routeTelegramCallback(upd.callback_query, { apiCall, sendMessage, chatStates }).catch(err => {
+                    console.error('[Telegram] Error en callback_query:', redactSecrets(err.message));
+                    apiCall('answerCallbackQuery', {
+                        callback_query_id: upd.callback_query.id,
+                        text: '⚠️ Ocurrió un error al procesar esta acción. Intenta nuevamente.',
+                        show_alert: true
+                    }).catch(() => {});
+                });
             } else if (upd.message && upd.message.text) {
                 handleMessage(upd.message.chat.id, upd.message.text, upd.message.from || {}).catch(err =>
                     console.error('[Telegram] Error manejando mensaje:', redactSecrets(err.message))
@@ -332,6 +339,10 @@ async function pollOnce() {
 
 function stopBot() {
     botStopped = true;
+    if (tokenRetryTimer) {
+        clearTimeout(tokenRetryTimer);
+        tokenRetryTimer = null;
+    }
     if (pollIntervalId) {
         clearInterval(pollIntervalId);
         pollIntervalId = null;
@@ -349,12 +360,21 @@ async function startBot() {
         console.log('[Telegram] Polling desactivado en entorno local para evitar colisión con el servidor VPS (usar TELEGRAM_DEV_POLLING=true en .env si se desea probar en local).');
         return;
     }
+    botStopped = false;
+    if (tokenRetryTimer) {
+        clearTimeout(tokenRetryTimer);
+        tokenRetryTimer = null;
+    }
     const token = await getBotToken();
     if (!token) {
-        console.warn('[Telegram] TELEGRAM_BOT_TOKEN no configurado — bot desactivado.');
+        console.warn('[Telegram] Bot token not available yet (missing or DB unavailable) — retrying in 15s...');
+        tokenRetryTimer = setTimeout(() => {
+            tokenRetryTimer = null;
+            if (!botStopped) startBot();
+        }, TOKEN_RETRY_DELAY_MS);
+        if (tokenRetryTimer.unref) tokenRetryTimer.unref();
         return;
     }
-    botStopped = false;
     pollBackoffUntil = 0;
     consecutivePollErrors = 0;
     const active = await checkIsActive();

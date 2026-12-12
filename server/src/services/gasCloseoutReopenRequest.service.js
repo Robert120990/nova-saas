@@ -320,7 +320,17 @@ async function approveReopenRequest({ requestId, resolvedBy = 'Administrador', c
     // Bitácora de cambios
     try {
         await logCloseoutChange(
-            { user: { id: req.requested_by, name: req.requested_by_name } },
+            {
+                company_id: req.company_id,
+                branch_id: req.branch_id || closeout.branch_id || null,
+                user: {
+                    id: req.requested_by,
+                    branch_id: req.branch_id || closeout.branch_id || null,
+                    username: req.requested_by_name || '',
+                    nombre: req.requested_by_name || '',
+                    name: req.requested_by_name || ''
+                }
+            },
             req.closeout_id,
             'reopen',
             'reopen',
