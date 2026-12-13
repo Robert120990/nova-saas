@@ -41,9 +41,23 @@ const logger = pino({
         : undefined
 });
 
+const sanitizeUrlForLog = (url) => {
+    if (!url || typeof url !== 'string') return url;
+    return url.replace(/([?&](?:token|access_token|jwt|key|api_key)=)[^&]+/gi, '$1[REDACTED]');
+};
+
 const httpLogger = pinoHttp({
     logger,
     genReqId: (req) => req.headers['x-request-id'] || crypto.randomUUID(),
+    serializers: {
+        req(req) {
+            return {
+                id: req.id,
+                method: req.method,
+                url: sanitizeUrlForLog(req.url)
+            };
+        }
+    },
     customProps: (req) => ({
         company_id: req.company_id || req.headers['x-company-id'] || null,
         branch_id: req.user?.branch_id || null,
@@ -54,8 +68,8 @@ const httpLogger = pinoHttp({
         if (res.statusCode >= 400) return 'warn';
         return 'info';
     },
-    customSuccessMessage: (req, res) => `${req.method} ${req.url} ${res.statusCode}`,
-    customErrorMessage: (req, res, err) => `${req.method} ${req.url} ${res.statusCode} - Error: ${err.message}`,
+    customSuccessMessage: (req, res) => `${req.method} ${sanitizeUrlForLog(req.url)} ${res.statusCode}`,
+    customErrorMessage: (req, res, err) => `${req.method} ${sanitizeUrlForLog(req.url)} ${res.statusCode} - Error: ${err.message}`,
     autoLogging: {
         ignore: (req) => req.url === '/health' || req.url === '/favicon.ico'
     }

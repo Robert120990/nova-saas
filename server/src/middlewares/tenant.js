@@ -12,11 +12,23 @@ const tenantMiddleware = async (req, res, next) => {
     if (req.user && req.user.role !== 'SuperAdmin') {
         try {
             const [access] = await pool.query(
-                'SELECT 1 FROM usuario_empresa WHERE usuario_id = ? AND empresa_id = ? AND has_access = 1',
+                `SELECT ue.role_id, r.name AS role_name
+                 FROM usuario_empresa ue
+                 LEFT JOIN roles r ON r.id = ue.role_id
+                 WHERE ue.usuario_id = ? AND ue.empresa_id = ? AND ue.has_access = 1
+                 LIMIT 1`,
                 [req.user.id, companyId]
             );
             if (access.length === 0) {
                 return res.status(403).json({ message: 'Acceso no autorizado a esta empresa' });
+            }
+            if (access[0].role_name) {
+                req.user = {
+                    ...req.user,
+                    role: access[0].role_name,
+                    role_id: access[0].role_id,
+                    company_id: companyId
+                };
             }
         } catch (dbErr) {
             console.error('Tenant access verification error:', dbErr);

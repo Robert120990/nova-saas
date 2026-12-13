@@ -44,7 +44,9 @@ const checkSessionStatus = async (sessionId, userId) => {
             reason = 'admin_revoked';
         }
     } catch (dbErr) {
-        console.error('Session validation DB error (failing open):', dbErr.message);
+        console.error('Session validation DB error (failing closed):', dbErr.message);
+        isValid = false;
+        reason = 'session_check_error';
     }
 
     if (dbQueried) {

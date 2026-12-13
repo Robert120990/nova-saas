@@ -80,8 +80,6 @@ const createUser = async (req, res) => {
     if (!isSuperAdmin(req) && role_id && await isRoleSuperAdmin(pool, role_id)) {
         return res.status(403).json({ message: 'Solo un SuperAdmin puede asignar el rol SuperAdmin' });
     }
-
-    console.log('DEBUG: createUser', { username, role_id, companyId, user: req.user });
     
     const connection = await pool.getConnection();
     await connection.beginTransaction();
@@ -148,6 +146,22 @@ const updateUser = async (req, res) => {
     }
 
     if (!isSuperAdmin(req)) {
+        const [targetAssignments] = await pool.query(
+            'SELECT empresa_id FROM usuario_empresa WHERE usuario_id = ? LIMIT 1',
+            [id]
+        );
+        if (targetAssignments.length > 0 && Number(id) !== Number(req.user?.id)) {
+            const [sharedAccess] = await pool.query(
+                `SELECT 1 FROM usuario_empresa ue_target
+                 JOIN usuario_empresa ue_caller ON ue_caller.empresa_id = ue_target.empresa_id
+                 WHERE ue_target.usuario_id = ? AND ue_caller.usuario_id = ? AND ue_caller.has_access = 1
+                 LIMIT 1`,
+                [id, req.user?.id || 0]
+            );
+            if (sharedAccess.length === 0) {
+                return res.status(403).json({ message: 'No tiene autorización para modificar usuarios fuera de sus empresas asignadas' });
+            }
+        }
         if (await isUserSuperAdmin(pool, id)) {
             return res.status(403).json({ message: 'Solo un SuperAdmin puede modificar o eliminar cuentas de nivel SuperAdmin' });
         }
@@ -169,7 +183,9 @@ const updateUser = async (req, res) => {
         if (telefono !== undefined) { updates.push('telefono = ?'); params.push(telefono || null); }
         if (status !== undefined) { updates.push('status = ?'); params.push(status); }
         if (allowed_ips !== undefined) {
-            const ipArray = Array.isArray(allowed_ips) ? allowed_ips : allowed_ips.split('\n').map(s => s.trim()).filter(Boolean);
+            const ipArray = !allowed_ips
+                ? []
+                : (Array.isArray(allowed_ips) ? allowed_ips : String(allowed_ips).split('\n').map(s => s.trim()).filter(Boolean));
             updates.push('allowed_ips = ?');
             params.push(ipArray.length > 0 ? JSON.stringify(ipArray) : null);
         }
@@ -195,10 +211,13 @@ const updateUser = async (req, res) => {
         }
 
         // Actualizar rol en ESTA empresa (SOLO si se provee y hay contexto)
-        if (role_id && companyId) {
+        const targetCompanyId = req.company_id || companyId;
+        if (role_id && targetCompanyId) {
             await connection.query(
-                'UPDATE usuario_empresa SET role_id = ? WHERE usuario_id = ? AND empresa_id = ?',
-                [role_id, id, companyId]
+                `INSERT INTO usuario_empresa (usuario_id, empresa_id, role_id, has_access)
+                 VALUES (?, ?, ?, 1)
+                 ON DUPLICATE KEY UPDATE role_id = VALUES(role_id), has_access = 1`,
+                [id, targetCompanyId, role_id]
             );
         }
 
@@ -754,8 +773,26 @@ const bulkDeleteAccess = async (req, res) => {
 const deleteUser = async (req, res) => {
     const { id } = req.params;
 
-    if (!isSuperAdmin(req) && await isUserSuperAdmin(pool, id)) {
-        return res.status(403).json({ message: 'Solo un SuperAdmin puede modificar o eliminar cuentas de nivel SuperAdmin' });
+    if (!isSuperAdmin(req)) {
+        const [targetAssignments] = await pool.query(
+            'SELECT empresa_id FROM usuario_empresa WHERE usuario_id = ? LIMIT 1',
+            [id]
+        );
+        if (targetAssignments.length > 0) {
+            const [sharedAccess] = await pool.query(
+                `SELECT 1 FROM usuario_empresa ue_target
+                 JOIN usuario_empresa ue_caller ON ue_caller.empresa_id = ue_target.empresa_id
+                 WHERE ue_target.usuario_id = ? AND ue_caller.usuario_id = ? AND ue_caller.has_access = 1
+                 LIMIT 1`,
+                [id, req.user?.id || 0]
+            );
+            if (sharedAccess.length === 0) {
+                return res.status(403).json({ message: 'No tiene autorización para eliminar usuarios fuera de sus empresas asignadas' });
+            }
+        }
+        if (await isUserSuperAdmin(pool, id)) {
+            return res.status(403).json({ message: 'Solo un SuperAdmin puede modificar o eliminar cuentas de nivel SuperAdmin' });
+        }
     }
 
     const connection = await pool.getConnection();

@@ -421,13 +421,13 @@ router.post('/roles', checkPermission('manage_roles'), validate(roleCreateSchema
 router.put('/roles/:id', checkPermission('manage_roles'), validate(roleUpdateSchema), roleController.updateRole);
 router.delete('/roles/:id', checkPermission('manage_roles'), roleController.deleteRole);
 
-// Menu Items
-router.get('/menu-items', verifyToken, menuItemController.getMenuItems);
-router.get('/menu-items/permissions', verifyToken, menuItemController.getPermissions);
-router.post('/menu-items', verifyToken, checkPermission('manage_menu'), menuItemController.createMenuItem);
-router.put('/menu-items/reorder', verifyToken, checkPermission('manage_menu'), menuItemController.reorderMenuItems);
-router.put('/menu-items/:id', verifyToken, checkPermission('manage_menu'), menuItemController.updateMenuItem);
-router.delete('/menu-items/:id', verifyToken, checkPermission('manage_menu'), menuItemController.deleteMenuItem);
+// Menu Items (verifyToken y tenantMiddleware ya fueron aplicados)
+router.get('/menu-items', menuItemController.getMenuItems);
+router.get('/menu-items/permissions', menuItemController.getPermissions);
+router.post('/menu-items', checkPermission('manage_menu'), menuItemController.createMenuItem);
+router.put('/menu-items/reorder', checkPermission('manage_menu'), menuItemController.reorderMenuItems);
+router.put('/menu-items/:id', checkPermission('manage_menu'), menuItemController.updateMenuItem);
+router.delete('/menu-items/:id', checkPermission('manage_menu'), menuItemController.deleteMenuItem);
 
 // Centro de Tutoriales Operativos (filtrados por rol y permisos + exportación PDF)
 router.get('/tutorials', tutorialController.getTutorials);
@@ -1028,10 +1028,10 @@ router.post('/gas-station/fusion/test-connection', gasFusionController.testConne
 router.get('/gas-station/fusion/configs', checkPermission(fusionSettingsPerms), gasFusionController.getStationConfigs);
 router.put('/gas-station/fusion/configs', checkPermission(fusionSettingsPerms), gasFusionController.saveStationConfig);
 router.get('/gas-station/fusion/agent-status', gasFusionController.getAgentStatus);
-router.get('/gas-station/fusion/agent-config', gasFusionController.getAgentConfig);
-router.get('/gas-station/fusion/agent-launcher', gasFusionController.getAgentLauncher);
-router.get('/gas-station/fusion/agent-script', gasFusionController.getAgentScript);
-router.post('/gas-station/fusion/agent-sync', gasFusionController.syncAgentConfig);
+router.get('/gas-station/fusion/agent-config', checkPermission(fusionSettingsPerms), gasFusionController.getAgentConfig);
+router.get('/gas-station/fusion/agent-launcher', checkPermission(fusionSettingsPerms), gasFusionController.getAgentLauncher);
+router.get('/gas-station/fusion/agent-script', checkPermission(fusionSettingsPerms), gasFusionController.getAgentScript);
+router.post('/gas-station/fusion/agent-sync', checkPermission(fusionSettingsPerms), gasFusionController.syncAgentConfig);
 
 // Gas Station - Expense Categories
 router.get('/gas-station/expense-categories', gasCloseoutController.getExpenseCategories);

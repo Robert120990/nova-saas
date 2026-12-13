@@ -195,6 +195,15 @@ const createCompany = async (req, res) => {
 
 const updateCompany = async (req, res) => {
     const { id } = req.params;
+    if (req.user?.role !== 'SuperAdmin') {
+        const [access] = await pool.query(
+            'SELECT 1 FROM usuario_empresa WHERE usuario_id = ? AND empresa_id = ? AND has_access = 1 LIMIT 1',
+            [req.user?.id || 0, id]
+        );
+        if (access.length === 0) {
+            return res.status(403).json({ message: 'Acceso no autorizado para modificar esta empresa.' });
+        }
+    }
     await ensureCompanyFeIdLimitColumn(pool);
     const credentialsLocked =
         req.body.dte_credentials_locked === '1' ||
