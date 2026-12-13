@@ -1,4 +1,5 @@
 const pool = require('../config/db');
+const { invalidateTaxConfigCache } = require('../services/taxConfigCache.service');
 
 const getTaxConfig = async (req, res) => {
     try {
@@ -51,6 +52,7 @@ const updateTaxConfig = async (req, res) => {
                 aplica_pago_cuenta = VALUES(aplica_pago_cuenta)`,
             [companyId, iva_rate, fovial_rate, cotrans_rate, retencion_rate, percepcion_rate, afectaCompras, pagoCuentaVal]
         );
+        invalidateTaxConfigCache(companyId);
         res.json({ message: 'Impuestos actualizados correctamente' });
     } catch (error) {
         console.error('Error in updateTaxConfig:', error);

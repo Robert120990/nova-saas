@@ -3,8 +3,14 @@ const excelService = require('../services/excel.service');
 const rhReportPdfService = require('../services/rhReportPdf.service');
 const reportPdfHelper = require('../utils/reportPdfHelper');
 
-const { executeExcelServiceInWorker } = require('../services/reportWorkerPool.service');
+const { executeExcelServiceInWorker, executePdfInWorker } = require('../services/reportWorkerPool.service');
 const rhIsssReportExcelService = require('../services/rhIsssReportExcel.service');
+
+const runRhPdfInWorker = (methodName, data) => executePdfInWorker({
+    serviceRelativePath: 'services/rhReportPdf.service',
+    methodName,
+    data
+}, () => rhReportPdfService[methodName](data));
 
 const MONTH_NAMES = [
     'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
@@ -38,7 +44,7 @@ const getPlanillaIsssReport = async (req, res) => {
             return excelService.sendExcelResponse(res, buffer, `planilla_isss_${anio}_${mes}.xlsx`);
         }
 
-        const pdfBuffer = await rhReportPdfService.generatePlanillaIsssPdf(reportData);
+        const pdfBuffer = await runRhPdfInWorker('generatePlanillaIsssPdf', reportData);
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', `inline; filename="planilla_isss_${anio}_${mes}.pdf"`);
         res.send(pdfBuffer);
@@ -258,7 +264,7 @@ const getPlanillaAfpReport = async (req, res) => {
             return excelService.sendExcelResponse(res, buffer, `planilla_afp_${anio}_${mes}.xlsx`);
         }
 
-        const pdfBuffer = await rhReportPdfService.generatePlanillaAfpPdf(reportData);
+        const pdfBuffer = await runRhPdfInWorker('generatePlanillaAfpPdf', reportData);
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', `inline; filename="planilla_afp_${anio}_${mes}.pdf"`);
         res.send(pdfBuffer);
@@ -432,7 +438,7 @@ const getInformeRentaReport = async (req, res) => {
             return excelService.sendExcelResponse(res, buffer, `informe_renta_${anio}_${mes}.xlsx`);
         }
 
-        const pdfBuffer = await rhReportPdfService.generateInformeRentaPdf(reportData);
+        const pdfBuffer = await runRhPdfInWorker('generateInformeRentaPdf', reportData);
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', `inline; filename="informe_renta_${anio}_${mes}.pdf"`);
         res.send(pdfBuffer);
@@ -565,7 +571,7 @@ const getConstanciaSueldo = async (req, res) => {
             });
         }
 
-        const pdfBuffer = await rhReportPdfService.generateConstanciaSueldoPdf({
+        const pdfBuffer = await runRhPdfInWorker('generateConstanciaSueldoPdf', {
             employee,
             company,
             branch,
@@ -717,12 +723,13 @@ const getCartaRenta = async (req, res) => {
             });
         }
 
-        const pdfBuffer = await rhReportPdfService.generateCartaRentaPdf({
+        const pdfBuffer = await runRhPdfInWorker('generateCartaRentaPdf', {
             employee,
             company,
             rhConfig,
             totals,
-            anio
+            anio,
+            telefonoContacto
         });
 
         res.setHeader('Content-Type', 'application/pdf');
@@ -885,7 +892,7 @@ const getListadoEmpleadosReport = async (req, res) => {
             return excelService.sendExcelResponse(res, buffer, 'listado_empleados.xlsx');
         }
 
-        const pdfBuffer = await rhReportPdfService.generateListadoEmpleadosPdf(reportData);
+        const pdfBuffer = await runRhPdfInWorker('generateListadoEmpleadosPdf', reportData);
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', 'inline; filename="listado_empleados.pdf"');
         res.send(pdfBuffer);
@@ -1038,7 +1045,7 @@ const getPlanillaInsaforpReport = async (req, res) => {
             return excelService.sendExcelResponse(res, buffer, `Aporte_INSAFORP_${anio}_${mes}.xlsx`);
         }
 
-        const pdfBuffer = await rhReportPdfService.generatePlanillaInsaforpPdf(reportData);
+        const pdfBuffer = await runRhPdfInWorker('generatePlanillaInsaforpPdf', reportData);
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', `inline; filename="Aporte_INSAFORP_${anio}_${mes}.pdf"`);
         res.send(pdfBuffer);
@@ -1212,7 +1219,7 @@ const getCostoLaboralReport = async (req, res) => {
             return excelService.sendExcelResponse(res, buffer, `Costo_Laboral_${anio}_${mes}.xlsx`);
         }
 
-        const pdfBuffer = await rhReportPdfService.generateCostoLaboralPdf(reportData);
+        const pdfBuffer = await runRhPdfInWorker('generateCostoLaboralPdf', reportData);
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', `inline; filename="Costo_Laboral_${anio}_${mes}.pdf"`);
         res.send(pdfBuffer);
@@ -1365,7 +1372,7 @@ const getDescuentosTercerosReport = async (req, res) => {
             return excelService.sendExcelResponse(res, buffer, `Descuentos_Terceros_${anio}_${mes}.xlsx`);
         }
 
-        const pdfBuffer = await rhReportPdfService.generateDescuentosTercerosPdf(reportData);
+        const pdfBuffer = await runRhPdfInWorker('generateDescuentosTercerosPdf', reportData);
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', `inline; filename="Descuentos_Terceros_${anio}_${mes}.pdf"`);
         res.send(pdfBuffer);
@@ -1547,7 +1554,7 @@ const getHorasExtrasReport = async (req, res) => {
             return excelService.sendExcelResponse(res, buffer, `Horas_Extras_${anio}_${mes}.xlsx`);
         }
 
-        const pdfBuffer = await rhReportPdfService.generateHorasExtrasPdf(reportData);
+        const pdfBuffer = await runRhPdfInWorker('generateHorasExtrasPdf', reportData);
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', `inline; filename="Horas_Extras_${anio}_${mes}.pdf"`);
         res.send(pdfBuffer);
@@ -1684,7 +1691,7 @@ const getAccionesPersonalReport = async (req, res) => {
             return excelService.sendExcelResponse(res, buffer, `Acciones_Personal_${fecha_inicio || 'historial'}.xlsx`);
         }
 
-        const pdfBuffer = await rhReportPdfService.generateAccionesPersonalPdf(reportData);
+        const pdfBuffer = await runRhPdfInWorker('generateAccionesPersonalPdf', reportData);
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', `inline; filename="Acciones_Personal.pdf"`);
         res.send(pdfBuffer);
@@ -1853,7 +1860,7 @@ const getPasivosLaboralesReport = async (req, res) => {
             return excelService.sendExcelResponse(res, buffer, `Pasivos_Laborales_${fecha_corte}.xlsx`);
         }
 
-        const pdfBuffer = await rhReportPdfService.generatePasivosLaboralesPdf(reportData);
+        const pdfBuffer = await runRhPdfInWorker('generatePasivosLaboralesPdf', reportData);
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', `inline; filename="Pasivos_Laborales_${fecha_corte}.pdf"`);
         res.send(pdfBuffer);
@@ -1999,7 +2006,7 @@ const getControlVacacionesReport = async (req, res) => {
             return excelService.sendExcelResponse(res, buffer, `Control_Vacaciones_${anio}.xlsx`);
         }
 
-        const pdfBuffer = await rhReportPdfService.generateControlVacacionesPdf(reportData);
+        const pdfBuffer = await runRhPdfInWorker('generateControlVacacionesPdf', reportData);
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', `inline; filename="Control_Vacaciones_${anio}.pdf"`);
         res.send(pdfBuffer);
@@ -2131,7 +2138,7 @@ const getRotacionPersonalReport = async (req, res) => {
             return excelService.sendExcelResponse(res, buffer, `Rotacion_Personal_${anio}.xlsx`);
         }
 
-        const pdfBuffer = await rhReportPdfService.generateRotacionPersonalPdf(reportData);
+        const pdfBuffer = await runRhPdfInWorker('generateRotacionPersonalPdf', reportData);
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', `inline; filename="Rotacion_Personal_${anio}.pdf"`);
         res.send(pdfBuffer);

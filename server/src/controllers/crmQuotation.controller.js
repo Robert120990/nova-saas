@@ -3,6 +3,7 @@ const nodemailer = require('nodemailer');
 const { generateQuotationPdf } = require('../services/crmQuotationPdf.service');
 const { generateQuotationDocx } = require('../services/crmQuotationDocx.service');
 const { resolveEggCatalogProduct, parseDefaultPresentationWeightLbs } = require('../utils/eggProductResolver');
+const { getCompanyIvaRate } = require('../services/taxConfigCache.service');
 
 /**
  * Genera el correlativo anual de cotización para la empresa: COT-YYYY-0001
@@ -248,7 +249,8 @@ const createQuotation = async (req, res) => {
             };
         });
 
-        const taxAmount = subtotal * 0.13; // 13% IVA
+        const ivaRate = await getCompanyIvaRate(companyId, conn);
+        const taxAmount = subtotal * ivaRate;
         const total = subtotal + taxAmount;
 
         let overallMarginPct = 0;
@@ -258,9 +260,17 @@ const createQuotation = async (req, res) => {
 
         const is_delicate = hasDelicateItem || overallMarginPct < 15 ? 1 : 0;
 
-        // Compromisos predeterminados si no se ingresaron
+        // Compromisos predeterminados si no se ingresaron (parametrizado con nombre real de la empresa)
+        let companyDisplayName = 'LA EMPRESA';
+        if (!our_commitments) {
+            const [compRows] = await conn.query(
+                'SELECT COALESCE(NULLIF(TRIM(nombre_comercial), ""), razon_social) AS name FROM companies WHERE id = ? LIMIT 1',
+                [companyId]
+            );
+            if (compRows[0]?.name) companyDisplayName = String(compRows[0].name).trim().toUpperCase();
+        }
         const defaultCommitments = our_commitments || 
-            '1. POLÍTICA DE ENVASES: Las cubetas plásticas (30 LBS / 32 LBS) son propiedad de ANDELSA y son RETORNABLES (deben devolverse limpias y completas en cada entrega). Los demás envases (galones, medios galones, litros, bolsas) son descartables de un solo uso y no aplican para retorno.\n' +
+            `1. POLÍTICA DE ENVASES: Las cubetas plásticas (30 LBS / 32 LBS) son propiedad de ${companyDisplayName} y son RETORNABLES (deben devolverse limpias y completas en cada entrega). Los demás envases (galones, medios galones, litros, bolsas) son descartables de un solo uso y no aplican para retorno.\n` +
             '2. CALIDAD CERTIFICADA: Se entrega Certificado de Calidad e Inocuidad con cada despacho bajo estándar HACCP.\n' +
             `3. VIGENCIA: Oferta válida por ${validity_days} días a partir de su emisión.\n` +
             `4. CONDICIONES: Precios más IVA. Pago: ${payment_terms}. Entrega: ${delivery_time}.`;
@@ -408,7 +418,8 @@ const updateQuotation = async (req, res) => {
             };
         });
 
-        const taxAmount = subtotal * 0.13;
+        const ivaRate = await getCompanyIvaRate(companyId, conn);
+        const taxAmount = subtotal * ivaRate;
         const total = subtotal + taxAmount;
         let overallMarginPct = 0;
         if (subtotal > 0) overallMarginPct = ((subtotal - totalCost) / subtotal) * 100;

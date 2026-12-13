@@ -155,21 +155,29 @@ const getSystemMetrics = async (req, res) => {
         }
 
         // 5. DTE API Ping
-        let dteStatus = { online: false, latency_ms: null, port: 5000 };
+        const dteBaseUrl = (process.env.DTE_API_URL || 'http://localhost:5000/api').replace(/\/+$/, '');
+        let dtePort = 5000;
+        try {
+            const parsedDteUrl = new URL(dteBaseUrl);
+            dtePort = parseInt(parsedDteUrl.port, 10) || (parsedDteUrl.protocol === 'https:' ? 443 : 80);
+        } catch {
+            dtePort = 5000;
+        }
+        let dteStatus = { online: false, latency_ms: null, port: dtePort };
         try {
             const dteT0 = Date.now();
             const ctrl = new AbortController();
             const timeoutId = setTimeout(() => ctrl.abort(), 1200);
-            const dteRes = await fetch('http://localhost:5000/api', { signal: ctrl.signal });
+            const dteRes = await fetch(dteBaseUrl, { signal: ctrl.signal });
             clearTimeout(timeoutId);
             dteStatus = {
                 online: dteRes.ok || dteRes.status < 500,
                 latency_ms: Date.now() - dteT0,
                 status_code: dteRes.status,
-                port: 5000,
+                port: dtePort,
             };
         } catch (dteErr) {
-            dteStatus = { online: false, latency_ms: null, error: dteErr.message, port: 5000 };
+            dteStatus = { online: false, latency_ms: null, error: dteErr.message, port: dtePort };
         }
 
         // 6. Webhook Auto-Deploy Ping

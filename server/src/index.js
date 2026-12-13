@@ -54,6 +54,8 @@ console.log = (...args) => { logFile.write(`[${new Date().toISOString()}] [LOG] 
 console.error = (...args) => { logFile.write(`[${new Date().toISOString()}] [ERROR] ${args.map(serializeLogArg).join(' ')}\n`); _error.apply(console, args); };
 console.warn = (...args) => { logFile.write(`[${new Date().toISOString()}] [WARN] ${args.map(serializeLogArg).join(' ')}\n`); _warn.apply(console, args); };
 
+const gzipCompression = require('./middlewares/compression');
+
 // Middlewares
 app.use(httpLogger);
 app.use((req, res, next) => {
@@ -61,9 +63,25 @@ app.use((req, res, next) => {
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+    if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
+        res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
     next();
 });
-app.use(cors());
+const configuredCorsOrigins = (process.env.CORS_ORIGINS || '')
+    .split(',')
+    .map(o => o.trim())
+    .filter(Boolean);
+app.use(cors(configuredCorsOrigins.length > 0 ? {
+    origin: (origin, callback) => {
+        if (!origin || configuredCorsOrigins.includes(origin) || configuredCorsOrigins.includes('*')) {
+            return callback(null, true);
+        }
+        return callback(new Error('Origen no permitido por CORS'));
+    },
+    credentials: true
+} : {}));
+app.use(gzipCompression);
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ limit: '10mb', extended: true }));
 const staticUploadsMiddleware = express.static(uploadsDir, {
@@ -80,11 +98,15 @@ const staticUploadsMiddleware = express.static(uploadsDir, {
 app.use('/uploads', staticUploadsMiddleware);
 app.use('/api/uploads', staticUploadsMiddleware);
 
-// Prevenir cache HTTP en respuestas dinámicas de la API
+// Prevenir cache HTTP en respuestas dinámicas de la API (permitir caché corta privada en catálogos estáticos)
 app.use('/api', (req, res, next) => {
-    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-    res.set('Pragma', 'no-cache');
-    res.set('Expires', '0');
+    if (req.method === 'GET' && req.path.startsWith('/catalogs')) {
+        res.set('Cache-Control', 'private, max-age=300');
+    } else {
+        res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+        res.set('Pragma', 'no-cache');
+        res.set('Expires', '0');
+    }
     next();
 });
 
@@ -92,7 +114,7 @@ app.use('/api', (req, res, next) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/integration', integrationContractRoutes);
 
-// Restart DTE API (reinicia proceso dte-api en puerto 5000)
+// Restart DTE API (usa DTE_API_URL configurado en .env)
 app.post('/api/restart', express.json(), async (req, res) => {
     const expectedKey = process.env.RESTART_KEY;
     const key = req.body?.restart_key || req.body?.key || req.headers['x-restart-key'];
@@ -100,7 +122,8 @@ app.post('/api/restart', express.json(), async (req, res) => {
         return res.status(401).json({ message: 'restart_key inválida' });
     }
     try {
-        const response = await fetch('http://localhost:5000/api/restart', {
+        const dteApiBase = (process.env.DTE_API_URL || 'http://localhost:5000/api').replace(/\/+$/, '');
+        const response = await fetch(`${dteApiBase}/restart`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ restart_key: key })
@@ -167,15 +190,16 @@ if (process.env.NODE_ENV === 'production' && fs.existsSync(clientDist)) {
         }
     }));
     app.get('*', (req, res) => {
-        if (req.path.startsWith('/assets/')) {
+        if (req.path.startsWith('/assets/') || req.path.startsWith('/uploads') || req.path.startsWith('/ws')) {
             return res.status(404).end();
         }
-        if (!req.path.startsWith('/api') && !req.path.startsWith('/uploads') && !req.path.startsWith('/ws')) {
-            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-            res.setHeader('Pragma', 'no-cache');
-            res.setHeader('Expires', '0');
-            res.sendFile(path.join(clientDist, 'index.html'));
+        if (req.path.startsWith('/api')) {
+            return res.status(404).json({ message: 'Ruta API no encontrada' });
         }
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Expires', '0');
+        res.sendFile(path.join(clientDist, 'index.html'));
     });
 }
 
@@ -186,9 +210,10 @@ setupSentryErrorHandler(app);
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, next) => {
     logger.error({ err, path: req.path, method: req.method }, `GLOBAL ERROR: ${err.message}`);
+    const isProd = process.env.NODE_ENV === 'production';
     res.status(500).json({ 
         message: 'Error interno del servidor', 
-        error: err.message,
+        error: isProd ? undefined : err.message,
         stack: process.env.NODE_ENV === 'development' ? err.stack : undefined
     });
 });

@@ -5,6 +5,7 @@ const { getEffectiveProductId } = require('../utils/inventoryUtils');
 const notificationService = require('../services/notification.service');
 const reportPdfHelper = require('../utils/reportPdfHelper');
 const { validateDocumentDuplicate } = require('../utils/documentValidator');
+const { getCompanyIvaRate } = require('../services/taxConfigCache.service');
 const sujetoExcluidoDteService = require('../services/sujetoExcluidoDte.service');
 const aiService = require('../services/ai.service');
 const crypto = require('crypto');
@@ -231,7 +232,8 @@ const createPurchase = async (req, res) => {
         if (tipo_documento_id === '01' || isProviderExempt) {
             finalIva = 0;
         } else if (['03', '05', '06'].includes(tipo_documento_id) && gravadaNum > 0) {
-            finalIva = Math.round(gravadaNum * 0.13 * 100) / 100;
+            const ivaRate = await getCompanyIvaRate(companyId, connection);
+            finalIva = Math.round(gravadaNum * ivaRate * 100) / 100;
         } else {
             finalIva = parseFloat(iva) || 0;
         }
@@ -501,7 +503,8 @@ const updatePurchase = async (req, res) => {
         if (tipo_documento_id === '01' || isProviderExempt) {
             finalIva = 0;
         } else if (['03', '05', '06'].includes(tipo_documento_id) && gravadaNum > 0) {
-            finalIva = Math.round(gravadaNum * 0.13 * 100) / 100;
+            const ivaRate = await getCompanyIvaRate(companyId, connection);
+            finalIva = Math.round(gravadaNum * ivaRate * 100) / 100;
         } else {
             finalIva = parseFloat(iva) || 0;
         }
