@@ -226,7 +226,7 @@ async function emitERET(payload, companyId, user) {
     const branchId = origDte.length > 0 ? origDte[0].branch_id : null;
 
     const [company] = await pool.query(
-        'SELECT nit, api_user, api_password, certificate_path, certificate_password FROM companies WHERE id = ?',
+        'SELECT nit, api_user, api_password, certificate_path, certificate_crt_path, certificate_password FROM companies WHERE id = ?',
         [companyId]
     );
 
@@ -237,12 +237,13 @@ async function emitERET(payload, companyId, user) {
     const certPass = password || company[0].certificate_password;
     const signatureMode = process.env.SIGNATURE_MODE || 'internal';
 
-    if (signatureMode === 'internal' && !company[0].certificate_path) {
+    if (signatureMode === 'internal' && !company[0].certificate_path && !company[0].certificate_crt_path) {
         throw new Error('Certificado no configurado para la empresa (Modo Interno)');
     }
 
     const signResult = await signatureService.signDTE(eretJson, {
         certificatePath: company[0].certificate_path,
+        certificateCrtPath: company[0].certificate_crt_path,
         certificatePassword: certPass,
         nit: company[0].nit,
         ambiente: eretJson.identificacion.ambiente
@@ -252,7 +253,8 @@ async function emitERET(payload, companyId, user) {
         throw new Error(`Falla en firma: ${signResult.message}`);
     }
 
-    const auth = await authenticate(company[0].api_user, company[0].api_password, eretJson.identificacion.ambiente);
+    const effectiveApiUser = (company[0].api_user || '').trim() || String(company[0].nit || '').replace(/\D/g, '');
+    const auth = await authenticate(effectiveApiUser, company[0].api_password, eretJson.identificacion.ambiente);
     if (!auth.success) {
         throw new Error(`Error MH Auth: ${auth.message}`);
     }

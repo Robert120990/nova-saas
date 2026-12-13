@@ -131,7 +131,7 @@ class ContingencyQueueService {
 
         // 2. Fetch full document details
         const [rows] = await pool.query(
-            'SELECT cd.*, c.api_user, c.api_password, d.ambiente, d.id as dte_id, d.venta_id, d.company_id ' +
+            'SELECT cd.*, c.nit, c.api_user, c.api_password, d.ambiente, d.id as dte_id, d.venta_id, d.company_id ' +
             'FROM dte_contingency_documents cd ' +
             'JOIN dtes d ON cd.codigo_generacion = d.codigo_generacion ' +
             'JOIN companies c ON d.company_id = c.id ' +
@@ -166,7 +166,8 @@ class ContingencyQueueService {
         }
 
         // 3. Authenticate with Hacienda
-        const auth = await authenticate(task.api_user, task.api_password, task.ambiente);
+        const effectiveApiUser = (task.api_user || '').trim() || String(task.nit || '').replace(/\D/g, '');
+        const auth = await authenticate(effectiveApiUser, task.api_password, task.ambiente);
         if (!auth.success) {
             throw new Error(`Autenticación MH fallida: ${auth.message}`);
         }
@@ -179,7 +180,7 @@ class ContingencyQueueService {
             tipoDte: task.tipo_documento,
             codigoGeneracion: task.codigo_generacion,
             version: version,
-            apiUser: task.api_user
+            apiUser: effectiveApiUser
         });
 
         const isAlreadyInMH = !result.success && (
@@ -217,7 +218,7 @@ class ContingencyQueueService {
                 [selloRecepcion, formattedDate, updatedJsonStr, task.codigo_generacion]
             );
             await pool.query(
-                'UPDATE sales_headers SET sello_recepcion = COALESCE(?, sello_recepcion), fh_procesamiento = COALESCE(?, fh_procesamiento) WHERE codigo_generacion = ?',
+                'UPDATE sales_headers SET estado = IF(estado = "contingencia", "emitido", estado), sello_recepcion = COALESCE(?, sello_recepcion), fh_procesamiento = COALESCE(?, fh_procesamiento) WHERE codigo_generacion = ?',
                 [selloRecepcion, formattedDate, task.codigo_generacion]
             );
             await pool.query(
@@ -252,13 +253,30 @@ class ContingencyQueueService {
                 [retries, lastErrorMsg, task.id]
             );
 
-            // If error is temporary, throw to trigger BullMQ exponential backoff
-            const isTransient = !result.error?.codigoMsg || ['503', 'ETIMEDOUT', 'ECONNRESET'].some(code => String(result.error).includes(code));
-            if (isTransient) {
+            // If error is temporary, throw to trigger BullMQ exponential backoff (until 5th attempt)
+            const isTransient = !result.error?.codigoMsg || ['503', 'ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED'].some(code => lastErrorMsg.includes(code));
+            if (isTransient && retries < 5) {
                 throw new Error(`Error temporal de conexión con Hacienda: ${lastErrorMsg}`);
             }
 
-            // Definite rejection: update status to REJECTED so SalesHistory and UI display "Rechazado" with AI diagnosis
+            if (isTransient && retries >= 5) {
+                await pool.query(
+                    'UPDATE dte_contingency_documents SET estado_envio = "FAILED", last_error = ? WHERE id = ?',
+                    [lastErrorMsg, task.id]
+                );
+                await pool.query('UPDATE dtes SET status = "ERROR", respuesta_hacienda = ? WHERE codigo_generacion = ?', [lastErrorMsg, task.codigo_generacion]);
+                await pool.query(
+                    'INSERT INTO dte_errors (dte_id, codigo_error, mensaje_error) VALUES (?, "CONT_MAX_RETRY", ?)',
+                    [task.dte_id, lastErrorMsg]
+                );
+                return { success: false, failed: true, error: lastErrorMsg };
+            }
+
+            // Definite rejection: update status to REJECTED and mark contingency doc FAILED so worker won't re-attempt it
+            await pool.query(
+                'UPDATE dte_contingency_documents SET estado_envio = "FAILED", last_error = ? WHERE id = ?',
+                [lastErrorMsg, task.id]
+            );
             await pool.query('UPDATE dtes SET status = "REJECTED", respuesta_hacienda = ? WHERE codigo_generacion = ?', [lastErrorMsg, task.codigo_generacion]);
             await pool.query(
                 'INSERT INTO dte_errors (dte_id, codigo_error, mensaje_error) VALUES (?, "CONT_RETRY_ERR", ?)',
@@ -299,6 +317,9 @@ class ContingencyQueueService {
                         docId: doc.id,
                         codigoGeneracion: doc.codigo_generacion,
                         companyId: doc.company_id
+                    },
+                    opts: {
+                        jobId: `cont-${doc.id}`
                     }
                 }));
 

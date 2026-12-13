@@ -329,11 +329,11 @@ REGLAS DE MULTI-TENENCIA:
 - UNIQUE(company_id, nit)
 
 ### dtes (Documentos DTE)
-- id, codigo_generacion VARCHAR(36) UNIQUE, numero_control VARCHAR(31) UNIQUE
+- id, venta_id, compra_id, gasto_id, codigo_generacion VARCHAR(36) UNIQUE, numero_control VARCHAR(31) UNIQUE
 - tipo_dte VARCHAR(2), company_id, branch_id, usuario_id
 - status ENUM('PENDING','VALIDATED','SIGNED','SENT','ACCEPTED','REJECTED','ERROR','CONTINGENCY','INVALIDADO','CONTINGENCIA_PENDIENTE','RETRANSMITIDO')
 - ambiente ENUM('00'=Test,'01'=Producción)
-- json_original JSON, json_firmado TEXT
+- json_original JSON, json_firmado TEXT, respuesta_hacienda JSON
 - sello_recepcion VARCHAR(255), fh_procesamiento DATETIME
 - created_at, updated_at
 
@@ -359,15 +359,15 @@ REGLAS DE MULTI-TENENCIA:
 - json_enviado JSON, json_firmado TEXT, respuesta_hacienda JSON
 - fecha_envio DATETIME, created_at, updated_at
 
-### dte_contingencias (Periodos de contingencia)
+### dte_contingencies (Periodos de contingencia)
 - id, company_id, branch_id
 - fecha_inicio DATETIME, fecha_fin DATETIME
 - motivo TEXT, tipo_contingencia INT
-- estado ENUM('OPEN','CLOSED')
+- estado ENUM('OPEN','CLOSED'), codigo_generacion VARCHAR(36), sello_recepcion VARCHAR(255), respuesta_hacienda JSON
 - created_at, updated_at
 
 ### dte_contingency_documents (Documentos emitidos en contingencia)
-- id, codigo_generacion VARCHAR(36) UNIQUE, tipo_documento VARCHAR(2)
+- id, contingency_id, codigo_generacion VARCHAR(36) UNIQUE, tipo_documento VARCHAR(2)
 - json_dte JSON, json_firmado TEXT
 - estado_envio ENUM('PENDING','SENT','FAILED')
 - retry_count INT, last_error TEXT

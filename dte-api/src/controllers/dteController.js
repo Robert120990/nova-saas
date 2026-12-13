@@ -283,6 +283,7 @@ async function emit(req, res) {
             // Refirmar con tipoOperacion 2
             const reSignResult = await signatureService.signDTE(dte, {
                 certificatePath: company[0].certificate_path,
+                certificateCrtPath: company[0].certificate_crt_path,
                 certificatePassword: certPass,
                 nit: company[0].nit,
                 ambiente: ambiente
@@ -290,6 +291,8 @@ async function emit(req, res) {
             if (reSignResult.success) {
                 jwsString = typeof reSignResult.jws === 'string' ? reSignResult.jws : reSignResult.jws?.body || JSON.stringify(reSignResult.jws);
                 jwsString = jwsString.replace(/^"|"$/g, '').trim();
+            } else {
+                console.warn(`[AutoContingency] Advertencia al re-firmar DTE ${codigoGeneracion} con tipoOperacion 2: ${reSignResult.message}`);
             }
 
             await pool.query(

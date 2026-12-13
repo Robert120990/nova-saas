@@ -14,14 +14,24 @@ const { authMiddleware, tenantMiddleware } = require('./middlewares/auth');
 const dteController = require('./controllers/dteController');
 const { startContingencyWorker } = require('./jobs/resendContingencyDTE');
 const { startAutoCloseWorker } = require('./jobs/autoCloseContingency');
+const { startQueueWorker } = require('./queue/transmissionQueue');
 const { initValidators } = require('./validators/schemaValidator');
 const { contingencyQueue } = require('./queue');
 
 const app = express();
-const PORT = process.env.PORT || 4005;
+const PORT = process.env.PORT || 5000;
 
 // Initialize Sentry error tracking
 initSentry(app);
+
+// Security headers
+app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+    next();
+});
 
 // File logger fallback setup
 const logsDir = path.join(__dirname, '..', 'logs');
@@ -55,6 +65,7 @@ initHaciendaConfig().catch(() => {});
 // Reconciliación pasiva de contingencia cada 30m (el reenvío principal es reactivo inmediato vía BullMQ)
 startContingencyWorker(1800000);
 startAutoCloseWorker(300000); // Check auto-recovery every 5m
+startQueueWorker(30000); // Procesar cola SQL de transmisión (/dte/transmit) cada 30s
 
 // Routes
 const router = express.Router();

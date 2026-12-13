@@ -30,7 +30,7 @@ async function checkAndAutoCloseContingencies(options = {}) {
         const [openContingencies] = await pool.query(
             'SELECT dc.id, dc.company_id, dc.branch_id, dc.fecha_inicio, ' +
             'TIMESTAMPDIFF(MINUTE, dc.fecha_inicio, NOW()) as minutes_open, ' +
-            'c.api_user, c.api_password, c.ambiente, ' +
+            'c.nit, c.api_user, c.api_password, c.ambiente, ' +
             'b.ambiente AS branch_ambiente ' +
             'FROM dte_contingencies dc ' +
             'JOIN companies c ON dc.company_id = c.id ' +
@@ -47,14 +47,15 @@ async function checkAndAutoCloseContingencies(options = {}) {
         for (const task of openContingencies) {
             try {
                 const ambiente = task.branch_ambiente || task.ambiente;
+                const effectiveApiUser = (task.api_user || '').trim() || String(task.nit || '').replace(/\D/g, '');
 
                 // 2. Comprobar salud real de conexión y autenticación con Hacienda (forzando verificación sin token en caché)
-                const auth = await authenticate(task.api_user, task.api_password, ambiente, true);
+                const auth = await authenticate(effectiveApiUser, task.api_password, ambiente, true);
 
                 if (auth.success) {
                     // 3. Generar, validar, firmar y transmitir el reporte oficial del evento a Hacienda PRIMERO
                     const reportResult = await sendContingencyReport(task.id);
-                    if (reportResult.success) {
+                    if (reportResult.success && reportResult.selloRecepcion) {
                         // 4. Cerrar el período en base de datos SOLO cuando el reporte fue aceptado por MH
                         await stopContingency(task.id);
                         console.log(`[AutoContingencyCloser] ✅ Reporte de contingencia ${task.id} enviado exitosamente a Hacienda. Período cerrado e iniciando retransmisión...`);

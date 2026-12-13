@@ -73,7 +73,7 @@ async function getActiveContingency(companyId) {
 async function sendContingencyReport(contingencyId) {
     const [contingencyRows] = await pool.query(
         'SELECT c.*, comp.nit, comp.razon_social, comp.correo, comp.telefono, comp.ambiente, ' +
-        'comp.api_user, comp.api_password, comp.certificate_path, comp.certificate_password, ' +
+        'comp.api_user, comp.api_password, comp.certificate_path, comp.certificate_crt_path, comp.certificate_password, ' +
         'b.tipo_establecimiento, b.codigo_mh, b.codigo as punto_venta_codigo, b.ambiente AS branch_ambiente ' +
         'FROM dte_contingencies c ' +
         'LEFT JOIN companies comp ON c.company_id = comp.id ' +
@@ -117,8 +117,8 @@ async function sendContingencyReport(contingencyId) {
     const rawPuntoVenta = firstDteEmisor?.codPuntoVenta || con.punto_venta_codigo || null;
     const resolvedCodPuntoVenta = rawPuntoVenta
         ? (String(rawPuntoVenta).startsWith('P')
-            ? String(rawPuntoVenta).padStart(4, '0').substring(0, 4)
-            : `P${String(rawPuntoVenta).padStart(3, '0').substring(0, 3)}`)
+            ? String(rawPuntoVenta).padStart(4, '0').slice(-4)
+            : `P${String(rawPuntoVenta).replace(/\D/g, '').padStart(3, '0').slice(-3)}`)
         : null;
 
     const rawPhone = firstDteEmisor?.telefono || con.telefono || '22222222';
@@ -196,6 +196,7 @@ async function sendContingencyReport(contingencyId) {
         const signatureService = require('../services/signature/signatureService');
         const signResult = await signatureService.signDTE(report, {
             certificatePath: con.certificate_path,
+            certificateCrtPath: con.certificate_crt_path,
             certificatePassword: con.certificate_password,
             nit: con.nit,
             ambiente: ambiente
@@ -205,7 +206,7 @@ async function sendContingencyReport(contingencyId) {
             throw new Error(`Falla en firma del reporte de contingencia: ${signResult.message}`);
         }
 
-        const auth = await authenticate(con.api_user, con.api_password, ambiente);
+        const auth = await authenticate((con.api_user || '').trim() || cleanNit, con.api_password, ambiente);
         if (!auth.success) return { success: false, message: `Error de autenticación MH: ${auth.message}` };
 
         let jwsString = typeof signResult.jws === 'string' ? signResult.jws : signResult.jws?.body || JSON.stringify(signResult.jws);
@@ -228,10 +229,23 @@ async function sendContingencyReport(contingencyId) {
         console.log(`[ContingencyReport] ✅ Evento de contingencia ${report.identificacion.codigoGeneracion} transmitido a MH:`, response.data?.estado || 'OK');
 
         const selloRecepcion = response.data?.selloRecibido || null;
+        const mhEstado = String(response.data?.estado || '').toUpperCase();
+        const isAccepted = Boolean(selloRecepcion) || mhEstado === 'RECIBIDO' || mhEstado === 'PROCESADO';
+
         await pool.query(
             'UPDATE dte_contingencies SET codigo_generacion = ?, sello_recepcion = ?, respuesta_hacienda = ? WHERE id = ?',
             [report.identificacion.codigoGeneracion, selloRecepcion, JSON.stringify(response.data), contingencyId]
         );
+
+        if (!isAccepted) {
+            return {
+                success: false,
+                reportCodigoGeneracion: report.identificacion.codigoGeneracion,
+                selloRecepcion: null,
+                message: response.data?.descripcionMsg || `Evento de contingencia rechazado por MH (${mhEstado || 'SIN ESTADO'})`,
+                haciendaResponse: response.data
+            };
+        }
 
         return {
             success: true,
@@ -260,12 +274,12 @@ async function getContingencyStatus(companyId) {
     );
 
     const [pendingCount] = await pool.query(
-        'SELECT COUNT(*) as count FROM dte_contingency_documents WHERE estado_envio = ?',
-        ['PENDING']
+        'SELECT COUNT(*) as count FROM dte_contingency_documents cd JOIN dte_contingencies c ON cd.contingency_id = c.id WHERE cd.estado_envio = ? AND c.company_id = ?',
+        ['PENDING', companyId]
     );
     const [sentCount] = await pool.query(
-        'SELECT COUNT(*) as count FROM dte_contingency_documents WHERE estado_envio = ?',
-        ['SENT']
+        'SELECT COUNT(*) as count FROM dte_contingency_documents cd JOIN dte_contingencies c ON cd.contingency_id = c.id WHERE cd.estado_envio = ? AND c.company_id = ?',
+        ['SENT', companyId]
     );
 
     const { isSimulatedOutage } = require('../config/haciendaConfig');

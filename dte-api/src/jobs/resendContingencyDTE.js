@@ -12,7 +12,11 @@ const { enrichAcceptedDTE } = require('../services/dte/dteEnricher');
 
 const MAX_RETRIES = 5;
 
+let isProcessingContingency = false;
+
 async function processContingencyQueue() {
+    if (isProcessingContingency) return;
+    isProcessingContingency = true;
     try {
         const { isSimulatedOutage } = require('../config/haciendaConfig');
         const [flagRows] = await pool.query('SELECT flag_value FROM system_runtime_flags WHERE flag_key = "simulated_outage" LIMIT 1');
@@ -26,7 +30,7 @@ async function processContingencyQueue() {
 
         // 1. Get pending contingency documents (solo de empresas cuya contingencia esté CERRADA)
         const [tasks] = await pool.query(
-            'SELECT cd.*, c.api_user, c.api_password, d.ambiente, d.id as dte_id, d.venta_id, d.company_id ' +
+            'SELECT cd.*, c.nit, c.api_user, c.api_password, d.ambiente, d.id as dte_id, d.venta_id, d.company_id ' +
             'FROM dte_contingency_documents cd ' +
             'JOIN dtes d ON cd.codigo_generacion = d.codigo_generacion ' +
             'JOIN companies c ON d.company_id = c.id ' +
@@ -63,7 +67,8 @@ async function processContingencyQueue() {
                 }
 
                 // 2. Authenticate
-                const auth = await authenticate(task.api_user, task.api_password, task.ambiente);
+                const effectiveApiUser = (task.api_user || '').trim() || String(task.nit || '').replace(/\D/g, '');
+                const auth = await authenticate(effectiveApiUser, task.api_password, task.ambiente);
                 if (!auth.success) throw new Error(auth.message);
 
             // 3. Transmit
@@ -74,7 +79,7 @@ async function processContingencyQueue() {
                 tipoDte: task.tipo_documento,
                 codigoGeneracion: task.codigo_generacion,
                 version: version,
-                apiUser: task.api_user
+                apiUser: effectiveApiUser
             });
 
             const isAlreadyInMH = !result.success && (
@@ -113,7 +118,7 @@ async function processContingencyQueue() {
                     [selloRecepcion, formattedDate, updatedJsonStr, task.codigo_generacion]
                 );
                 await pool.query(
-                    'UPDATE sales_headers SET sello_recepcion = COALESCE(?, sello_recepcion), fh_procesamiento = COALESCE(?, fh_procesamiento) WHERE codigo_generacion = ?',
+                    'UPDATE sales_headers SET estado = IF(estado = "contingencia", "emitido", estado), sello_recepcion = COALESCE(?, sello_recepcion), fh_procesamiento = COALESCE(?, fh_procesamiento) WHERE codigo_generacion = ?',
                     [selloRecepcion, formattedDate, task.codigo_generacion]
                 );
                 await pool.query(
@@ -187,6 +192,8 @@ async function processContingencyQueue() {
     }
 } catch (err) {
     console.error('[ContingencyWorker] Error general en cola de contingencia:', err.message);
+} finally {
+    isProcessingContingency = false;
 }
 }
 

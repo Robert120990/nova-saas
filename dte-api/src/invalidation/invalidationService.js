@@ -224,6 +224,7 @@ async function invalidateDTE(payload, companyId, user) {
         invalidacionJson,
         {
             certificatePath: company.certificate_path,
+            certificateCrtPath: company.certificate_crt_path,
             certificatePassword: company.certificate_password,
             nit: company.nit,
             ambiente: dte.ambiente
@@ -235,7 +236,8 @@ async function invalidateDTE(payload, companyId, user) {
     }
 
     // 4. Enviar a Hacienda
-    const auth = await authenticate(company.api_user, company.api_password, dte.ambiente);
+    const effectiveApiUser = (company.api_user || '').trim() || String(company.nit || '').replace(/\D/g, '');
+    const auth = await authenticate(effectiveApiUser, company.api_password, dte.ambiente);
     if (!auth.success) {
         throw new Error(`Error de autenticación: ${auth.message}`);
     }
@@ -253,10 +255,12 @@ async function invalidateDTE(payload, companyId, user) {
             headers: {
                 'Authorization': auth.token,
                 'Content-Type': 'application/json'
-            }
+            },
+            timeout: 15000
         });
 
         const status = response.data.estado; // "PROCESADO" si es aceptado
+        const isAccepted = status === 'PROCESADO';
 
         // 5. Guardar evento de invalidación
         await pool.query(
@@ -266,7 +270,7 @@ async function invalidateDTE(payload, companyId, user) {
                 dte.tipo_dte,
                 motivo,
                 descripcion,
-                status === 'PROCESADO' ? 'ACCEPTED' : 'REJECTED',
+                isAccepted ? 'ACCEPTED' : 'REJECTED',
                 JSON.stringify(invalidacionJson),
                 signResult.jws,
                 JSON.stringify(response.data),
@@ -274,7 +278,7 @@ async function invalidateDTE(payload, companyId, user) {
             ]
         );
 
-        if (status === 'PROCESADO') {
+        if (isAccepted) {
             await pool.query('UPDATE dtes SET status = "INVALIDADO" WHERE id = ?', [dte.id]);
             if (dte.venta_id) {
                 await pool.query('UPDATE sales_headers SET estado = "invalidado" WHERE id = ?', [dte.venta_id]);
@@ -286,8 +290,9 @@ async function invalidateDTE(payload, companyId, user) {
         }
 
         return {
-            success: true,
+            success: isAccepted,
             status: status,
+            message: isAccepted ? 'Invalidación aceptada por Hacienda' : (response.data?.descripcionMsg || 'Invalidación rechazada por Hacienda'),
             data: response.data
         };
 
@@ -320,10 +325,11 @@ async function invalidateDTE(payload, companyId, user) {
 }
 
 async function getInvalidationStatus(codigoGeneracion, companyId) {
-    const [rows] = await pool.query(
-        'SELECT * FROM dte_invalidations WHERE codigo_generacion_dte = ? ORDER BY created_at DESC LIMIT 1',
-        [codigoGeneracion]
-    );
+    const query = companyId
+        ? 'SELECT di.* FROM dte_invalidations di JOIN dtes d ON d.codigo_generacion = di.codigo_generacion_dte WHERE di.codigo_generacion_dte = ? AND d.company_id = ? ORDER BY di.created_at DESC LIMIT 1'
+        : 'SELECT * FROM dte_invalidations WHERE codigo_generacion_dte = ? ORDER BY created_at DESC LIMIT 1';
+    const params = companyId ? [codigoGeneracion, companyId] : [codigoGeneracion];
+    const [rows] = await pool.query(query, params);
 
     if (rows.length === 0) {
         return { success: false, message: 'No hay eventos de invalidación para este DTE' };

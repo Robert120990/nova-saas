@@ -47,16 +47,32 @@ async function buildPayloadFromSale(dteRecord, newReceptor, companyId) {
         [ventaId]
     );
     const documentoRelacionado = [];
+    const controlNumsToResolve = [...new Set(
+        linkedRows
+            .map(d => (d.doc_number || '').trim().toUpperCase())
+            .filter(num => num.startsWith('DTE-'))
+    )];
+    const resolvedDteMap = new Map();
+    if (controlNumsToResolve.length > 0) {
+        const [origDtes] = await pool.query(
+            'SELECT numero_control, codigo_generacion FROM dtes WHERE company_id = ? AND (numero_control IN (?) OR codigo_generacion IN (?))',
+            [companyId, controlNumsToResolve, controlNumsToResolve]
+        );
+        for (const row of origDtes) {
+            if (row.codigo_generacion) {
+                if (row.numero_control) resolvedDteMap.set(String(row.numero_control).toUpperCase(), row.codigo_generacion);
+                resolvedDteMap.set(String(row.codigo_generacion).toUpperCase(), row.codigo_generacion);
+            }
+        }
+    }
+
     for (const doc of linkedRows) {
         let docNum = (doc.doc_number || '').trim().toUpperCase();
         let genType = parseInt(doc.generation_type) || 2;
         if (docNum.startsWith('DTE-')) {
-            const [origDte] = await pool.query(
-                'SELECT codigo_generacion FROM dtes WHERE (numero_control = ? OR codigo_generacion = ?) AND company_id = ? LIMIT 1',
-                [docNum, docNum, companyId]
-            );
-            if (origDte.length > 0 && origDte[0].codigo_generacion) {
-                docNum = origDte[0].codigo_generacion;
+            const resolvedUuid = resolvedDteMap.get(docNum);
+            if (resolvedUuid) {
+                docNum = resolvedUuid;
                 genType = 1;
                 await pool.query('UPDATE sales_linked_documents SET doc_number = ?, generation_type = 1 WHERE id = ?', [docNum, doc.id]).catch(() => {});
             }
@@ -342,7 +358,7 @@ async function retransmit(req, res) {
 
         // 3. Get Company credentials
         const [company] = await pool.query(
-            'SELECT nit, api_user, api_password, certificate_path, certificate_password, ambiente FROM companies WHERE id = ?',
+            'SELECT nit, api_user, api_password, certificate_path, certificate_crt_path, certificate_password, ambiente FROM companies WHERE id = ?',
             [req.company_id]
         );
         const certPass = company[0].certificate_password;
@@ -352,6 +368,7 @@ async function retransmit(req, res) {
         // 4. Sign Document
         const signResult = await signatureService.signDTE(dteJson, {
             certificatePath: company[0].certificate_path,
+            certificateCrtPath: company[0].certificate_crt_path,
             certificatePassword: certPass,
             nit: company[0].nit,
             ambiente: ambiente
@@ -362,7 +379,8 @@ async function retransmit(req, res) {
         }
 
         // 5. Authenticate with Hacienda
-        const auth = await transmissionService.authenticate(company[0].api_user, company[0].api_password, ambiente);
+        const effectiveApiUser = (company[0].api_user || '').trim() || String(company[0].nit || '').replace(/\D/g, '');
+        const auth = await transmissionService.authenticate(effectiveApiUser, company[0].api_password, ambiente);
         if (!auth.success) {
             throw new Error(`Error MH Auth: ${auth.message}`);
         }
@@ -378,7 +396,8 @@ async function retransmit(req, res) {
             ambiente: getMHAmbiente(ambiente),
             tipoDte: tipoDte,
             codigoGeneracion: codigoGeneracion,
-            version: version
+            version: version,
+            apiUser: effectiveApiUser
         });
 
         // 7. Update Database
