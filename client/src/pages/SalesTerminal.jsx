@@ -201,6 +201,14 @@ const SalesTerminal = () => {
     });
     const userDisabledRetencionRef = useRef(false);
     const userDisabledPercepcionRef = useRef(false);
+    const authRedirectTimerRef = useRef(null);
+
+    useEffect(() => () => {
+        if (authRedirectTimerRef.current) {
+            clearTimeout(authRedirectTimerRef.current);
+            authRedirectTimerRef.current = null;
+        }
+    }, []);
     const [sellerId, setSellerId] = useState(() => {
         const snap = getFreshUpdateSnapshot();
         if (snap?.sellerId !== undefined) return snap.sellerId || '';
@@ -2018,6 +2026,7 @@ const SalesTerminal = () => {
 
             localStorage.removeItem(DRAFT_KEY);
             queryClient.invalidateQueries({ queryKey: ['sales'] });
+            queryClient.invalidateQueries({ queryKey: ['sales-history'] });
             queryClient.invalidateQueries({ queryKey: ['sales-company-egg-lots'] });
             queryClient.invalidateQueries({ queryKey: ['sales-company-shell-egg-lots'] });
             queryClient.invalidateQueries({ queryKey: ['products'] });
@@ -3601,14 +3610,15 @@ const SalesTerminal = () => {
             const msg = error.response?.data?.message || `Error: ${error.message}`;
             toast.error(msg);
 
-            // Si el error es por token expirado o no autorizado (401/403 del middleware global)
-            if (error.response?.status === 401 || error.response?.status === 403) {
+            // Solo redirigir a /login si la sesión del usuario expiró (401), nunca por 403 (permiso/restricción)
+            if (error.response?.status === 401) {
                 const isSellerError = error.response.data?.message?.toLowerCase().includes('contraseña') ||
                                     error.response.data?.message?.toLowerCase().includes('vendedor');
                 if (isSellerError) return;
 
                 toast.error('Sesión no válida o expirada. Redirigiendo...', { id: 'session-expired' });
-                setTimeout(() => navigate('/login'), 2000);
+                if (authRedirectTimerRef.current) clearTimeout(authRedirectTimerRef.current);
+                authRedirectTimerRef.current = setTimeout(() => navigate('/login'), 2000);
             }
         }
     };

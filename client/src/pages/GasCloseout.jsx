@@ -250,7 +250,7 @@ const GasCloseout = () => {
         if (!isTabActive) return undefined;
         const onModalEscape = (e) => {
             if (e.key === 'Escape') {
-                const openKey = ['gastos', 'remesas', 'cupones', 'descuentos', 'adelantos', 'tarjetas', 'creditos', 'vales', 'anticipos', 'trupput']
+                const openKey = ['gastos', 'remesas', 'cupones', 'descuentos', 'adelantos', 'tarjetas', 'cheques', 'creditos', 'vales', 'anticipos', 'trupput']
                     .find(k => {
                         switch (k) {
                             case 'gastos': return showGastosModal;
@@ -3153,7 +3153,7 @@ const GasCloseout = () => {
                                 setDeletedCloseoutModal(false);
                                 setDeletedCloseoutId(null);
                                 setSearchParams({}, { replace: true });
-                                window.location.href = '/gasolinera/cierre';
+                                window.location.href = '/gas-station/cierre-lecturas';
                             }}
                             className="px-5 py-2.5 text-xs font-black uppercase tracking-wider text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl transition-all shadow-md hover:shadow-indigo-500/20"
                         >

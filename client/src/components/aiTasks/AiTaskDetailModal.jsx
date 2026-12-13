@@ -41,6 +41,8 @@ const AiTaskDetailModal = ({ isOpen, onClose, taskId, initialTab = 'logs', onTas
     const [isCancelling, setIsCancelling] = useState(false);
     const [isRetrying, setIsRetrying] = useState(false);
     const logContainerRef = useRef(null);
+    const onTaskUpdatedRef = useRef(onTaskUpdated);
+    onTaskUpdatedRef.current = onTaskUpdated;
 
     const normalizeTaskData = (data) => (data ? {
         ...data,
@@ -71,9 +73,20 @@ const AiTaskDetailModal = ({ isOpen, onClose, taskId, initialTab = 'logs', onTas
 
     useEffect(() => {
         if (!isOpen || !taskId) return;
+        const token = localStorage.getItem('token');
+        if (!token) return;
         let eventSource = null;
         try {
-            eventSource = new EventSource(`/api/agent-tasks/${taskId}/stream`);
+            const params = new URLSearchParams({ token });
+            let companyId = axios.defaults.headers.common['x-company-id'];
+            if (!companyId) {
+                try {
+                    companyId = JSON.parse(localStorage.getItem('user') || '{}')?.company_id;
+                } catch { /* ignore */ }
+            }
+            if (companyId) params.set('company_id', String(companyId));
+            const baseUrl = (axios.defaults.baseURL || '').replace(/\/$/, '');
+            eventSource = new EventSource(`${baseUrl}/api/agent-tasks/${taskId}/stream?${params.toString()}`);
             eventSource.addEventListener('task_log', (e) => {
                 try { const nl = JSON.parse(e.data); setLogs((prev) => (prev.some((l) => l.id === nl.id) ? prev : [...prev, nl])); } catch { /* ignore */ }
             });
@@ -82,12 +95,12 @@ const AiTaskDetailModal = ({ isOpen, onClose, taskId, initialTab = 'logs', onTas
                     const updates = JSON.parse(e.data);
                     setTask((prev) => (prev ? { ...prev, ...updates } : prev));
                     if (updates.status === 'completada' && updates.result) setActiveTab('result');
-                    if (onTaskUpdated) onTaskUpdated();
+                    if (onTaskUpdatedRef.current) onTaskUpdatedRef.current();
                 } catch { /* ignore */ }
             });
         } catch (err) { console.error('SSE Error:', err); }
         return () => { if (eventSource) eventSource.close(); };
-    }, [isOpen, taskId, onTaskUpdated]);
+    }, [isOpen, taskId]);
 
     useEffect(() => {
         if (activeTab === 'logs' && logContainerRef.current) {

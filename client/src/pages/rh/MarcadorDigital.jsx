@@ -160,7 +160,7 @@ const MarcadorDigital = () => {
                     <p className="text-xs text-slate-500 leading-relaxed">
                         El módulo de control biométrico se activa de forma independiente por empresa. Si esta empresa cuenta con reloj biométrico, puede habilitarlo desde <strong>Módulos por Empresa</strong>.
                     </p>
-                    <Link to="/config/modulos-empresa" className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-sm">
+                    <Link to="/configuracion/modulos-empresa" className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-sm">
                         <Layers className="w-4 h-4" />
                         Ir a Módulos por Empresa
                     </Link>

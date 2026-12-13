@@ -1,12 +1,26 @@
 import { useEffect, useRef, useCallback, useState } from 'react';
 import { createAuthenticatedSocket } from '../../../utils/webSocketUtils';
 
+// Instancia compartida de AudioContext para evitar fugas de contextos Web Audio en Chrome
+let sharedAudioContext = null;
+
+function getSharedAudioContext() {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!sharedAudioContext || sharedAudioContext.state === 'closed') {
+        sharedAudioContext = new AudioCtx();
+    }
+    if (sharedAudioContext.state === 'suspended') {
+        sharedAudioContext.resume().catch(() => {});
+    }
+    return sharedAudioContext;
+}
+
 // Reproduce timbres sonoros sintetizados mediante Web Audio API (cero dependencias de archivos mp3 externos)
 function playTone(type = 'chime') {
     try {
-        const AudioContext = window.AudioContext || window.webkitAudioContext;
-        if (!AudioContext) return;
-        const ctx = new AudioContext();
+        const ctx = getSharedAudioContext();
+        if (!ctx) return;
 
         if (type === 'alert') {
             // Tono de alerta de anulación (urgente / grave)

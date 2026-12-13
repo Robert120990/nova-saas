@@ -594,7 +594,7 @@ const Expenses = () => {
 
     const { data: taxSettings } = useQuery({
         queryKey: ['tax-settings'],
-        queryFn: async () => unwrapList(await axios.get('/api/taxes')),
+        queryFn: async () => (await axios.get('/api/taxes')).data,
     });
 
     // Expenses History Query

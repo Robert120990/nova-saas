@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import axios from 'axios';
 import { toast } from 'sonner';
 import { printTicket } from '../utils/qzPrint';
@@ -13,7 +13,7 @@ import {
     ArrowUpDown, ArrowUp, ArrowDown, Truck, Wrench
 } from 'lucide-react';
 import Money from '../components/ui/Money';
-import { formatDateTime } from '../utils/dateUtils';
+import { formatDate, formatDateTime } from '../utils/dateUtils';
 import { 
     SaleDetailModal, 
     SaleActionsMenu,
@@ -185,7 +185,7 @@ const SalesHistory = () => {
             };
             return (await axios.get('/api/sales', { params })).data;
         },
-        keepPreviousData: true
+        placeholderData: keepPreviousData
     });
 
     const sortedSales = useMemo(() => {
@@ -565,7 +565,7 @@ const SalesHistory = () => {
             const companyName = detail.company_razon_social || user?.company_name || detail.branch_name || 'EMPRESA';
             const companyNit = detail.company_nit || '';
             const companyNrc = detail.company_nrc || '';
-            const fechaStr = detail.fecha_emision ? new Date(detail.fecha_emision).toLocaleDateString('es-SV') : '';
+            const fechaStr = detail.fecha_emision ? formatDate(detail.fecha_emision, '') : '';
             const horaStr = detail.hora_emision || '';
             let branchAddr = detail.branch_address || '';
             if (!branchAddr && detail.branch_id) {
@@ -1046,10 +1046,10 @@ const SalesHistory = () => {
                         <tr key={sale.id} className="hover:bg-slate-50 transition-colors border-b border-slate-100 last:border-0 text-sm">
                             <td className="px-4 py-1">
                                 <span className="text-[11px] font-bold text-slate-600 block leading-tight">
-                                    {formatDateTime(sale.fh_procesamiento || `${sale.fecha_emision.substring(0, 10)}T${sale.hora_emision}`).split(' ')[0]}
+                                    {formatDateTime(sale.fh_procesamiento || (sale.fecha_emision ? `${String(sale.fecha_emision).substring(0, 10)}T${sale.hora_emision || '00:00:00'}` : '')).split(' ')[0]}
                                 </span>
                                 <span className="text-[10px] text-slate-400 font-medium lowercase tracking-tighter">
-                                    {formatDateTime(sale.fh_procesamiento || `${sale.fecha_emision.substring(0, 10)}T${sale.hora_emision}`).split(' ')[1]}
+                                    {formatDateTime(sale.fh_procesamiento || (sale.fecha_emision ? `${String(sale.fecha_emision).substring(0, 10)}T${sale.hora_emision || '00:00:00'}` : '')).split(' ')[1] || ''}
                                 </span>
                             </td>
                             <td className="px-4 py-1">

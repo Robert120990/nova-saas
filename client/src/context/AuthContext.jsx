@@ -21,6 +21,8 @@ export const AuthProvider = ({ children }) => {
     const [loading, setLoading] = useState(true);
     const heartbeatRef = useRef(null);
     const isLoggingOutRef = useRef(false);
+    const userRef = useRef(user);
+    userRef.current = user;
     const queryClient = useQueryClient();
     const navigate = useNavigate();
 
@@ -113,7 +115,7 @@ export const AuthProvider = ({ children }) => {
                         reqUrl.includes('/api/auth/heartbeat') ||
                         reqUrl.includes('/api/auth/logout');
 
-                    if (!isExcludedRequest && (user || localStorage.getItem('token')) && !isLoggingOutRef.current) {
+                    if (!isExcludedRequest && (userRef.current || localStorage.getItem('token')) && !isLoggingOutRef.current) {
                         forceLocalLogoutRef.current({
                             reason: error.response?.data?.reason || 'expired',
                             message: error.response?.data?.message || 'Sesión expirada. Por favor, inicie sesión de nuevo.'
@@ -131,11 +133,11 @@ export const AuthProvider = ({ children }) => {
         );
 
         return () => axios.interceptors.response.eject(interceptor);
-    }, [user]);
+    }, []);
 
     // 3. Heartbeat loop
     useEffect(() => {
-        if (!user) return;
+        if (!user?.id) return;
 
         const sendHeartbeat = async () => {
             try {
@@ -146,17 +148,18 @@ export const AuthProvider = ({ children }) => {
                         message: data.message
                     });
                 } else {
+                    const currentUser = userRef.current;
                     const userUpdates = {};
                     if (
                         typeof data.enable_workspace_tabs === 'boolean' &&
-                        Boolean(user?.enable_workspace_tabs) !== data.enable_workspace_tabs
+                        Boolean(currentUser?.enable_workspace_tabs) !== data.enable_workspace_tabs
                     ) {
                         userUpdates.enable_workspace_tabs = data.enable_workspace_tabs;
                     }
                     if (
                         typeof data.update_policy === 'string' &&
                         ['prompt', 'auto', 'manual'].includes(data.update_policy) &&
-                        (user?.update_policy || 'prompt') !== data.update_policy
+                        (currentUser?.update_policy || 'prompt') !== data.update_policy
                     ) {
                         userUpdates.update_policy = data.update_policy;
                     }
@@ -183,11 +186,11 @@ export const AuthProvider = ({ children }) => {
                 heartbeatRef.current = null;
             }
         };
-    }, [user]);
+    }, [user?.id]);
 
     // 4. Real-time session termination & multi-tab logout sync
     useEffect(() => {
-        if (!user) return;
+        if (!user?.id) return;
 
         const handleSessionTerminated = (event) => {
             const detail = event?.detail || {};
@@ -214,7 +217,7 @@ export const AuthProvider = ({ children }) => {
             window.removeEventListener('auth:session-terminated', handleSessionTerminated);
             window.removeEventListener('storage', handleStorageChange);
         };
-    }, [user, navigate, queryClient]);
+    }, [user?.id, navigate, queryClient]);
 
     const login = async (username, password) => {
         try {
@@ -283,10 +286,25 @@ export const AuthProvider = ({ children }) => {
         // El guardado debe ser síncrono antes del estado para evitar race conditions
         localStorage.setItem('user', JSON.stringify(nextUser));
         setUser(nextUser);
-        
-        // Notificamos a otras pestañas
-        window.dispatchEvent(new Event('storage'));
     };
+
+    const hasPermission = React.useCallback((permission) => {
+        if (!user) return false;
+        const roleUpper = String(user.role || '').toUpperCase();
+        if (roleUpper === 'SUPERADMIN') return true;
+        let perms = [];
+        if (Array.isArray(user.permissions)) {
+            perms = user.permissions;
+        } else if (typeof user.permissions === 'string') {
+            try {
+                const parsed = JSON.parse(user.permissions);
+                if (Array.isArray(parsed)) perms = parsed;
+            } catch { /* ignore */ }
+        }
+        return Array.isArray(permission)
+            ? permission.some((p) => perms.includes(p))
+            : perms.includes(permission);
+    }, [user]);
 
     const authValue = React.useMemo(() => ({
         user,
@@ -294,8 +312,9 @@ export const AuthProvider = ({ children }) => {
         logout,
         loading,
         updateUser,
-        selectContext
-    }), [user, loading]);
+        selectContext,
+        hasPermission
+    }), [user, loading, hasPermission]);
 
     return (
         <AuthContext.Provider value={authValue}>

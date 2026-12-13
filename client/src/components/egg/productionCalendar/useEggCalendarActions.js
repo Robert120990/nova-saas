@@ -372,7 +372,7 @@ export default function useEggCalendarActions({
         try {
             setIsAlteringDate(true);
             if (alterDateItem.type === 'production') {
-                await axios.patch(`/api/egg-industrial/calendar/${alterDateItem.id}`, { production_date: newAlteredDate });
+                await axios.patch(`/api/egg-industrial/calendar/${alterDateItem.id}/move`, { production_date: newAlteredDate });
                 toast.success('Fecha de producción reprogramada exitosamente.');
                 fetchProductions();
             } else {

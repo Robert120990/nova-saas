@@ -58,7 +58,7 @@ export default function RestaurantOrdersHistory() {
     // Consulta de meseros para filtro
     const { data: rawWaiters = [] } = useQuery({
         queryKey: ['restaurant-waiters-list', branchId],
-        queryFn: async () => unwrapList(await axios.get('/api/waiters', { params: { branch_id: branchId } }))
+        queryFn: async () => unwrapList(await axios.get('/api/restaurant/waiters', { params: { branch_id: branchId } }))
     });
 
     const orders = useMemo(() => Array.isArray(rawOrders) ? rawOrders : [], [rawOrders]);

@@ -29,15 +29,15 @@ const CustomerDiscounts = () => {
     const [filterBranchId, setFilterBranchId] = useState('');
     const [formData, setFormData] = useState(INITIAL_FORM);
 
+    const normalizedRole = String(user?.role || '').toUpperCase();
     const canManageDiscounts = Boolean(
-        !hasPermission ||
-        user?.role === 'SUPERADMIN' ||
-        user?.role === 'ADMIN' ||
-        hasPermission('edit_customer_discounts') ||
-        hasPermission('manage_discounts') ||
-        hasPermission('manage_sales') ||
-        hasPermission('manage_customers') ||
-        true
+        normalizedRole === 'SUPERADMIN' ||
+        normalizedRole === 'ADMIN' ||
+        hasPermission?.('manage_customer_discounts') ||
+        hasPermission?.('edit_customer_discounts') ||
+        hasPermission?.('manage_discounts') ||
+        hasPermission?.('manage_sales') ||
+        hasPermission?.('manage_customers')
     );
 
     const { data: branches = [] } = useQuery({

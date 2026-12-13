@@ -63,6 +63,7 @@ const GasDespachadorNozzles = () => {
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['gas-despachador-nozzles', selectedDespachadorId] });
             queryClient.invalidateQueries({ queryKey: ['gas-despachador-nozzles-all'] });
+            queryClient.invalidateQueries({ queryKey: ['gas-despachador-nozzles-all-page'] });
             setSavingNozzleId(null);
         },
         onError: (error) => {
