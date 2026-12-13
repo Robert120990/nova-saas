@@ -7,7 +7,7 @@ const applyMonthlyPlan = async (req, res) => {
         const { productions, overwrite_existing } = req.body;
 
         if (!Array.isArray(productions) || productions.length === 0) {
-            connection.release();
+            await connection.rollback();
             return res.status(400).json({ message: 'No se enviaron producciones para programar.' });
         }
 
@@ -90,7 +90,6 @@ const applyMonthlyPlan = async (req, res) => {
         }
 
         await connection.commit();
-        connection.release();
 
         res.json({
             success: true,
@@ -98,10 +97,11 @@ const applyMonthlyPlan = async (req, res) => {
             message: `Se programaron exitosamente ${insertedCount} lotes con numeración juliana en el calendario.`
         });
     } catch (error) {
-        await connection.rollback();
-        connection.release();
+        await connection.rollback().catch(() => {});
         console.error('Error al aplicar plan mensual:', error);
         res.status(500).json({ message: error.message });
+    } finally {
+        connection.release();
     }
 };
 module.exports = { applyMonthlyPlan };

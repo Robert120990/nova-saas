@@ -981,7 +981,6 @@ const editDTEItems = async (req, res) => {
             );
 
             await connection.commit();
-            connection.release();
 
             // Send email asynchronously via background queue
             mailerService.queueDTEEmail(id, req.company_id).catch(err => {
@@ -990,9 +989,10 @@ const editDTEItems = async (req, res) => {
 
             res.json({ success: true, message: 'Items actualizados correctamente' });
         } catch (err) {
-            await connection.rollback();
-            connection.release();
+            await connection.rollback().catch(() => {});
             throw err;
+        } finally {
+            connection.release();
         }
     } catch (error) {
         console.error('[editDTEItems] Error:', error);
@@ -1028,8 +1028,8 @@ const getDteStats = async (req, res) => {
                 COUNT(CASE WHEN (h.sello_recepcion IS NOT NULL AND h.sello_recepcion != '') THEN 1 END) as total_aceptados,
                 COUNT(CASE WHEN h.estado = 'anulado' OR EXISTS (SELECT 1 FROM dtes d WHERE d.company_id = h.company_id AND d.venta_id = h.id AND d.status = 'INVALIDADO') THEN 1 END) as total_invalidados,
                 COUNT(CASE WHEN (h.sello_recepcion IS NULL OR h.sello_recepcion = '') AND h.estado != 'anulado' AND EXISTS (SELECT 1 FROM dtes d WHERE d.company_id = h.company_id AND d.venta_id = h.id AND d.status = 'REJECTED') THEN 1 END) as total_rechazados,
-                COUNT(CASE WHEN (h.sello_recepcion IS NULL OR h.sello_recepcion = '') AND h.estado != 'anulado' AND EXISTS (SELECT 1 FROM dtes d WHERE d.company_id = h.company_id AND d.venta_id = h.id AND d.status = 'CONTINGENCIA') THEN 1 END) as total_contingencia,
-                COUNT(CASE WHEN h.codigo_generacion IS NOT NULL AND h.codigo_generacion != '' AND (h.sello_recepcion IS NULL OR h.sello_recepcion = '') AND h.estado != 'anulado' AND NOT EXISTS (SELECT 1 FROM dtes d WHERE d.company_id = h.company_id AND d.venta_id = h.id AND d.status IN ('REJECTED', 'CONTINGENCIA')) THEN 1 END) as total_pendientes,
+                COUNT(CASE WHEN (h.sello_recepcion IS NULL OR h.sello_recepcion = '') AND h.estado != 'anulado' AND EXISTS (SELECT 1 FROM dtes d WHERE d.company_id = h.company_id AND d.venta_id = h.id AND d.status IN ('CONTINGENCIA_PENDIENTE', 'CONTINGENCY')) THEN 1 END) as total_contingencia,
+                COUNT(CASE WHEN h.codigo_generacion IS NOT NULL AND h.codigo_generacion != '' AND (h.sello_recepcion IS NULL OR h.sello_recepcion = '') AND h.estado != 'anulado' AND NOT EXISTS (SELECT 1 FROM dtes d WHERE d.company_id = h.company_id AND d.venta_id = h.id AND d.status IN ('REJECTED', 'CONTINGENCIA_PENDIENTE', 'CONTINGENCY')) THEN 1 END) as total_pendientes,
                 
                 SUM(h.total_pagar) as total_monto_ventas,
                 SUM(CASE WHEN h.codigo_generacion IS NOT NULL AND h.codigo_generacion != '' THEN h.total_pagar ELSE 0 END) as total_monto_dtes

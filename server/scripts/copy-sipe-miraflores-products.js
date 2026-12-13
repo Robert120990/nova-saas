@@ -30,6 +30,7 @@ const BATCH_SIZE = 500;
 const cleanText = (val) => {
     if (val === null || val === undefined) return '';
     return String(val)
+        // eslint-disable-next-line no-control-regex
         .replace(/[\x00-\x1F\x7F]+/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();

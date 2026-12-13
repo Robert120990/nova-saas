@@ -77,6 +77,7 @@ exports.updateTank = async (req, res) => {
 
 exports.deleteTank = async (req, res) => {
     const connection = await pool.getConnection();
+    let txStarted = false;
     try {
         const { id } = req.params;
         const isSuperAdmin = req.user?.role === 'SuperAdmin' || req.user?.role?.toLowerCase() === 'superadmin';
@@ -93,7 +94,6 @@ exports.deleteTank = async (req, res) => {
             }
         }
         if (!hasPrivilege) {
-            connection.release();
             return res.status(403).json({ message: 'No tiene privilegios para eliminar tanques' });
         }
 
@@ -103,7 +103,6 @@ exports.deleteTank = async (req, res) => {
             [id, req.company_id]
         );
         if (tanks.length === 0) {
-            connection.release();
             return res.status(404).json({ message: 'Tanque no encontrado' });
         }
         const tank = tanks[0];
@@ -112,12 +111,12 @@ exports.deleteTank = async (req, res) => {
         if (!isSuperAdmin) {
             const targetBranchId = req.headers['x-branch-id'] ? parseInt(req.headers['x-branch-id']) : (req.branch_id || req.user?.branch_id);
             if (targetBranchId && tank.branch_id && tank.branch_id != targetBranchId) {
-                connection.release();
                 return res.status(403).json({ message: 'No tiene privilegios para eliminar tanques de otra sucursal' });
             }
         }
 
         await connection.beginTransaction();
+        txStarted = true;
 
         // 4. Limpiar lecturas en turnos abiertos para este tanque (para que no bloqueen el cierre del turno)
         await connection.query(`
@@ -141,17 +140,20 @@ exports.deleteTank = async (req, res) => {
 
         if (deleteResult.affectedRows === 0) {
             await connection.rollback();
-            connection.release();
+            txStarted = false;
             return res.status(404).json({ message: 'Tanque no encontrado para eliminar' });
         }
 
         await connection.commit();
-        connection.release();
+        txStarted = false;
         res.json({ message: 'Tanque eliminado exitosamente' });
     } catch (error) {
-        await connection.rollback();
-        connection.release();
+        if (txStarted) {
+            await connection.rollback().catch(() => {});
+        }
         console.error('Error deleteTank:', error);
         res.status(500).json({ message: error.message || 'Error al eliminar tanque' });
+    } finally {
+        connection.release();
     }
 };

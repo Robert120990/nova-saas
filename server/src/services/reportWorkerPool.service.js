@@ -77,14 +77,17 @@ class ReportWorkerPool {
 
             worker.on('exit', (code) => {
                 if (this.disabled || this.isTerminating) return;
+                const currentIdx = this.workers.indexOf(workerObj);
+                if (currentIdx === -1) {
+                    // Already removed and replaced (e.g. by timeout handler)
+                    return;
+                }
                 if (code !== 0) {
                     console.warn(`[ReportWorkerPool] Worker ${index} stopped with exit code ${code}. Respawning...`);
                 }
-                const currentIdx = this.workers.findIndex(w => w.id === index);
-                if (currentIdx !== -1) {
-                    this.workers.splice(currentIdx, 1);
-                }
+                this.workers.splice(currentIdx, 1);
                 this.spawnWorker(index);
+                this.processQueue();
             });
 
             this.workers.push(workerObj);

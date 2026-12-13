@@ -37,9 +37,8 @@ const editDTEItems = async (req, res) => {
         }
 
         const connection = await pool.getConnection();
-        await connection.beginTransaction();
-
         try {
+            await connection.beginTransaction();
             const [existingItems] = await connection.query(
                 'SELECT id, codigo FROM sales_items WHERE sale_id = ? ORDER BY id ASC',
                 [id]
@@ -185,7 +184,6 @@ const editDTEItems = async (req, res) => {
             );
 
             await connection.commit();
-            connection.release();
 
             mailerService.queueDTEEmail(id, req.company_id).catch((err) => {
                 console.error('[editDTEItems] Error enqueuing email:', err.message);
@@ -193,9 +191,10 @@ const editDTEItems = async (req, res) => {
 
             res.json({ success: true, message: 'Items actualizados correctamente' });
         } catch (err) {
-            await connection.rollback();
-            connection.release();
+            await connection.rollback().catch(() => {});
             throw err;
+        } finally {
+            connection.release();
         }
     } catch (error) {
         console.error('[editDTEItems] Error:', error);

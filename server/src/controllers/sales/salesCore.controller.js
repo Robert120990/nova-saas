@@ -268,39 +268,60 @@ const createSale = async (req, res) => {
                 const generalDiscount = parseFloat(header.descuento_general || header.total_descuento || 0);
                 const totalDiscounts = totalItemDiscounts + generalDiscount;
 
+                const needsAmountCheck = maxAmount !== null && totalDiscounts > (maxAmount + 0.01) && !(generalDiscount > 0);
+                const needsPctCheck = maxPercentage !== null && items.some(it => (parseFloat(it.monto_descuento) || 0) > 0);
+                const authorizedDiscountProductIds = new Set();
+
+                if (needsAmountCheck || needsPctCheck) {
+                    const discountedProductIds = [...new Set(
+                        items
+                            .filter(it => (parseFloat(it.monto_descuento) || 0) > 0 && it.product_id)
+                            .map(it => Number(it.product_id))
+                            .filter(pid => Number.isInteger(pid) && pid > 0)
+                    )];
+
+                    if (discountedProductIds.length > 0) {
+                        const [prodRulesRows] = await connection.query(
+                            `SELECT DISTINCT product_id FROM product_discount_rules 
+                             WHERE product_id IN (?) AND company_id = ? AND active = 1
+                             AND (start_date IS NULL OR start_date <= CURDATE())
+                             AND (end_date IS NULL OR end_date >= CURDATE())`,
+                            [discountedProductIds, req.company_id]
+                        );
+                        for (const r of prodRulesRows) authorizedDiscountProductIds.add(Number(r.product_id));
+
+                        if (header.customer_id) {
+                            const [custRulesRows] = await connection.query(
+                                `SELECT DISTINCT product_id FROM customer_product_discounts 
+                                 WHERE customer_id = ? AND product_id IN (?) AND branch_id = ? AND company_id = ?`,
+                                [header.customer_id, discountedProductIds, effectiveBranchId, req.company_id]
+                            );
+                            for (const r of custRulesRows) authorizedDiscountProductIds.add(Number(r.product_id));
+                        }
+
+                        const [promoRulesRows] = await connection.query(
+                            `SELECT DISTINCT spp.product_id
+                             FROM sales_promotions sp
+                             JOIN sales_promotion_products spp ON sp.id = spp.promotion_id
+                             WHERE spp.product_id IN (?) AND sp.company_id = ? AND sp.active = 1
+                             AND (sp.branch_id IS NULL OR sp.branch_id = ?)
+                             AND (sp.start_date IS NULL OR sp.start_date <= CURDATE())
+                             AND (sp.end_date IS NULL OR sp.end_date >= CURDATE())`,
+                            [discountedProductIds, req.company_id, effectiveBranchId]
+                        );
+                        for (const r of promoRulesRows) authorizedDiscountProductIds.add(Number(r.product_id));
+                    }
+                }
+
                 // Validar tope de monto acumulado por ticket
                 if (maxAmount !== null && totalDiscounts > (maxAmount + 0.01)) {
                     let hasManualDiscount = generalDiscount > 0;
                     if (!hasManualDiscount) {
                         for (const it of items) {
                             const itDisc = parseFloat(it.monto_descuento) || 0;
-                            if (itDisc > 0 && it.product_id) {
-                                const [rules] = await connection.query(
-                                    `SELECT id FROM product_discount_rules 
-                                     WHERE product_id = ? AND company_id = ? AND active = 1
-                                     AND (start_date IS NULL OR start_date <= CURDATE())
-                                     AND (end_date IS NULL OR end_date >= CURDATE())`,
-                                    [it.product_id, req.company_id]
-                                );
-                                const [custRules] = await connection.query(
-                                    `SELECT id FROM customer_product_discounts 
-                                     WHERE customer_id = ? AND product_id = ? AND branch_id = ? AND company_id = ?`,
-                                    [header.customer_id || 0, it.product_id, effectiveBranchId, req.company_id]
-                                );
-                                const [promoRules] = await connection.query(
-                                    `SELECT sp.id 
-                                     FROM sales_promotions sp
-                                     JOIN sales_promotion_products spp ON sp.id = spp.promotion_id
-                                     WHERE spp.product_id = ? AND sp.company_id = ? AND sp.active = 1
-                                     AND (sp.branch_id IS NULL OR sp.branch_id = ?)
-                                     AND (sp.start_date IS NULL OR sp.start_date <= CURDATE())
-                                     AND (sp.end_date IS NULL OR sp.end_date >= CURDATE())`,
-                                    [it.product_id, req.company_id, effectiveBranchId]
-                                );
-                                if (rules.length === 0 && custRules.length === 0 && promoRules.length === 0) {
-                                    hasManualDiscount = true;
-                                    break;
-                                }
+                            if (itDisc > 0 && it.product_id && !authorizedDiscountProductIds.has(Number(it.product_id))) {
+                                hasManualDiscount = true;
+                                break;
                             }
                         }
                     }
@@ -324,38 +345,7 @@ const createSale = async (req, res) => {
                             if (lineGross > 0) {
                                 const effectiveItemPct = (itDisc / lineGross) * 100;
                                 if (effectiveItemPct > (maxPercentage + 0.05)) {
-                                    let isAuthorizedRule = false;
-                                    if (it.product_id) {
-                                        const [prodRules] = await connection.query(
-                                            `SELECT id FROM product_discount_rules 
-                                             WHERE product_id = ? AND company_id = ? AND active = 1
-                                             AND (start_date IS NULL OR start_date <= CURDATE())
-                                             AND (end_date IS NULL OR end_date >= CURDATE())`,
-                                            [it.product_id, req.company_id]
-                                        );
-                                        if (prodRules.length > 0) isAuthorizedRule = true;
-                                    }
-                                    if (!isAuthorizedRule && header.customer_id && it.product_id) {
-                                        const [custRules] = await connection.query(
-                                            `SELECT id FROM customer_product_discounts 
-                                             WHERE customer_id = ? AND product_id = ? AND branch_id = ? AND company_id = ?`,
-                                            [header.customer_id, it.product_id, effectiveBranchId, req.company_id]
-                                        );
-                                        if (custRules.length > 0) isAuthorizedRule = true;
-                                    }
-                                    if (!isAuthorizedRule && it.product_id) {
-                                        const [promoRules] = await connection.query(
-                                            `SELECT sp.id 
-                                             FROM sales_promotions sp
-                                             JOIN sales_promotion_products spp ON sp.id = spp.promotion_id
-                                             WHERE spp.product_id = ? AND sp.company_id = ? AND sp.active = 1
-                                             AND (sp.branch_id IS NULL OR sp.branch_id = ?)
-                                             AND (sp.start_date IS NULL OR sp.start_date <= CURDATE())
-                                             AND (sp.end_date IS NULL OR sp.end_date >= CURDATE())`,
-                                            [it.product_id, req.company_id, effectiveBranchId]
-                                        );
-                                        if (promoRules.length > 0) isAuthorizedRule = true;
-                                    }
+                                    const isAuthorizedRule = Boolean(it.product_id && authorizedDiscountProductIds.has(Number(it.product_id)));
                                     if (!isAuthorizedRule) {
                                         await connection.rollback();
                                         return res.status(400).json({
@@ -1198,7 +1188,9 @@ const voidSale = async (req, res) => {
 
         // 2. Validación de Tiempo para DTE (Normativa V2.0 MH / Infile)
         if (sale.dte_active && sale.codigo_generacion) {
-            const emissionDateStr = sale.fecha_emision.toISOString().split('T')[0];
+            const emissionDateStr = sale.fecha_emision instanceof Date
+                ? sale.fecha_emision.toISOString().split('T')[0]
+                : String(sale.fecha_emision || new Date().toISOString()).substring(0, 10);
             const now = new Date();
             const localNow = new Date(now.toLocaleString("en-US", { timeZone: "America/El_Salvador" }));
 
@@ -1377,33 +1369,6 @@ const voidSale = async (req, res) => {
             }
 
             await connection.commit();
-
-        // Automatically link credit sale with same-day closeout vouchers (or explicit linked_gas_credito_ids)
-        if ((Number(header.payment_condition) === 2 || Number(header.condicion_operacion) === 2) && header.customer_id) {
-            try {
-                const explicitIds = Array.isArray(req.body.linked_gas_credito_ids)
-                    ? req.body.linked_gas_credito_ids.map(x => Number(x)).filter(x => Number.isInteger(x) && x > 0)
-                    : [];
-                if (explicitIds.length > 0) {
-                    await pool.query(
-                        `UPDATE gas_station_closeout_creditos gcc
-                         JOIN gas_station_closeouts gsc ON gsc.id = gcc.closeout_id
-                         SET gcc.sale_id = ?, gcc.linked_at = NOW(), gcc.linked_by = 'manual', gcc.linked_rule = 'explicit_pos'
-                         WHERE gcc.id IN (?)
-                           AND gcc.sale_id IS NULL
-                           AND gsc.company_id = ?
-                           AND gsc.branch_id = ?
-                           AND gcc.cliente_id = ?
-                           AND NOT EXISTS (SELECT 1 FROM customer_payments cp WHERE cp.gas_credito_id = gcc.id)`,
-                        [saleId, explicitIds, req.company_id, effectiveBranchId, header.customer_id]
-                    );
-                } else {
-                    await autoLinkSaleAfterCreate(saleId, req.company_id, effectiveBranchId);
-                }
-            } catch (linkErr) {
-                console.error(`[PostSaleProcess] Error linking closeout creditos for sale ${saleId}:`, linkErr.message);
-            }
-        }
         } catch (stockError) {
             await connection.rollback();
             console.error('[VoidSale] Error restaurando stock (la venta ya fue anulada):', stockError.message);

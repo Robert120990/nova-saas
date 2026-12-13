@@ -18,7 +18,7 @@ function parseNumericValue(val) {
  */
 function isDummyRow(cells) {
     if (!cells || cells.length === 0) return true;
-    const joined = cells.join('').replace(/[\s|*–—.\-]/g, '');
+    const joined = cells.join('').replace(/[\s|*–—.-]/g, '');
     return joined.length === 0 || /^(\.{2,}|…|---|N\/?A)$/i.test(joined);
 }
 

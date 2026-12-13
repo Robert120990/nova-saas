@@ -187,10 +187,9 @@ const updatePackagingRecord = async (req, res) => {
             batch_id: finalBatchId
         });
     } catch (error) {
-        await connection.rollback();
+        await connection.rollback().catch(() => {});
         res.status(error.status || 500).json({ message: error.message });
     } finally {
-        await connection.rollback();
         connection.release();
     }
 };
@@ -207,6 +206,7 @@ const deletePackagingRecord = async (req, res) => {
             [id, company_id]
         );
         if (existing.length === 0) {
+            await connection.rollback();
             return res.status(404).json({ message: 'Registro de empaque no encontrado.' });
         }
 
@@ -219,6 +219,7 @@ const deletePackagingRecord = async (req, res) => {
             [id]
         );
         if (freezerRefs.length > 0) {
+            await connection.rollback();
             return res.status(400).json({ message: 'No se puede eliminar: este empaque tiene registros de Blast Freezer asociados. Elimine primero los registros de congelación.' });
         }
 
@@ -249,8 +250,10 @@ const deletePackagingRecord = async (req, res) => {
 
         res.json({ id, deleted: true });
     } catch (error) {
-        await connection.rollback();
+        await connection.rollback().catch(() => {});
         res.status(error.status || 500).json({ message: error.message });
+    } finally {
+        connection.release();
     }
 };
 
@@ -300,8 +303,10 @@ const createBlastFreezerLog = async (req, res) => {
 
         res.status(201).json({ id: result.insertId, ...req.body });
     } catch (error) {
-        await connection.rollback();
+        await connection.rollback().catch(() => {});
         res.status(error.status || 500).json({ message: error.message });
+    } finally {
+        connection.release();
     }
 };
 module.exports = { updatePackagingRecord, deletePackagingRecord, getBlastFreezerLogs, createBlastFreezerLog };

@@ -566,7 +566,7 @@ async function generateConstanciaSueldoPdf({ employee, company, branch = null, r
 /**
  * 5. Carta de Renta PDF (Constancia Anual de Retención de ISR - Portrait Letter)
  */
-async function generateCartaRentaPdf({ employee, company, rhConfig, totals = {}, anio }) {
+async function generateCartaRentaPdf({ employee, company, rhConfig, totals = {}, anio, telefonoContacto = '' }) {
     const { doc, getBuffer } = reportPdfHelper.createPdfDocument('portrait');
     const contentW = 532;
     const startX = 40;
@@ -677,7 +677,7 @@ async function generateCartaRentaPdf({ employee, company, rhConfig, totals = {},
         startX + (contentW / 2) - 120,
         y,
         240,
-        telefonoContacto
+        String(telefonoContacto || rhConfig?.telefono_rh || company?.telefono || '').trim()
     );
 
     reportPdfHelper.renderPageNumbers(doc);
