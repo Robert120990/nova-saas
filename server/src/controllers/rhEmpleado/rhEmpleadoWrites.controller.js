@@ -1,6 +1,7 @@
 const pool = require('../../config/db');
 const notificationService = require('../../services/notification.service');
 const { deleteEmployeePreservingHistory } = require('../../services/rhPayroll/rhIntegrity.service');
+const { releasePayrollCommissions } = require('../../services/rhPayroll/commissionPayroll.service');
 const TABLE = 'rh_empleados';
 const LABEL = 'Empleado';
 
@@ -109,10 +110,13 @@ const updateEmpleado = async (req, res) => {
         const cleanBranchId = branch_id && branch_id !== '' && branch_id !== 'null' ? parseInt(branch_id) : null;
 
         const [currentRows] = await pool.query(
-            `SELECT branch_id, departamento_personal_id, cargo_id, sueldo_base FROM ${TABLE} WHERE id = ? AND company_id = ?`,
+            `SELECT branch_id, departamento_personal_id, cargo_id, sueldo_base, es_activo FROM ${TABLE} WHERE id = ? AND company_id = ?`,
             [id, req.company_id]
         );
         const prev = currentRows[0] || null;
+        const newActivoVal = es_activo === undefined
+            ? (prev?.es_activo ?? 1)
+            : ((es_activo === 1 || es_activo === '1' || es_activo === true) ? 1 : 0);
 
         const [result] = await pool.query(
             `UPDATE ${TABLE} SET codigo = ?, nombres = ?, apellidos = ?, fecha_nacimiento = ?, num_dui = ?, num_nit = ?, afp_id = ?,
@@ -125,10 +129,25 @@ const updateEmpleado = async (req, res) => {
              ocupacion, direccion, departamento, municipio, distrito, telefono, correo,
              cargo_id, departamento_personal_id, cleanBranchId, num_isss, num_nup, fecha_ingreso,
              tipo_contrato_id, sueldo_base || 0, bonificacion_fija || 0, cuenta_planillera,
-             es_activo ?? 1, jubiladoVal, jubiladoConAfpVal, aplica_renta ?? 1, en_vacaciones ?? 0, incapacitado ?? 0, comentarios,
+             newActivoVal, jubiladoVal, jubiladoConAfpVal, aplica_renta ?? 1, en_vacaciones ?? 0, incapacitado ?? 0, comentarios,
              id, req.company_id]
         );
         if (result.affectedRows === 0) return res.status(404).json({ message: `${LABEL} no encontrado` });
+
+        if (prev && Number(prev.es_activo ?? 1) === 1 && newActivoVal === 0) {
+            const [openPayrolls] = await pool.query(
+                `SELECT id FROM rh_planillas WHERE empleado_id = ? AND company_id = ? AND estado != 'pagada'`,
+                [id, req.company_id]
+            );
+            if (openPayrolls.length > 0) {
+                const openIds = openPayrolls.map(p => p.id);
+                await releasePayrollCommissions(pool, req.company_id, openIds);
+                await pool.query(
+                    `DELETE FROM rh_planillas WHERE company_id = ? AND id IN (?) AND estado != 'pagada'`,
+                    [req.company_id, openIds]
+                );
+            }
+        }
 
         if (req.body.omitir_marcador_digital !== undefined) {
             await pool.query(

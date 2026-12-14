@@ -1,4 +1,5 @@
 const { createHash } = require('node:crypto');
+const { releasePayrollCommissions } = require('./rhPayroll/commissionPayroll.service');
 
 const commonAmounts = ['descuento_isss', 'descuento_afp', 'descuento_renta', 'total_devengado', 'total_deducciones', 'monto_recibir'];
 const definitions = {
@@ -94,6 +95,18 @@ async function saveBenefit(connection, kind, companyId, body, id) {
             'UPDATE rh_empleados SET es_activo = 0 WHERE id = ? AND company_id = ?',
             [body.empleado_id, companyId]
         );
+        const [openPayrolls] = await connection.query(
+            `SELECT id FROM rh_planillas WHERE empleado_id = ? AND company_id = ? AND estado != 'pagada'`,
+            [body.empleado_id, companyId]
+        );
+        if (openPayrolls.length > 0) {
+            const openIds = openPayrolls.map(p => p.id);
+            await releasePayrollCommissions(connection, companyId, openIds);
+            await connection.query(
+                `DELETE FROM rh_planillas WHERE company_id = ? AND id IN (?) AND estado != 'pagada'`,
+                [companyId, openIds]
+            );
+        }
     }
 
     return { id: savedId, empleado_inactivado: !!body.marcar_inactivo };

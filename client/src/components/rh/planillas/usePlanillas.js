@@ -579,7 +579,7 @@ export default function usePlanillas() {
         try { if (autoSaveRef.current || savingRef.current) await saveCurrentEmployee({ silent: true }); } catch { return; }
         const ok = await confirm({
             title: '¿Sincronizar planilla?',
-            message: `Se actualizarán sueldos base, bonificaciones fijas, nuevos descuentos programados y novedades de ausencias desde los expedientes. Las horas extras, comisiones y valores manuales digitados se mantendrán 100% intactos. ¿Continuar?`,
+            message: `Se actualizarán sueldos base, bonificaciones fijas, nuevos descuentos programados y novedades de ausencias desde los expedientes, y se removerán los empleados inactivos del período abierto. Las horas extras, comisiones y valores manuales digitados se mantendrán 100% intactos. ¿Continuar?`,
             confirmLabel: 'Sí, sincronizar',
             variant: 'primary'
         });

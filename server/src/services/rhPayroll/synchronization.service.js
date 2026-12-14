@@ -1,4 +1,5 @@
 const { TABLE, isBonificacionCuenta, matchesDiscountAccount } = require('./shared');
+const { releasePayrollCommissions } = require('./commissionPayroll.service');
 
 const sincronizarPlanilla = async (req, res, pool) => {
     try {
@@ -28,10 +29,6 @@ const sincronizarPlanilla = async (req, res, pool) => {
             [req.company_id]
         );
 
-        if (empleados.length === 0) {
-            return res.status(400).json({ message: 'No hay empleados activos en la empresa' });
-        }
-
         // 2. Planillas registradas actualmente para este período
         const [existentes] = await pool.query(
             `SELECT id, empleado_id, dias_trabajados, sueldo_base, bonificacion_fija, total_percepciones, descuento_isss, descuento_afp, descuento_renta,
@@ -39,6 +36,24 @@ const sincronizarPlanilla = async (req, res, pool) => {
              FROM ${TABLE} WHERE company_id = ? AND periodo_anio = ? AND periodo_mes = ? AND quincena = ?`,
             [req.company_id, periodo_anio, periodo_mes, quincena]
         );
+
+        if (empleados.length === 0 && existentes.length === 0) {
+            return res.status(400).json({ message: 'No hay empleados activos en la empresa' });
+        }
+
+        const activeEmpIds = new Set(empleados.map(e => Number(e.id)));
+        const inactivePlanillas = existentes.filter(p => !activeEmpIds.has(Number(p.empleado_id)));
+        let removidosCount = 0;
+
+        if (inactivePlanillas.length > 0) {
+            const inactiveIds = inactivePlanillas.map(p => p.id);
+            await releasePayrollCommissions(pool, req.company_id, inactiveIds);
+            const [delRes] = await pool.query(
+                `DELETE FROM ${TABLE} WHERE company_id = ? AND id IN (?) AND estado != 'pagada'`,
+                [req.company_id, inactiveIds]
+            );
+            removidosCount = delRes.affectedRows || 0;
+        }
 
         const existentesMap = new Map(existentes.map(p => [p.empleado_id, p]));
         const missingEmps = empleados.filter(e => !existentesMap.has(e.id));
@@ -468,11 +483,15 @@ const sincronizarPlanilla = async (req, res, pool) => {
             }
         }
 
+        const removedText = removidosCount > 0 ? `, ${removidosCount} inactivo(s) removido(s)` : '';
+        const remainingExisting = Math.max(0, existentes.length - removidosCount);
+
         res.json({
-            message: `Sincronización completada: ${agregadosCount} empleado(s) nuevo(s) agregado(s), ${actualizadosCount} actualizado(s) con novedades.`,
+            message: `Sincronización completada: ${agregadosCount} empleado(s) nuevo(s) agregado(s), ${actualizadosCount} actualizado(s) con novedades${removedText}.`,
             agregados: agregadosCount,
             actualizados: actualizadosCount,
-            total: existentes.length + agregadosCount
+            removidos: removidosCount,
+            total: remainingExisting + agregadosCount
         });
     } catch (error) {
         res.status(500).json({ message: error.message });
