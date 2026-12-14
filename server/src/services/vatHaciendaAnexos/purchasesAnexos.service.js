@@ -124,9 +124,11 @@ async function fetchPurchasesRows({ companyId, branchId, year, month }) {
     const expenseRows = eRows
         .map((row) => {
             const rawDoc = String(row.tipo_documento_id || '').trim().padStart(2, '0');
+            // Never export DTE-07 (withholding receipt 1%) into Anexo 3 (Purchases)
+            const isDte07Control = /^DTE-07-/i.test(String(row.numero_control || '').trim());
             return {
                 ...row,
-                mh_tipo_doc: EXPENSE_TO_MH_DOC_MAP[rawDoc] || null
+                mh_tipo_doc: isDte07Control ? null : (EXPENSE_TO_MH_DOC_MAP[rawDoc] || null)
             };
         })
         .filter((row) => Boolean(row.mh_tipo_doc));

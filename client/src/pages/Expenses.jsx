@@ -774,8 +774,11 @@ const Expenses = () => {
             }
 
             // 4. Tipo de Documento (Mapeo DTE MH a Catálogo Gastos/Libro de Compras)
+            const isDte07Control = /^DTE-07-/i.test(String(data.numero_control || '').trim());
             let mappedTipoDoc = '02'; // default Crédito Fiscal
-            if (data.tipo_documento_id === '01') {
+            if (isDte07Control || data.tipo_documento_id === '07') {
+                mappedTipoDoc = '06'; // Comprobante de Retención 1% (MH DTE-07)
+            } else if (data.tipo_documento_id === '01') {
                 mappedTipoDoc = '01'; // Factura
             } else if (data.tipo_documento_id === '03' || data.tipo_documento_id === '02') {
                 mappedTipoDoc = '02'; // CCF
@@ -828,9 +831,16 @@ const Expenses = () => {
                     setTotalGravada(0);
                     setTotalExenta(0);
                     setTotalNosujeta(0);
+                    setManualIVA(0);
+                    setIsIvaDirty(false);
                     if (gravada > 0 && !(data.totales?.monto_sujeto || data.monto_sujeto)) {
                         setManualMontoSujeto(gravada);
                         filledFields.push(`Monto Sujeto ($${gravada.toFixed(2)})`);
+                    }
+                    const effectiveRet = ret > 0 ? ret : iva;
+                    if (effectiveRet > 0) {
+                        setManualRetencion(effectiveRet);
+                        filledFields.push('Retención');
                     }
                 } else {
                     if (gravada > 0) {
@@ -849,20 +859,20 @@ const Expenses = () => {
                         setTotalNosujeta(nosujeta);
                         filledFields.push('No Sujeta');
                     }
-                }
 
-                if (iva > 0) {
-                    setManualIVA(iva);
-                    setIsIvaDirty(true);
-                    filledFields.push(`IVA ($${iva.toFixed(2)})`);
-                } else if (mappedTipoDoc === '02' && gravada > 0) {
-                    setManualIVA(Math.round(gravada * 0.13 * 100) / 100);
-                    setIsIvaDirty(false);
-                }
+                    if (iva > 0) {
+                        setManualIVA(iva);
+                        setIsIvaDirty(true);
+                        filledFields.push(`IVA ($${iva.toFixed(2)})`);
+                    } else if (mappedTipoDoc === '02' && gravada > 0) {
+                        setManualIVA(Math.round(gravada * 0.13 * 100) / 100);
+                        setIsIvaDirty(false);
+                    }
 
-                if (ret > 0) {
-                    setManualRetencion(ret);
-                    filledFields.push('Retención');
+                    if (ret > 0) {
+                        setManualRetencion(ret);
+                        filledFields.push('Retención');
+                    }
                 }
 
                 if (perc > 0) {

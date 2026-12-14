@@ -259,6 +259,64 @@ const getExpenseById = async (req, res) => {
 };
 
 /**
+ * Normalizes DTE-07 (Comprobante de Retención 1%) vs regular expense fields
+ * so retention receipts never get stored as CCF with taxable/IVA totals.
+ */
+const normalizeExpenseTaxFields = ({ body, numeroControl }) => {
+    const isDte07Control = /^DTE-07-/i.test(String(numeroControl || '').trim());
+    const rawTipoDoc = String(body.tipo_documento_id || '').trim();
+    const effectiveTipoDocId = (isDte07Control && (rawTipoDoc === '02' || rawTipoDoc === '07'))
+        ? '06'
+        : body.tipo_documento_id;
+
+    const isCompRet = String(effectiveTipoDocId || '').trim() === '06';
+    const rawRetencion = parseFloat(body.retencion) || 0;
+    const rawPercepcion = parseFloat(body.percepcion) || 0;
+    const rawGravada = parseFloat(body.total_gravada) || 0;
+    const rawIva = parseFloat(body.iva) || 0;
+    const rawMontoSujeto = parseFloat(body.monto_sujeto) || 0;
+
+    let effectiveRetencion = rawRetencion;
+    if (isCompRet && effectiveRetencion === 0 && rawIva > 0 && rawGravada > 0) {
+        const expectedOnePct = Math.round(rawGravada * 0.01 * 100) / 100;
+        if (isDte07Control || Math.abs(rawIva - expectedOnePct) <= 0.02) {
+            effectiveRetencion = rawIva;
+        }
+    }
+
+    const anticipoCuenta = isCompRet ? 0 : (parseFloat(body.anticipo_cuenta) || 0);
+    const montoSujeto = isCompRet
+        ? (rawMontoSujeto > 0
+            ? rawMontoSujeto
+            : (rawGravada > 0
+                ? rawGravada
+                : ((effectiveRetencion || rawPercepcion) > 0
+                    ? Math.round(((effectiveRetencion || rawPercepcion) / 0.01) * 100) / 100
+                    : 0)))
+        : rawMontoSujeto;
+
+    return {
+        effectiveTipoDocId,
+        finalNosujeta: isCompRet ? 0 : (parseFloat(body.total_nosujeta) || 0),
+        finalExenta: isCompRet ? 0 : (parseFloat(body.total_exenta) || 0),
+        finalGravada: isCompRet ? 0 : rawGravada,
+        finalIva: isCompRet ? 0 : rawIva,
+        finalRetencion: effectiveRetencion,
+        rawPercepcion,
+        finalFovial: isCompRet ? 0 : (parseFloat(body.fovial) || 0),
+        finalCotrans: isCompRet ? 0 : (parseFloat(body.cotrans) || 0),
+        anticipoCuenta,
+        montoSujeto,
+        finalGravImp: isCompRet ? 0 : (parseFloat(body.gravadas_importaciones) || 0),
+        finalGravInt: isCompRet ? 0 : (parseFloat(body.gravadas_internaciones) || 0),
+        finalIvaImp: isCompRet ? 0 : (parseFloat(body.iva_importaciones) || 0),
+        finalMontoTotal: isCompRet
+            ? (effectiveRetencion > 0 ? effectiveRetencion : rawPercepcion)
+            : (parseFloat(body.monto_total) || 0)
+    };
+};
+
+/**
  * Crear un nuevo gasto
  */
 const createExpense = async (req, res) => {
@@ -334,11 +392,13 @@ const createExpense = async (req, res) => {
 
         // 1. Insertar Cabecera
         const numeroControl = num_control || req.body.numero_control || null;
+        const normalizedTaxes = normalizeExpenseTaxFields({ body: req.body, numeroControl });
+        const { effectiveTipoDocId } = normalizedTaxes;
         const dupCheck = await validateDocumentDuplicate({
             connection,
             companyId,
             providerId: provider_id,
-            tipoDocumentoId: tipo_documento_id,
+            tipoDocumentoId: effectiveTipoDocId,
             numeroDocumento: numero_documento,
             numeroControl,
             targetType: 'expense'
@@ -351,31 +411,11 @@ const createExpense = async (req, res) => {
         const cleanNumeroDoc = (numero_documento || '').trim().toUpperCase() || 'S/N';
         const cleanCodigoGen = (req.body.codigo_generacion || req.body.codigoGeneracion || '').trim().toUpperCase() || null;
         const cleanObservaciones = typeof observaciones === 'string' ? (observaciones.trim() || null) : null;
-        const isCompRet = String(tipo_documento_id || '').trim() === '06';
-        const rawRetencion = parseFloat(retencion) || 0;
-        const rawPercepcion = parseFloat(percepcion) || 0;
-        const rawGravada = parseFloat(total_gravada) || 0;
-        const rawMontoSujeto = parseFloat(req.body.monto_sujeto) || 0;
-        const anticipoCuenta = isCompRet ? 0 : (parseFloat(req.body.anticipo_cuenta) || 0);
-        const montoSujeto = isCompRet
-            ? (rawMontoSujeto > 0
-                ? rawMontoSujeto
-                : (rawGravada > 0
-                    ? rawGravada
-                    : ((rawRetencion || rawPercepcion) > 0 ? Math.round(((rawRetencion || rawPercepcion) / 0.01) * 100) / 100 : 0)))
-            : rawMontoSujeto;
-        const finalNosujeta = isCompRet ? 0 : (parseFloat(total_nosujeta) || 0);
-        const finalExenta = isCompRet ? 0 : (parseFloat(total_exenta) || 0);
-        const finalGravada = isCompRet ? 0 : rawGravada;
-        const finalIva = isCompRet ? 0 : (parseFloat(iva) || 0);
-        const finalFovial = isCompRet ? 0 : (parseFloat(fovial) || 0);
-        const finalCotrans = isCompRet ? 0 : (parseFloat(cotrans) || 0);
-        const finalGravImp = isCompRet ? 0 : (parseFloat(gravadas_importaciones) || 0);
-        const finalGravInt = isCompRet ? 0 : (parseFloat(gravadas_internaciones) || 0);
-        const finalIvaImp = isCompRet ? 0 : (parseFloat(iva_importaciones) || 0);
-        const finalMontoTotal = isCompRet
-            ? (rawRetencion > 0 ? rawRetencion : rawPercepcion)
-            : (parseFloat(monto_total) || 0);
+        const {
+            finalNosujeta, finalExenta, finalGravada,
+            finalIva, finalRetencion, rawPercepcion, finalFovial, finalCotrans,
+            anticipoCuenta, montoSujeto, finalGravImp, finalGravInt, finalIvaImp, finalMontoTotal
+        } = normalizedTaxes;
         const [headerResult] = await connection.query(`
             INSERT INTO expense_headers 
             (company_id, branch_id, usuario_id, provider_id, fecha, numero_documento, codigo_generacion,
@@ -389,9 +429,9 @@ const createExpense = async (req, res) => {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `, [
             companyId, branch_id, usuarioId, provider_id, fecha || new Date(), cleanNumeroDoc, cleanCodigoGen,
-            tipo_documento_id, condicion_operacion_id, cleanObservaciones,
+            effectiveTipoDocId, condicion_operacion_id, cleanObservaciones,
             finalNosujeta, finalExenta, finalGravada,
-            finalIva, rawRetencion, rawPercepcion, finalFovial, finalCotrans, anticipoCuenta, montoSujeto, finalMontoTotal,
+            finalIva, finalRetencion, rawPercepcion, finalFovial, finalCotrans, anticipoCuenta, montoSujeto, finalMontoTotal,
             finalPeriodYear, finalPeriodMonth,
             documento_afectado || null, fecha_afectada || null, num_control || null, sello_recepcion || null,
             tipo_operacion || '1', tipo_clasificacion || '1', tipo_sector || '2', tipo_costo || '5',
@@ -533,11 +573,13 @@ const updateExpense = async (req, res) => {
 
         // 2. Actualizar Cabecera
         const numeroControl = num_control || req.body.numero_control || null;
+        const normalizedTaxes = normalizeExpenseTaxFields({ body: req.body, numeroControl });
+        const { effectiveTipoDocId } = normalizedTaxes;
         const dupCheck = await validateDocumentDuplicate({
             connection,
             companyId,
             providerId: provider_id,
-            tipoDocumentoId: tipo_documento_id,
+            tipoDocumentoId: effectiveTipoDocId,
             numeroDocumento: numero_documento,
             numeroControl,
             excludeId: id,
@@ -551,31 +593,11 @@ const updateExpense = async (req, res) => {
         const cleanNumeroDoc = (numero_documento || '').trim().toUpperCase() || 'S/N';
         const cleanCodigoGen = (req.body.codigo_generacion || req.body.codigoGeneracion || '').trim().toUpperCase() || null;
         const cleanObservaciones = typeof observaciones === 'string' ? (observaciones.trim() || null) : null;
-        const isCompRet = String(tipo_documento_id || '').trim() === '06';
-        const rawRetencion = parseFloat(retencion) || 0;
-        const rawPercepcion = parseFloat(percepcion) || 0;
-        const rawGravada = parseFloat(total_gravada) || 0;
-        const rawMontoSujeto = parseFloat(req.body.monto_sujeto) || 0;
-        const anticipoCuenta = isCompRet ? 0 : (parseFloat(req.body.anticipo_cuenta) || 0);
-        const montoSujeto = isCompRet
-            ? (rawMontoSujeto > 0
-                ? rawMontoSujeto
-                : (rawGravada > 0
-                    ? rawGravada
-                    : ((rawRetencion || rawPercepcion) > 0 ? Math.round(((rawRetencion || rawPercepcion) / 0.01) * 100) / 100 : 0)))
-            : rawMontoSujeto;
-        const finalNosujeta = isCompRet ? 0 : (parseFloat(total_nosujeta) || 0);
-        const finalExenta = isCompRet ? 0 : (parseFloat(total_exenta) || 0);
-        const finalGravada = isCompRet ? 0 : rawGravada;
-        const finalIva = isCompRet ? 0 : (parseFloat(iva) || 0);
-        const finalFovial = isCompRet ? 0 : (parseFloat(fovial) || 0);
-        const finalCotrans = isCompRet ? 0 : (parseFloat(cotrans) || 0);
-        const finalGravImp = isCompRet ? 0 : (parseFloat(gravadas_importaciones) || 0);
-        const finalGravInt = isCompRet ? 0 : (parseFloat(gravadas_internaciones) || 0);
-        const finalIvaImp = isCompRet ? 0 : (parseFloat(iva_importaciones) || 0);
-        const finalMontoTotal = isCompRet
-            ? (rawRetencion > 0 ? rawRetencion : rawPercepcion)
-            : (parseFloat(monto_total) || 0);
+        const {
+            finalNosujeta, finalExenta, finalGravada,
+            finalIva, finalRetencion, rawPercepcion, finalFovial, finalCotrans,
+            anticipoCuenta, montoSujeto, finalGravImp, finalGravInt, finalIvaImp, finalMontoTotal
+        } = normalizedTaxes;
         await connection.query(`
             UPDATE expense_headers SET 
                 branch_id = ?, provider_id = ?, fecha = ?, numero_documento = ?, codigo_generacion = ?,
@@ -589,9 +611,9 @@ const updateExpense = async (req, res) => {
             WHERE id = ? AND company_id = ?
         `, [
             branch_id, provider_id, fecha, cleanNumeroDoc, cleanCodigoGen,
-            tipo_documento_id, condicion_operacion_id, cleanObservaciones,
+            effectiveTipoDocId, condicion_operacion_id, cleanObservaciones,
             finalNosujeta, finalExenta, finalGravada,
-            finalIva, rawRetencion, rawPercepcion, finalFovial, finalCotrans, anticipoCuenta, montoSujeto, finalMontoTotal,
+            finalIva, finalRetencion, rawPercepcion, finalFovial, finalCotrans, anticipoCuenta, montoSujeto, finalMontoTotal,
             finalPeriodYear, finalPeriodMonth,
             documento_afectado || null, fecha_afectada || null, num_control || null, sello_recepcion || null,
             tipo_operacion || '1', tipo_clasificacion || '1', tipo_sector || '2', tipo_costo || '5',
