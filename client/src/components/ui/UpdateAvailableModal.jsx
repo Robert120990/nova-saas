@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Sparkles, RotateCw, X, CheckCircle2, Clock, ShieldCheck } from 'lucide-react';
+import { Sparkles, RotateCw, X, CheckCircle2, Clock, ShieldCheck, ChevronDown, FileText } from 'lucide-react';
 
 const NOTE_BADGE_STYLES = {
     'Nuevo': 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
@@ -28,16 +28,25 @@ const UpdateAvailableModal = ({
     isUpdating = false
 }) => {
     const [visible, setVisible] = useState(open);
+    const [showChanges, setShowChanges] = useState(false);
 
     useEffect(() => {
         setVisible(open);
+        if (!open) {
+            setShowChanges(false);
+        }
     }, [open]);
+
+    useEffect(() => {
+        setShowChanges(false);
+    }, [version, commit]);
 
     if (!visible) return null;
 
     const formattedCommit = commit ? (commit.startsWith('#') ? commit : `#${commit}`) : '';
     const displayVersion = version?.startsWith('v') ? version : `v${version || '2.08'}`;
-    const visibleNotes = Array.isArray(notes) ? notes.slice(0, 4) : [];
+    const visibleNotes = Array.isArray(notes) ? notes.filter(Boolean) : [];
+    const hasChanges = Boolean(summary || visibleNotes.length > 0);
     const isAutoCountdownActive = updatePolicy === 'auto' && typeof autoCountdown === 'number' && autoCountdown > 0 && !isUpdating;
 
     const renderServiceChip = (label, ok) => (
@@ -113,36 +122,71 @@ const UpdateAvailableModal = ({
                     </p>
                 </div>
 
-                {/* Bloque: Resumen breve de la actualización */}
-                {(summary || visibleNotes.length > 0) && (
-                    <div className="relative mb-4 rounded-xl bg-[#0c0f17] border border-slate-800/90 p-3.5 space-y-2">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                            ¿Qué incluye esta actualización?
-                        </div>
+                {/* Bloque desplegable: Resumen y lista de cambios ocultos por defecto */}
+                {hasChanges && (
+                    <div className="relative mb-4 space-y-2">
+                        <button
+                            type="button"
+                            onClick={() => setShowChanges(prev => !prev)}
+                            aria-expanded={showChanges}
+                            aria-controls="update-version-changes"
+                            className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#0c0f17] hover:bg-[#111623] border border-slate-800/90 text-left transition-colors cursor-pointer group"
+                        >
+                            <span className="flex items-center gap-2 min-w-0">
+                                <FileText size={14} className="text-[#f95700] shrink-0" />
+                                <span className="text-xs font-semibold text-slate-200 group-hover:text-white truncate">
+                                    {showChanges
+                                        ? `Ocultar cambios (${displayVersion})`
+                                        : `Ver cambios de ${displayVersion}`}
+                                </span>
+                                {visibleNotes.length > 0 && (
+                                    <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-slate-800/90 text-slate-300 text-[10px] font-mono font-bold">
+                                        {visibleNotes.length}
+                                    </span>
+                                )}
+                            </span>
+                            <ChevronDown
+                                size={15}
+                                className={`text-slate-400 group-hover:text-white shrink-0 transition-transform duration-200 ${
+                                    showChanges ? 'rotate-180' : ''
+                                }`}
+                            />
+                        </button>
 
-                        {summary && (
-                            <p className="text-xs text-slate-200 font-medium leading-snug">
-                                {summary}
-                            </p>
-                        )}
+                        {showChanges && (
+                            <div
+                                id="update-version-changes"
+                                className="rounded-xl bg-[#0c0f17] border border-slate-800/90 p-3.5 space-y-2"
+                            >
+                                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                    Cambios incluidos en {displayVersion}
+                                </div>
 
-                        {visibleNotes.length > 0 && (
-                            <ul className="space-y-1.5 pt-1 border-t border-slate-800/80 max-h-32 overflow-y-auto pr-1">
-                                {visibleNotes.map((item, idx) => {
-                                    const badgeCls = NOTE_BADGE_STYLES[item?.type] || NOTE_BADGE_STYLES['Actualización'];
-                                    return (
-                                        <li key={idx} className="flex items-start gap-2 text-[11px] text-slate-300 leading-snug">
-                                            <span className={`shrink-0 mt-0.5 px-1.5 py-0.2 rounded text-[9px] font-bold border uppercase ${badgeCls}`}>
-                                                {item?.type || 'Cambio'}
-                                            </span>
-                                            <span className="min-w-0 break-words">
-                                                {item?.scope ? <strong className="text-slate-100">{item.scope}: </strong> : null}
-                                                {item?.text || ''}
-                                            </span>
-                                        </li>
-                                    );
-                                })}
-                            </ul>
+                                {summary && (
+                                    <p className="text-xs text-slate-200 font-medium leading-snug break-words">
+                                        {summary}
+                                    </p>
+                                )}
+
+                                {visibleNotes.length > 0 && (
+                                    <ul className="space-y-1.5 pt-1 border-t border-slate-800/80 max-h-44 overflow-y-auto pr-1">
+                                        {visibleNotes.map((item, idx) => {
+                                            const badgeCls = NOTE_BADGE_STYLES[item?.type] || NOTE_BADGE_STYLES['Actualización'];
+                                            return (
+                                                <li key={idx} className="flex items-start gap-2 text-[11px] text-slate-300 leading-snug">
+                                                    <span className={`shrink-0 mt-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold border uppercase ${badgeCls}`}>
+                                                        {item?.type || 'Cambio'}
+                                                    </span>
+                                                    <span className="min-w-0 break-words">
+                                                        {item?.scope ? <strong className="text-slate-100">{item.scope}: </strong> : null}
+                                                        {item?.text || ''}
+                                                    </span>
+                                                </li>
+                                            );
+                                        })}
+                                    </ul>
+                                )}
+                            </div>
                         )}
                     </div>
                 )}
