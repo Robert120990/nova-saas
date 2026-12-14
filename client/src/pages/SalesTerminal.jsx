@@ -61,6 +61,7 @@ import PosComidaVistaModal from '../components/pos/PosComidaVistaModal';
 import PosPrinterStatusBadge from '../components/pos/PosPrinterStatusBadge';
 import PosPrinterConfigModal from '../components/pos/PosPrinterConfigModal';
 import PosTaxRetentionControls from '../components/pos/PosTaxRetentionControls';
+import PosExemptBanner from '../components/pos/PosExemptBanner';
 
 import { isPromoApplicableNow, computePromotionDiscount } from '../utils/posCalculations';
 
@@ -2469,18 +2470,20 @@ const SalesTerminal = () => {
         let gravadoBruto = 0; // Precio con IVA incluido
         let nonFuelGravadoBruto = 0; // Base gravada con IVA excluyendo combustibles (combustible no genera percepción)
         let exento = 0;
+        let exemptFuelIvaRemoved = 0;
         let noSujeto = 0;
         let fovial = 0;
         let cotrans = 0;
         let totalItemDiscounts = 0;
 
+        const isCustomerMarkedExento = Boolean(
+            selectedCustomerData?.exento_iva === 1 ||
+            selectedCustomerData?.exento_iva === true ||
+            selectedCustomerData?.condicion_fiscal === 'exento IVA'
+        );
         const isCustomerExento = customerExemptOverride !== null
             ? customerExemptOverride
-            : Boolean(
-                selectedCustomerData?.exento_iva === 1 ||
-                selectedCustomerData?.exento_iva === true ||
-                selectedCustomerData?.condicion_fiscal === 'exento IVA'
-            );
+            : isCustomerMarkedExento;
         const appliesFovial = selectedCustomerData ? (selectedCustomerData.aplica_fovial !== 0 && selectedCustomerData.aplica_fovial !== false) : true;
         const appliesCotrans = selectedCustomerData ? (selectedCustomerData.aplica_cotrans !== 0 && selectedCustomerData.aplica_cotrans !== false) : true;
         const ivaRate = parseFloat(taxSettings?.iva_rate || 13) / 100;
@@ -2505,6 +2508,7 @@ const SalesTerminal = () => {
                     const fuelBaseConIva = Math.max(0, subtotal - itemFovial - itemCotrans);
                     const fuelBaseSinIva = Math.round((fuelBaseConIva / (1 + ivaRate)) * 100) / 100;
                     exento += fuelBaseSinIva;
+                    exemptFuelIvaRemoved += Math.max(0, Math.round((fuelBaseConIva - fuelBaseSinIva) * 100) / 100);
                 } else {
                     // En ventas exentas generales, el subtotal se toma íntegro sin deducir IVA
                     exento += subtotal;
@@ -2638,6 +2642,9 @@ const SalesTerminal = () => {
             viewIva,
             viewGravadas,
             exento,
+            exemptFuelIvaRemoved: Math.round(exemptFuelIvaRemoved * 100) / 100,
+            isCustomerMarkedExento,
+            isCustomerExentoActive: isCustomerExento,
             noSujeto,
             fovial,
             cotrans,
@@ -4430,6 +4437,16 @@ const SalesTerminal = () => {
                                     <Money value={tipoDte === '07' ? totals.totalIVAretenido : totals.total} />
                                 </div>
 
+                                <PosExemptBanner
+                                    isCustomerMarkedExento={totals.isCustomerMarkedExento}
+                                    isCustomerExentoActive={totals.isCustomerExentoActive}
+                                    customerExemptOverride={customerExemptOverride}
+                                    exemptFuelIvaRemoved={totals.exemptFuelIvaRemoved}
+                                    tipoDte={tipoDte}
+                                    onOverrideChange={setCustomerExemptOverride}
+                                    variant="dark"
+                                />
+
                                 <PosTaxRetentionControls
                                     tipoDte={tipoDte}
                                     retencionRate={totals.retencionRatePercent}
@@ -4563,6 +4580,15 @@ const SalesTerminal = () => {
                             </div>
 
                             <div className="mt-auto space-y-3">
+                                <PosExemptBanner
+                                    isCustomerMarkedExento={totals.isCustomerMarkedExento}
+                                    isCustomerExentoActive={totals.isCustomerExentoActive}
+                                    customerExemptOverride={customerExemptOverride}
+                                    exemptFuelIvaRemoved={totals.exemptFuelIvaRemoved}
+                                    tipoDte={tipoDte}
+                                    onOverrideChange={setCustomerExemptOverride}
+                                    variant="light"
+                                />
                                 <div className="flex justify-between items-end">
                                     <span className="text-slate-400 font-black uppercase text-[10px] tracking-widest">Total Documento</span>
                                     <span className="text-3xl font-black text-slate-900 tracking-tighter">${totals.total.toFixed(2)}</span>

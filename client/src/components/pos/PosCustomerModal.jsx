@@ -1,4 +1,5 @@
-import { UserCheck, Info } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { UserCheck, Info, AlertTriangle, ShieldAlert } from 'lucide-react';
 import Modal from '../ui/Modal';
 import SearchableSelect from '../ui/SearchableSelect';
 
@@ -40,6 +41,18 @@ const PosCustomerModal = ({
     distritos = [],
     municipalities = []
 }) => {
+    const [exentoIva, setExentoIva] = useState(false);
+
+    useEffect(() => {
+        if (isOpen) {
+            setExentoIva(
+                editingCustomer
+                    ? (Boolean(editingCustomer.exento_iva) || editingCustomer.condicion_fiscal === 'exento IVA')
+                    : false
+            );
+        }
+    }, [isOpen, editingCustomer]);
+
     if (!isOpen) return null;
 
     const customerFieldCls = "w-full px-3 py-2 bg-slate-50/50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all text-[13px] font-medium text-slate-800";
@@ -211,7 +224,15 @@ const PosCustomerModal = ({
                         <select 
                             name="condicion_fiscal" 
                             value={condicionFiscal} 
-                            onChange={(e) => setCondicionFiscal(e.target.value)} 
+                            onChange={(e) => {
+                                const nextCond = e.target.value;
+                                if (nextCond === 'exento IVA') {
+                                    setExentoIva(true);
+                                } else if (condicionFiscal === 'exento IVA') {
+                                    setExentoIva(false);
+                                }
+                                setCondicionFiscal(nextCond);
+                            }} 
                             className={customerFieldCls}
                         >
                             <option value="contribuyente">Contribuyente</option>
@@ -336,25 +357,78 @@ const PosCustomerModal = ({
                     />
                 </div>
 
-                {/* Impuestos y Exenciones Compactos */}
-                <div className="p-3 bg-slate-50/70 border border-slate-200/80 rounded-xl flex flex-wrap items-center gap-x-5 gap-y-2">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider shrink-0">Tributario:</span>
-                    {[
-                        { id: 'exento_iva', label: 'Exento IVA', default: false },
-                        { id: 'aplica_fovial', label: 'Aplica FOVIAL', default: true },
-                        { id: 'aplica_cotrans', label: 'Aplica COTRANS', default: true }
-                    ].map(tax => (
-                        <label key={tax.id} className="inline-flex items-center gap-1.5 cursor-pointer text-xs font-semibold text-slate-700 hover:text-indigo-600 transition-colors select-none">
+                {/* Impuestos y Exenciones Separados para evitar activación accidental de Exento IVA */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="p-3 bg-slate-50/70 border border-slate-200/80 rounded-xl space-y-2">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                            Impuestos de Combustible
+                        </span>
+                        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+                            {[
+                                { id: 'aplica_fovial', label: 'Aplica FOVIAL', default: true },
+                                { id: 'aplica_cotrans', label: 'Aplica COTRANS', default: true }
+                            ].map(tax => (
+                                <label key={tax.id} className="inline-flex items-center gap-1.5 cursor-pointer text-xs font-semibold text-slate-700 hover:text-indigo-600 transition-colors select-none">
+                                    <input 
+                                        type="checkbox" 
+                                        name={tax.id} 
+                                        defaultChecked={editingCustomer ? (editingCustomer[tax.id] != null ? Boolean(editingCustomer[tax.id]) : tax.default) : tax.default} 
+                                        className="accent-indigo-600 rounded w-4 h-4 cursor-pointer" 
+                                    />
+                                    {tax.label}
+                                </label>
+                            ))}
+                        </div>
+                    </div>
+
+                    <div className={`p-3 rounded-xl border transition-colors space-y-2 ${
+                        exentoIva
+                            ? 'bg-amber-50/90 border-amber-300'
+                            : 'bg-slate-50/70 border-slate-200/80'
+                    }`}>
+                        <span className={`text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 ${
+                            exentoIva ? 'text-amber-700' : 'text-slate-400'
+                        }`}>
+                            <ShieldAlert size={12} /> Exención Especial de IVA
+                        </span>
+                        <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-800 hover:text-amber-800 transition-colors select-none">
                             <input 
                                 type="checkbox" 
-                                name={tax.id} 
-                                defaultChecked={editingCustomer ? (editingCustomer[tax.id] != null ? Boolean(editingCustomer[tax.id]) : tax.default) : tax.default} 
-                                className="accent-indigo-600 rounded w-4 h-4 cursor-pointer" 
+                                name="exento_iva" 
+                                checked={exentoIva}
+                                onChange={(e) => setExentoIva(e.target.checked)}
+                                className="accent-amber-600 rounded w-4 h-4 cursor-pointer" 
                             />
-                            {tax.label}
+                            <span>Cliente Exento de IVA (0%)</span>
                         </label>
-                    ))}
+                    </div>
                 </div>
+
+                {exentoIva && (
+                    <div className={`p-3 rounded-xl border flex items-start gap-2.5 text-xs ${
+                        condicionFiscal !== 'exento IVA'
+                            ? 'bg-rose-50 border-rose-200 text-rose-800'
+                            : 'bg-amber-50 border-amber-200 text-amber-800'
+                    }`}>
+                        <AlertTriangle size={16} className="shrink-0 mt-0.5" />
+                        <div className="space-y-0.5">
+                            {condicionFiscal !== 'exento IVA' ? (
+                                <>
+                                    <p className="font-bold">
+                                        Atención: El cliente está configurado como &ldquo;{condicionFiscal || 'contribuyente'}&rdquo; pero tiene &ldquo;Exento de IVA&rdquo; activado.
+                                    </p>
+                                    <p className="font-medium text-[11px]">
+                                        Al facturar combustible se descontará el 13% de IVA del precio de bomba (cobrando menos por galón). Si este cliente paga IVA normalmente, desmarca &ldquo;Cliente Exento de IVA&rdquo;.
+                                    </p>
+                                </>
+                            ) : (
+                                <p className="font-medium">
+                                    Las ventas para este cliente se emitirán sin 13% de IVA (solo aplica para clientes con constancia o régimen de exención vigente).
+                                </p>
+                            )}
+                        </div>
+                    </div>
+                )}
 
                 <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
                     <button type="button" onClick={onClose} className="px-5 py-2.5 text-slate-500 font-semibold hover:text-slate-700 transition-colors text-xs">

@@ -15,3 +15,4 @@ export { default as PosComidaVistaModal } from './PosComidaVistaModal';
 export { default as PosPrinterStatusBadge } from './PosPrinterStatusBadge';
 export { default as PosPrinterConfigModal } from './PosPrinterConfigModal';
 export { default as PosTaxRetentionControls } from './PosTaxRetentionControls';
+export { default as PosExemptBanner } from './PosExemptBanner';
