@@ -844,7 +844,7 @@ async function generateDTE(payload) {
             descuGravada: totals.descuGravada || 0,
             porcentajeDescuento: totals.porcentajeDescuento || 0,
             totalDescu: totals.totalDescu || 0,
-            observaciones: 'Ninguna',
+            observaciones: sanitizeText(payload.observaciones || payload.header?.observaciones || '').substring(0, 3000) || 'Ninguna',
             tributos: (() => {
                 const isFactura = type === '01';
                 const isFex = type === '11';
@@ -950,6 +950,8 @@ async function generateDTE(payload) {
             base.totalIva = 0; // Hacienda valida totalIva = 0 cuando el IVA se desglosa en tributos (consistente con CCF)
             const ret = round(payload.retencion ?? payload.header?.total_retencion ?? payload.header?.iva_retenido ?? 0);
             const perc = round(payload.percepcion ?? payload.header?.total_percepcion ?? payload.header?.iva_percibido ?? 0);
+            const obsClean = sanitizeText(payload.observaciones || payload.header?.observaciones || '').substring(0, 3000);
+            base.observaciones = obsClean || 'Ninguna';
             base.ivaPerci = perc;
             base.ivaRete = ret;
             base.codigoRetencionMH = ret > 0 ? (payload.codigoRetencionMH || '22') : null;
@@ -1229,7 +1231,12 @@ async function generateDTE(payload) {
         finalReceptor.numDocumento = rawNumDoc;
         finalReceptor.nrc = sanitizeNrc(receptor.nrc);
         if (tipoDte === '05' || tipoDte === '06') {
-            finalReceptor.nombreComercial = sanitizeText(receptor.nombreComercial) || null;
+            const cleanTel = cleanNumbers(receptor.telefono || '');
+            finalReceptor.telefono = (cleanTel.length >= 8 && cleanTel.length <= 30) ? cleanTel : null;
+            const cleanDescAct = sanitizeText(receptor.descActividad || '').substring(0, 150);
+            finalReceptor.descActividad = cleanDescAct.length >= 5 ? cleanDescAct : 'Otras actividades';
+            const cleanNomCom = sanitizeText(receptor.nombreComercial || '').substring(0, 150);
+            finalReceptor.nombreComercial = cleanNomCom || null;
         }
         } 
     } else if (tipoDte !== '11' && tipoDte !== '07' && tipoDte !== '14') {
@@ -1240,17 +1247,36 @@ async function generateDTE(payload) {
 
     // 7. Final DTE Object
     let apendiceItems = null;
-    if (['01', '03', '04', '05', '06'].includes(tipoDte)) {
+    if (['01', '03', '04', '05', '06', '11', '14'].includes(tipoDte)) {
         const placaRaw = String(payload.vehicle_plate || payload.transporte?.numPlaca || '').trim();
         const choferRaw = String(payload.transporter_name || payload.transporte?.nombreChofer || '').trim();
         const entries = [];
-        if (placaRaw) {
-            entries.push({ campo: 'Placa', etiqueta: 'Placa de Vehículo', valor: sanitizeText(placaRaw).substring(0, 150) });
+        const seenKeys = new Set();
+        const pushEntry = (rawCampo, rawEtiqueta, rawValor) => {
+            const valClean = sanitizeText(rawValor || '').substring(0, 150);
+            if (!valClean) return;
+            let campoClean = sanitizeText(rawCampo || rawEtiqueta || 'Info').substring(0, 25);
+            if (campoClean.length < 2) campoClean = 'Info';
+            let etiquetaClean = sanitizeText(rawEtiqueta || campoClean || 'Información adicional').substring(0, 50);
+            if (etiquetaClean.length < 3) etiquetaClean = campoClean.length >= 3 ? campoClean : 'Dato adicional';
+            const dedupKey = `${campoClean.toLowerCase()}::${valClean.toLowerCase()}`;
+            if (seenKeys.has(dedupKey)) return;
+            seenKeys.add(dedupKey);
+            entries.push({ campo: campoClean, etiqueta: etiquetaClean, valor: valClean });
+        };
+
+        if (placaRaw) pushEntry('Placa', 'Placa de Vehículo', placaRaw);
+        if (choferRaw) pushEntry('Motorista', 'Motorista / Transporte', choferRaw);
+
+        const rawApendice = Array.isArray(payload.apendice)
+            ? payload.apendice
+            : (Array.isArray(payload.header?.apendice) ? payload.header.apendice : []);
+        for (const ap of rawApendice) {
+            if (!ap || typeof ap !== 'object') continue;
+            pushEntry(ap.campo, ap.etiqueta, ap.valor);
+            if (entries.length >= 10) break;
         }
-        if (choferRaw) {
-            entries.push({ campo: 'Motorista', etiqueta: 'Motorista / Transporte', valor: sanitizeText(choferRaw).substring(0, 150) });
-        }
-        if (entries.length > 0) apendiceItems = entries;
+        if (entries.length > 0) apendiceItems = entries.slice(0, 10);
     }
 
     const dte = {

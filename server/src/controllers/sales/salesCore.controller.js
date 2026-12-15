@@ -31,6 +31,7 @@ const {
     autoLinkSaleAfterCreate,
     unlinkSaleFromGasCreditos
 } = require('../../services/gasCloseout/gasCreditoSaleLink.service');
+const { buildDteResultSummary } = require('../../services/sales/dteResultSummary.helper');
 const {
     createWriteOffInTransaction,
     revertWriteOffsForSale,
@@ -166,15 +167,23 @@ const createSale = async (req, res) => {
             }
         }
 
-        // 0c3. Validar Nota de Crédito (05): solo permite referenciar CCF (03) o Comprobante de Retención (07)
-        if (header.dte_type === '05' || header.tipo_documento === '05') {
+        // 0c3. Validar Nota de Crédito (05) y Nota de Débito (06): solo permiten referenciar CCF (03) o Comprobante de Retención (07)
+        let origDocSummaryRef = null;
+        const isCreditNote = header.dte_type === '05' || header.tipo_documento === '05';
+        const isDebitNote = header.dte_type === '06' || header.tipo_documento === '06';
+        if (isCreditNote || isDebitNote) {
+            const docLabel = isDebitNote ? 'Nota de Débito (06)' : 'Nota de Crédito (05)';
             if (!linkedDocuments || linkedDocuments.length === 0) {
                 await connection.rollback();
                 return res.status(400).json({
-                    message: 'Debe vincular al menos un documento original para emitir una Nota de Crédito (05).',
+                    message: `Debe vincular al menos un documento original para emitir una ${docLabel}.`,
                     success: false
                 });
             }
+
+            const activeNcMap = isCreditNote
+                ? await salesCreditNoteLinkService.getActiveCreditNotesMap(req.company_id)
+                : null;
 
             for (const doc of linkedDocuments) {
                 const rawType = String(doc.doc_type || doc.tipoDte || doc.tipoDocumento || '').trim();
@@ -183,25 +192,82 @@ const createSale = async (req, res) => {
                 if (!['03', '07'].includes(rawType) || rawNum.startsWith('DTE-01-')) {
                     await connection.rollback();
                     return res.status(400).json({
-                        message: 'Normativa MH: No se permite emitir una Nota de Crédito (05) referenciando una Factura de Consumidor Final (01). Las Notas de Crédito solo aplican sobre Crédito Fiscal (03) o Comprobante de Retención (07). Para dejar sin efecto una Factura (01), utilice la opción de Invalidación / Anulación.',
+                        message: `Normativa MH: No se permite emitir una ${docLabel} referenciando una Factura de Consumidor Final (01). Solo aplican sobre Crédito Fiscal (03) o Comprobante de Retención (07). Para dejar sin efecto una Factura (01), utilice la opción de Invalidación / Anulación.`,
                         success: false
                     });
                 }
 
+                let origSale = null;
                 if (rawNum) {
                     const [origRows] = await connection.query(
-                        `SELECT tipo_documento FROM sales_headers 
-                         WHERE company_id = ? AND (codigo_generacion = ? OR numero_control = ?) 
+                        `SELECT h.id, h.tipo_documento, h.estado, h.total_pagar, h.numero_control, h.codigo_generacion,
+                                COALESCE(d_c.status, d_v.status) AS dte_status
+                         FROM sales_headers h
+                         LEFT JOIN dtes d_c ON d_c.codigo_generacion = h.codigo_generacion AND d_c.company_id = h.company_id
+                         LEFT JOIN dtes d_v ON (h.codigo_generacion IS NULL OR h.codigo_generacion = '') AND d_v.venta_id = h.id AND d_v.company_id = h.company_id
+                         WHERE h.company_id = ? AND (h.codigo_generacion = ? OR h.numero_control = ?) 
                          LIMIT 1`,
                         [req.company_id, rawNum, rawNum]
                     );
-                    if (origRows.length > 0 && !['03', '07'].includes(String(origRows[0].tipo_documento || '').trim())) {
-                        await connection.rollback();
-                        return res.status(400).json({
-                            message: `Normativa MH: El documento referenciado (${rawNum}) corresponde a tipo "${origRows[0].tipo_documento}" y no puede asociarse a una Nota de Crédito (05). Solo se permite referenciar Crédito Fiscal (03) o Comprobante de Retención (07).`,
-                            success: false
-                        });
+                    if (origRows.length > 0) {
+                        origSale = origRows[0];
+                        if (!['03', '07'].includes(String(origSale.tipo_documento || '').trim())) {
+                            await connection.rollback();
+                            return res.status(400).json({
+                                message: `Normativa MH: El documento referenciado (${rawNum}) corresponde a tipo "${origSale.tipo_documento}" y no puede asociarse a una ${docLabel}. Solo se permite referenciar Crédito Fiscal (03) o Comprobante de Retención (07).`,
+                                success: false
+                            });
+                        }
+
+                        const isOrigVoided = ['anulado', 'anulada', 'invalidado'].includes(String(origSale.estado || '').toLowerCase()) ||
+                            String(origSale.dte_status || '').toUpperCase() === 'INVALIDADO';
+                        if (isOrigVoided) {
+                            await connection.rollback();
+                            return res.status(400).json({
+                                message: `El documento original (${origSale.numero_control || rawNum}) se encuentra anulado/invalidado y no admite ${isDebitNote ? 'Notas de Débito' : 'Notas de Crédito'}.`,
+                                success: false
+                            });
+                        }
+
+                        if (isCreditNote && linkedDocuments.length === 1) {
+                            const seenNcIds = new Set();
+                            let alreadyCredited = 0;
+                            const lookupKeys = [
+                                origSale.codigo_generacion,
+                                origSale.numero_control,
+                                origSale.id != null ? String(origSale.id) : null
+                            ].map(k => String(k || '').trim().toUpperCase()).filter(Boolean);
+
+                            for (const key of lookupKeys) {
+                                const bucket = activeNcMap.get(key) || [];
+                                for (const nc of bucket) {
+                                    if (!seenNcIds.has(nc.id)) {
+                                        seenNcIds.add(nc.id);
+                                        alreadyCredited += parseFloat(nc.total_pagar) || 0;
+                                    }
+                                }
+                            }
+                            const origTotal = parseFloat(origSale.total_pagar) || 0;
+                            const remaining = Math.max(0, Math.round((origTotal - alreadyCredited) * 100) / 100);
+                            const requestedTotal = parseFloat(header.total_pagar || 0);
+                            if (origTotal > 0 && requestedTotal > (remaining + 0.02)) {
+                                await connection.rollback();
+                                return res.status(400).json({
+                                    message: `El monto de la Nota de Crédito ($${requestedTotal.toFixed(2)}) excede el saldo acreditable disponible ($${remaining.toFixed(2)}) del documento original (Total: $${origTotal.toFixed(2)}, Acreditado previo: $${alreadyCredited.toFixed(2)}).`,
+                                    success: false
+                                });
+                            }
+                        }
                     }
+                }
+
+                if (!origDocSummaryRef) {
+                    origDocSummaryRef = {
+                        doc_type: rawType || origSale?.tipo_documento || '03',
+                        doc_number: rawNum || origSale?.codigo_generacion || null,
+                        control_number: doc.control_number || origSale?.numero_control || null,
+                        emission_date: doc.emission_date || null
+                    };
                 }
             }
 
@@ -213,7 +279,7 @@ const createSale = async (req, res) => {
                     if (!nitVal.isValid) {
                         await connection.rollback();
                         return res.status(400).json({
-                            message: `Para emitir Nota de Crédito sobre un Crédito Fiscal, el cliente debe tener un NIT válido. Motivo: ${nitVal.error}`,
+                            message: `Para emitir ${docLabel} sobre un Crédito Fiscal, el cliente debe tener un NIT válido. Motivo: ${nitVal.error}`,
                             success: false
                         });
                     }
@@ -248,15 +314,37 @@ const createSale = async (req, res) => {
             if (pos.length > 0) codPuntoVentaMH = pos[0].codigo;
         }
 
-        // 0e. Validar límites de descuento de la sucursal (Tope de Margen % y Tope Acumulado por Ticket $)
-        const effectiveBranchId = header.branch_id || req.user.branch_id;
+        // 0e. Validar sucursal efectiva y límites de descuento de la sucursal (Tope de Margen % y Tope Acumulado por Ticket $)
+        let effectiveBranchId = req.user.branch_id;
+        let effectiveBranchAmbiente = null;
+        if (header.branch_id) {
+            const [requestedBranchRows] = await connection.query(
+                'SELECT id, ambiente FROM branches WHERE id = ? AND company_id = ? LIMIT 1',
+                [header.branch_id, req.company_id]
+            );
+            if (requestedBranchRows.length === 0) {
+                await connection.rollback();
+                return res.status(400).json({
+                    message: 'La sucursal indicada no pertenece a la empresa activa.',
+                    success: false
+                });
+            }
+            effectiveBranchId = requestedBranchRows[0].id;
+            effectiveBranchAmbiente = requestedBranchRows[0].ambiente || null;
+        }
         if (effectiveBranchId) {
             const [branchRows] = await connection.query(
-                'SELECT id, nombre, max_discount_amount, max_discount_percentage FROM branches WHERE id = ? AND company_id = ?',
+                'SELECT id, nombre, max_discount_amount, max_discount_percentage, ambiente FROM branches WHERE id = ? AND company_id = ?',
                 [effectiveBranchId, req.company_id]
             );
             const branch = branchRows[0];
+            const isCreditNoteDoc = ['05', '06'].includes(String(header.dte_type || header.tipo_documento || ''));
             if (branch) {
+                if (!effectiveBranchAmbiente && branch.ambiente) {
+                    effectiveBranchAmbiente = branch.ambiente;
+                }
+            }
+            if (branch && !isCreditNoteDoc) {
                 const maxAmount = branch.max_discount_amount !== null && branch.max_discount_amount !== undefined 
                     ? parseFloat(branch.max_discount_amount) 
                     : null;
@@ -421,7 +509,7 @@ const createSale = async (req, res) => {
         // 1. Insertar Cabecera de Venta (sin DTE aún)
         const [saleResult] = await connection.query('INSERT INTO sales_headers SET ?', [{
             company_id: req.company_id,
-            branch_id: req.user.branch_id,
+            branch_id: effectiveBranchId,
             customer_id: header.customer_id,
             customer_branch_id: header.customer_branch_id || null,
             customer_fleet_id: fleetRow ? fleetRow.id : null,
@@ -465,8 +553,14 @@ const createSale = async (req, res) => {
         const saleId = saleResult.insertId;
 
         // 2. Procesar Ítems
-        const branchId = req.user?.branch_id || header.branch_id || null;
+        const branchId = effectiveBranchId || req.user?.branch_id || null;
         const lubricantCategoryIds = await getLubricantCategoryIds(connection, req.company_id, branchId);
+        const docType = String(header.dte_type || header.tipo_documento || '01');
+        const isNC = docType === '05';
+        const isND = docType === '06';
+        const shouldReturnStockOnNC = isNC && Boolean(header.return_to_inventory);
+        const shouldDeductStockOnND = isND && Boolean(header.deduct_from_inventory);
+        const movesStockOut = (!isNC && !isND && !['04', '07'].includes(docType)) || shouldDeductStockOnND;
 
         for (const item of items) {
             await connection.query('INSERT INTO sales_items SET ?', [{
@@ -483,6 +577,9 @@ const createSale = async (req, res) => {
                 tributos: JSON.stringify(item.tributos || [])
             }]);
 
+            const itemSkipInv = Boolean(item.skip_inventory);
+            if (itemSkipInv) continue;
+
             if (item.combo_id) {
                 const [comboItems] = await connection.query(
                     'SELECT product_id, quantity FROM product_combo_items WHERE combo_id = ?', 
@@ -494,20 +591,37 @@ const createSale = async (req, res) => {
                     const effectiveProductId = await getEffectiveProductId(connection, ci.product_id);
                     const isLubricant = await isLubricantProduct(connection, req.company_id, branchId, effectiveProductId, lubricantCategoryIds);
                     
-                    if (header.dte_type !== '04' && !isLubricant) {
+                    if (movesStockOut && !isLubricant) {
                         await connection.query(`
                             INSERT INTO inventory (company_id, product_id, branch_id, stock)
                             VALUES (?, ?, ?, -?)
                             ON DUPLICATE KEY UPDATE stock = stock - ?
-                        `, [req.company_id, effectiveProductId, req.user.branch_id, totalQty, totalQty]);
+                        `, [req.company_id, effectiveProductId, branchId, totalQty, totalQty]);
 
                         await connection.query('INSERT INTO inventory_movements SET ?', [{
                             company_id: req.company_id,
-                            branch_id: req.user.branch_id,
+                            branch_id: branchId,
                             product_id: effectiveProductId,
                             tipo_movimiento: 'SALIDA',
                             cantidad: totalQty,
-                            tipo_documento: `DTE-${header.dte_type || '01'} (COMBO)`,
+                            tipo_documento: shouldDeductStockOnND ? 'ND DTE-06 (Despacho COMBO)' : `DTE-${docType} (COMBO)`,
+                            documento_id: saleId,
+                            created_at: new Date()
+                        }]);
+                    } else if (shouldReturnStockOnNC && !isLubricant) {
+                        await connection.query(`
+                            INSERT INTO inventory (company_id, product_id, branch_id, stock)
+                            VALUES (?, ?, ?, ?)
+                            ON DUPLICATE KEY UPDATE stock = stock + ?
+                        `, [req.company_id, effectiveProductId, branchId, totalQty, totalQty]);
+
+                        await connection.query('INSERT INTO inventory_movements SET ?', [{
+                            company_id: req.company_id,
+                            branch_id: branchId,
+                            product_id: effectiveProductId,
+                            tipo_movimiento: 'ENTRADA',
+                            cantidad: totalQty,
+                            tipo_documento: 'NC DTE-05 (Devolución COMBO)',
                             documento_id: saleId,
                             created_at: new Date()
                         }]);
@@ -517,20 +631,37 @@ const createSale = async (req, res) => {
                 const effectiveProductId = await getEffectiveProductId(connection, item.product_id);
                 const isLubricant = await isLubricantProduct(connection, req.company_id, branchId, effectiveProductId, lubricantCategoryIds);
                 
-                if (header.dte_type !== '04' && !isLubricant) {
+                if (movesStockOut && !isLubricant) {
                     await connection.query(`
                         INSERT INTO inventory (company_id, product_id, branch_id, stock)
                         VALUES (?, ?, ?, -?)
                         ON DUPLICATE KEY UPDATE stock = stock - ?
-                    `, [req.company_id, effectiveProductId, req.user.branch_id, item.cantidad, item.cantidad]);
+                    `, [req.company_id, effectiveProductId, branchId, item.cantidad, item.cantidad]);
 
                     await connection.query('INSERT INTO inventory_movements SET ?', [{
                         company_id: req.company_id,
-                        branch_id: req.user.branch_id,
+                        branch_id: branchId,
                         product_id: effectiveProductId,
                         tipo_movimiento: 'SALIDA',
                         cantidad: item.cantidad,
-                        tipo_documento: `DTE-${header.dte_type || '01'}`,
+                        tipo_documento: shouldDeductStockOnND ? 'ND DTE-06 (Despacho)' : `DTE-${docType}`,
+                        documento_id: saleId,
+                        created_at: new Date()
+                    }]);
+                } else if (shouldReturnStockOnNC && !isLubricant) {
+                    await connection.query(`
+                        INSERT INTO inventory (company_id, product_id, branch_id, stock)
+                        VALUES (?, ?, ?, ?)
+                        ON DUPLICATE KEY UPDATE stock = stock + ?
+                    `, [req.company_id, effectiveProductId, branchId, item.cantidad, item.cantidad]);
+
+                    await connection.query('INSERT INTO inventory_movements SET ?', [{
+                        company_id: req.company_id,
+                        branch_id: branchId,
+                        product_id: effectiveProductId,
+                        tipo_movimiento: 'ENTRADA',
+                        cantidad: item.cantidad,
+                        tipo_documento: 'NC DTE-05 (Devolución)',
                         documento_id: saleId,
                         created_at: new Date()
                     }]);
@@ -586,7 +717,7 @@ const createSale = async (req, res) => {
             }
         }
 
-        if (shellGroups.size > 0 && header.dte_type !== '05' && header.dte_type !== '07') {
+        if (shellGroups.size > 0 && !['05', '06', '07'].includes(docType)) {
             for (const [rmId, tarimaMap] of shellGroups.entries()) {
                 const mergedTarimas = Array.from(tarimaMap.values()).map((entry) => {
                     const totU = entry.total_units;
@@ -700,7 +831,7 @@ const createSale = async (req, res) => {
                 }
             }
 
-            if (!header.branch_id) header.branch_id = req.user.branch_id;
+            header.branch_id = effectiveBranchId;
             if (!header.user_id) header.user_id = req.user.id;
 
             const dtePayload = {
@@ -722,12 +853,15 @@ const createSale = async (req, res) => {
                         ...it,
                         exento: itemExento,
                         tipoItem: itemExento ? 2 : (it.tipoItem || 1),
-                        referencedDoc: (header.dte_type === '05' && linkedDocuments && linkedDocuments.length === 1)
+                        referencedDoc: (['05', '06'].includes(String(header.dte_type || header.tipo_documento || '')) && linkedDocuments && linkedDocuments.length === 1)
                             ? linkedDocuments[0].doc_number
                             : (it.referencedDoc || null)
                     };
                 }),
-                header: { ...(req.body.header || {}), dias_credito: diasCredito },
+                header: { ...(req.body.header || {}), branch_id: effectiveBranchId, dias_credito: diasCredito },
+                apendice: Array.isArray(req.body.apendice)
+                    ? req.body.apendice
+                    : (Array.isArray(header.apendice) ? header.apendice : null),
                 dias_credito: diasCredito,
                 emisor_adicional: {
                     descActividad: company.actividad_economica,
@@ -744,7 +878,13 @@ const createSale = async (req, res) => {
                         codigo_generacion: dteResult.codigo_generacion,
                         numero_control: dteResult.numero_control,
                         sello_recepcion: dteResult.data?.sello_recepcion || null,
-                        fh_procesamiento: dteResult.data?.fh_procesamiento || null
+                        fh_procesamiento: dteResult.data?.fh_procesamiento || null,
+                        estado_mh: dteResult.estado_mh || 'RECHAZADO',
+                        codigo_msg: dteResult.codigo_msg || null,
+                        descripcion_msg: dteResult.descripcion_msg || dteResult.error || null,
+                        observaciones: dteResult.observaciones || [],
+                        ambiente: dteResult.ambiente || null,
+                        dte_status: 'REJECTED'
                     };
                     console.warn(`[SalesController] Venta persistida con DTE Rechazado: ${dteResult.codigo_generacion}`);
                 } else {
@@ -781,26 +921,28 @@ const createSale = async (req, res) => {
         }
 
         // 6b. Control de Envases Retornables (Cubetas y Tapaderas de Huevo Industrial)
-        try {
-            await eggReturnableService.recordSaleReturnables(connection, {
-                company_id: req.company_id,
-                customer_id: header.customer_id,
-                customer_name: header.cliente_nombre,
-                sale_id: saleId,
-                dte_type: header.dte_type,
-                numero_control: dteInfo.numero_control,
-                items: items,
-                user_name: req.user?.nombre || req.user?.username || 'Facturación Automática',
-                fecha_emision: header.fecha_emision || new Date()
-            });
-        } catch (returnableErr) {
-            console.error('[SalesController] Error registrando envases retornables:', returnableErr);
+        if (!['05', '06', '07'].includes(docType)) {
+            try {
+                await eggReturnableService.recordSaleReturnables(connection, {
+                    company_id: req.company_id,
+                    customer_id: header.customer_id,
+                    customer_name: header.cliente_nombre,
+                    sale_id: saleId,
+                    dte_type: header.dte_type,
+                    numero_control: dteInfo.numero_control,
+                    items: items,
+                    user_name: req.user?.nombre || req.user?.username || 'Facturación Automática',
+                    fecha_emision: header.fecha_emision || new Date()
+                });
+            } catch (returnableErr) {
+                console.error('[SalesController] Error registrando envases retornables:', returnableErr);
+            }
         }
 
         await connection.commit();
 
         // Automatically link credit sale with same-day closeout vouchers (or explicit linked_gas_credito_ids)
-        if ((Number(header.payment_condition) === 2 || Number(header.condicion_operacion) === 2) && header.customer_id) {
+        if ((Number(header.payment_condition) === 2 || Number(header.condicion_operacion) === 2) && header.customer_id && !['05', '06', '07'].includes(docType)) {
             try {
                 const explicitIds = Array.isArray(req.body.linked_gas_credito_ids)
                     ? req.body.linked_gas_credito_ids.map(x => Number(x)).filter(x => Number.isInteger(x) && x > 0)
@@ -833,27 +975,60 @@ const createSale = async (req, res) => {
             });
         }
 
-        notificationService.notify('sale_created', req.company_id, req.user.branch_id, {
+        notificationService.notify('sale_created', req.company_id, effectiveBranchId, {
             venta_id: saleResult.insertId,
-            cliente_nombre: header.cliente_nombre || 'Cliente Final',
+            cliente_nombre: header.cliente_nombre || customerRow?.nombre || 'Cliente Final',
             total: header.total_pagar || 0,
             tipo_dte: dteTypeNames[header.dte_type] || header.dte_type,
             sucursal: req.branch_name || ''
         }).catch(() => {});
 
+        const effectiveDocType = String(header.tipo_documento || header.dte_type || '01');
+        const effectiveAmbiente = effectiveBranchAmbiente || company?.ambiente || 'test';
+        const dteSummary = buildDteResultSummary({
+            saleId,
+            operation: effectiveDocType === '05' ? 'credit_note' : (effectiveDocType === '06' ? 'debit_note' : 'sale'),
+            isNewSale: false,
+            tipoDocumento: effectiveDocType,
+            dteActive: Boolean(company && company.dte_active),
+            dteSuccess: Boolean(dteResult?.success),
+            contingencia: Boolean(dteResult?.contingency || dteInfo?.contingency),
+            dteInfo,
+            dteError: dteResult && !dteResult.success ? dteResult.error : null,
+            ambiente: effectiveAmbiente,
+            clienteNombre: customerRow?.nombre || header.cliente_nombre || 'Consumidor Final',
+            clienteNit: customerRow?.nit || customerRow?.numero_documento || null,
+            clienteNrc: customerRow?.nrc || null,
+            totals: {
+                total_gravado: header.total_gravado || 0,
+                total_exento: header.total_exento || 0,
+                total_iva: header.total_iva || 0,
+                fovial: header.fovial || header.total_fovial || 0,
+                cotrans: header.cotrans || header.total_cotrans || 0,
+                iva_retenido: header.total_retencion || header.iva_retenido || 0,
+                iva_percibido: header.total_percepcion || header.iva_percibido || 0,
+                total_pagar: header.total_pagar || 0
+            },
+            documentoRelacionado: origDocSummaryRef
+        });
+
         res.status(201).json({ 
             id: saleId, 
             message: 'Venta procesada exitosamente',
             success: true,
-            dte: dteInfo
+            dte: dteInfo,
+            dteSummary
         });
 
     } catch (error) {
         await connection.rollback();
         console.error('CRITICAL ERROR in createSale:', error);
-        res.status(500).json({ 
-            message: 'Error al procesar la venta', 
-            error: error.message,
+        const statusCode = error.status && Number.isInteger(error.status) ? error.status : 500;
+        const msgStr = String(error.message || '');
+        const exposeMsg = statusCode === 400 || msgStr.startsWith('Error crítico en DTE');
+        res.status(statusCode).json({ 
+            message: exposeMsg ? msgStr : 'Error al procesar la venta', 
+            error: msgStr,
             details: error.details || null,
             success: false 
         });
@@ -1008,6 +1183,7 @@ const getSales = async (req, res) => {
                 WHEN '03' THEN 'Crédito Fiscal'
                 WHEN '04' THEN 'Nota de Remisión'
                 WHEN '05' THEN 'Nota de Crédito'
+                WHEN '06' THEN 'Nota de Débito'
                 WHEN '07' THEN 'C. Retención'
                 WHEN '11' THEN 'Factura de Exportación'
                 ELSE h.tipo_documento 
@@ -1084,14 +1260,19 @@ const getSaleById = async (req, res) => {
             COALESCE(NULLIF(TRIM(cb.municipio), ''), c.municipio) as customer_municipio,
             COALESCE(NULLIF(TRIM(cb.distrito), ''), c.distrito) as customer_distrito,
             c.nit as customer_nit, c.nrc as customer_nrc, c.numero_documento as customer_dui,
+            c.exento_iva as customer_exento_iva, c.condicion_fiscal as customer_condicion_fiscal,
+            c.aplica_fovial as customer_aplica_fovial, c.aplica_cotrans as customer_aplica_cotrans,
+            c.dias_credito as customer_dias_credito, c.correo as customer_email,
             comp.razon_social as company_razon_social, comp.nombre_comercial as company_nombre_comercial,
             comp.nit as company_nit, comp.nrc as company_nrc,
-            b.direccion as branch_address,
+            comp.tipo_contribuyente as company_tipo_contribuyente, comp.ambiente as company_ambiente,
+            b.direccion as branch_address, b.ambiente as branch_ambiente,
             CASE h.tipo_documento 
                 WHEN '01' THEN 'Factura'
                 WHEN '03' THEN 'Crédito Fiscal'
                 WHEN '04' THEN 'Nota de Remisión'
                 WHEN '05' THEN 'Nota de Crédito'
+                WHEN '06' THEN 'Nota de Débito'
                 WHEN '07' THEN 'C. Retención'
                 WHEN '11' THEN 'Factura de Exportación'
                 WHEN '14' THEN 'Factura Sujeto Excluido'
@@ -1303,19 +1484,92 @@ const voidSale = async (req, res) => {
         try {
             await connection.beginTransaction();
 
-            const [items] = await connection.query('SELECT * FROM sales_items WHERE sale_id = ?', [id]);
-            const lubricantCategoryIds = await getLubricantCategoryIds(connection, req.company_id, sale.branch_id);
+            const voidDocType = String(sale.tipo_documento || sale.dte_type || '01');
+            if (voidDocType === '05') {
+                const [ncInMovs] = await connection.query(
+                    `SELECT product_id, cantidad FROM inventory_movements
+                     WHERE company_id = ? AND documento_id = ? AND tipo_movimiento = 'ENTRADA' AND tipo_documento LIKE 'NC DTE-05%'`,
+                    [req.company_id, id]
+                );
+                for (const mov of ncInMovs) {
+                    if (!mov.product_id || !(parseFloat(mov.cantidad) > 0)) continue;
+                    await connection.query(`
+                        INSERT INTO inventory (company_id, product_id, branch_id, stock)
+                        VALUES (?, ?, ?, -?)
+                        ON DUPLICATE KEY UPDATE stock = stock - ?
+                    `, [req.company_id, mov.product_id, sale.branch_id, mov.cantidad, mov.cantidad]);
+                    await connection.query('INSERT INTO inventory_movements SET ?', [{
+                        company_id: req.company_id,
+                        branch_id: sale.branch_id,
+                        product_id: mov.product_id,
+                        tipo_movimiento: 'SALIDA',
+                        cantidad: mov.cantidad,
+                        tipo_documento: `Anulación NC ${id}`,
+                        documento_id: id,
+                        created_at: new Date()
+                    }]);
+                }
+            } else if (voidDocType === '06') {
+                const [ndOutMovs] = await connection.query(
+                    `SELECT product_id, cantidad FROM inventory_movements
+                     WHERE company_id = ? AND documento_id = ? AND tipo_movimiento = 'SALIDA' AND tipo_documento LIKE 'ND DTE-06%'`,
+                    [req.company_id, id]
+                );
+                for (const mov of ndOutMovs) {
+                    if (!mov.product_id || !(parseFloat(mov.cantidad) > 0)) continue;
+                    await connection.query(`
+                        INSERT INTO inventory (company_id, product_id, branch_id, stock)
+                        VALUES (?, ?, ?, ?)
+                        ON DUPLICATE KEY UPDATE stock = stock + ?
+                    `, [req.company_id, mov.product_id, sale.branch_id, mov.cantidad, mov.cantidad]);
+                    await connection.query('INSERT INTO inventory_movements SET ?', [{
+                        company_id: req.company_id,
+                        branch_id: sale.branch_id,
+                        product_id: mov.product_id,
+                        tipo_movimiento: 'ENTRADA',
+                        cantidad: mov.cantidad,
+                        tipo_documento: `Anulación ND ${id}`,
+                        documento_id: id,
+                        created_at: new Date()
+                    }]);
+                }
+            } else if (!['04', '07'].includes(voidDocType)) {
+                const [items] = await connection.query('SELECT * FROM sales_items WHERE sale_id = ?', [id]);
+                const lubricantCategoryIds = await getLubricantCategoryIds(connection, req.company_id, sale.branch_id);
 
-            for (const item of items) {
-                if (item.combo_id) {
-                    const [comboItems] = await connection.query(
-                        'SELECT product_id, quantity FROM product_combo_items WHERE combo_id = ?',
-                        [item.combo_id]
-                    );
+                for (const item of items) {
+                    if (item.combo_id) {
+                        const [comboItems] = await connection.query(
+                            'SELECT product_id, quantity FROM product_combo_items WHERE combo_id = ?',
+                            [item.combo_id]
+                        );
 
-                    for (const ci of comboItems) {
-                        const totalQty = ci.quantity * item.cantidad;
-                        const effectiveProductId = await getEffectiveProductId(connection, ci.product_id);
+                        for (const ci of comboItems) {
+                            const totalQty = ci.quantity * item.cantidad;
+                            const effectiveProductId = await getEffectiveProductId(connection, ci.product_id);
+                            const isLubricant = await isLubricantProduct(connection, req.company_id, sale.branch_id, effectiveProductId, lubricantCategoryIds);
+
+                            if (!isLubricant) {
+                                await connection.query(`
+                                    INSERT INTO inventory (company_id, product_id, branch_id, stock)
+                                    VALUES (?, ?, ?, ?)
+                                    ON DUPLICATE KEY UPDATE stock = stock + ?
+                                `, [req.company_id, effectiveProductId, sale.branch_id, totalQty, totalQty]);
+
+                                await connection.query('INSERT INTO inventory_movements SET ?', [{
+                                    company_id: req.company_id,
+                                    branch_id: sale.branch_id,
+                                    product_id: effectiveProductId,
+                                    tipo_movimiento: 'ENTRADA',
+                                    cantidad: totalQty,
+                                    tipo_documento: `Anulación Venta ${id} (COMBO)`,
+                                    documento_id: id,
+                                    created_at: new Date()
+                                }]);
+                            }
+                        }
+                    } else if (item.product_id) {
+                        const effectiveProductId = await getEffectiveProductId(connection, item.product_id);
                         const isLubricant = await isLubricantProduct(connection, req.company_id, sale.branch_id, effectiveProductId, lubricantCategoryIds);
 
                         if (!isLubricant) {
@@ -1323,49 +1577,27 @@ const voidSale = async (req, res) => {
                                 INSERT INTO inventory (company_id, product_id, branch_id, stock)
                                 VALUES (?, ?, ?, ?)
                                 ON DUPLICATE KEY UPDATE stock = stock + ?
-                            `, [req.company_id, effectiveProductId, sale.branch_id, totalQty, totalQty]);
+                            `, [req.company_id, effectiveProductId, sale.branch_id, item.cantidad, item.cantidad]);
 
                             await connection.query('INSERT INTO inventory_movements SET ?', [{
                                 company_id: req.company_id,
                                 branch_id: sale.branch_id,
                                 product_id: effectiveProductId,
                                 tipo_movimiento: 'ENTRADA',
-                                cantidad: totalQty,
-                                tipo_documento: `Anulación Venta ${id} (COMBO)`,
+                                cantidad: item.cantidad,
+                                tipo_documento: `Anulación Venta ${id}`,
                                 documento_id: id,
                                 created_at: new Date()
                             }]);
                         }
                     }
-                } else if (item.product_id) {
-                    const effectiveProductId = await getEffectiveProductId(connection, item.product_id);
-                    const isLubricant = await isLubricantProduct(connection, req.company_id, sale.branch_id, effectiveProductId, lubricantCategoryIds);
-
-                    if (!isLubricant) {
-                        await connection.query(`
-                            INSERT INTO inventory (company_id, product_id, branch_id, stock)
-                            VALUES (?, ?, ?, ?)
-                            ON DUPLICATE KEY UPDATE stock = stock + ?
-                        `, [req.company_id, effectiveProductId, sale.branch_id, item.cantidad, item.cantidad]);
-
-                        await connection.query('INSERT INTO inventory_movements SET ?', [{
-                            company_id: req.company_id,
-                            branch_id: sale.branch_id,
-                            product_id: effectiveProductId,
-                            tipo_movimiento: 'ENTRADA',
-                            cantidad: item.cantidad,
-                            tipo_documento: `Anulación Venta ${id}`,
-                            documento_id: id,
-                            created_at: new Date()
-                        }]);
-                    }
                 }
-            }
 
-            try {
-                await revertWriteOffsForSale(connection, req.company_id, id, req.user, 'Anulación automática de venta POS');
-            } catch (woRevertErr) {
-                console.warn('[VoidSale] Notice reverting shell egg tarima writeoffs:', woRevertErr.message);
+                try {
+                    await revertWriteOffsForSale(connection, req.company_id, id, req.user, 'Anulación automática de venta POS');
+                } catch (woRevertErr) {
+                    console.warn('[VoidSale] Notice reverting shell egg tarima writeoffs:', woRevertErr.message);
+                }
             }
 
             await connection.commit();

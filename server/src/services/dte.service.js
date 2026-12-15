@@ -90,6 +90,7 @@ class DteService {
                 retencion_renta: payload.retencion_renta ?? payload.header?.retencion_renta ?? payload.header?.retencion ?? 0,
                 subtotal: payload.subtotal ?? payload.header?.subtotal ?? payload.header?.monto_sujeto ?? 0,
                 total_pagar: payload.total_pagar ?? payload.header?.total_pagar ?? payload.header?.monto_total ?? 0,
+                observaciones: payload.header?.observaciones || payload.observaciones || null,
                 descuento_general: parseFloat(payload.header.descuento_general ?? payload.header.total_descuento ?? payload.descuento_general ?? 0),
                 descuGravada: payload.header.descuGravada !== undefined ? parseFloat(payload.header.descuGravada) : undefined,
                 porcentajeDescuento: (payload.header.porcentajeDescuento !== undefined && payload.header.porcentajeDescuento !== null)
@@ -122,7 +123,7 @@ class DteService {
                             codigo: item.codigo || null
                         }))
                         : (payload.items || []).map(item => {
-                            const fallbackRef = (payload.header?.dte_type === '05' && payload.linkedDocuments && payload.linkedDocuments.length === 1)
+                            const fallbackRef = (['05', '06'].includes(payload.header?.dte_type) && payload.linkedDocuments && payload.linkedDocuments.length === 1)
                                 ? payload.linkedDocuments[0].doc_number
                                 : null;
                             const isItemExento = payload.header.dte_type === '11'
@@ -146,7 +147,7 @@ class DteService {
                                 precioUnitario: item.precio_unitario || item.precio,
                                 venta_gravada: (item.venta_gravada !== undefined && item.venta_gravada !== null) ? parseFloat(item.venta_gravada) : null,
                                 montoDescu: item.monto_descuento || item.descuento || 0,
-                                referencedDoc: (payload.header?.dte_type === '05' && fallbackRef)
+                                referencedDoc: (['05', '06'].includes(payload.header?.dte_type) && fallbackRef)
                                     ? (item.referencedDoc || fallbackRef)
                                     : (item.referencedDoc || null),
                                 noGravado: parseFloat(item.noGravado || item.no_gravado || 0) || 0,
@@ -192,6 +193,9 @@ class DteService {
                 })() : null,
                 transporter_name: payload.header.transporter_name || null,
                 vehicle_plate: payload.header.vehicle_plate || null,
+                apendice: Array.isArray(payload.apendice)
+                    ? payload.apendice
+                    : (Array.isArray(payload.header?.apendice) ? payload.header.apendice : null),
                 transporte: payload.header.dte_type === '04' ? {
                     bienTitulo: payload.header.remission_type || '02',
                     nombreChofer: payload.header.transporter_name,
@@ -231,7 +235,12 @@ class DteService {
                         numero_control: result.numeroControl,
                         sello_recepcion: result.data?.selloRecibido || null,
                         fh_procesamiento: result.data?.fhProcesamiento || null,
-                        contingency: Boolean(result.contingency)
+                        contingency: Boolean(result.contingency),
+                        estado_mh: result.estadoHacienda || (result.contingency ? 'CONTINGENCIA' : 'PROCESADO'),
+                        codigo_msg: result.data?.codigoMsg || null,
+                        descripcion_msg: result.data?.descripcionMsg || result.data?.mensaje || null,
+                        observaciones: Array.isArray(result.data?.observaciones) ? result.data.observaciones : [],
+                        ambiente: result.data?.ambiente || null
                     }
                 };
             } else {
@@ -247,7 +256,12 @@ class DteService {
                     codigo_generacion: result.codigoGeneracion || null,
                     numero_control: result.numeroControl || null,
                     error: errorMessage,
-                    details: result.details || null
+                    details: result.details || null,
+                    estado_mh: result.estadoHacienda || 'RECHAZADO',
+                    codigo_msg: result.data?.codigoMsg || null,
+                    descripcion_msg: result.data?.descripcionMsg || errorMessage,
+                    observaciones: Array.isArray(result.data?.observaciones) ? result.data.observaciones : [],
+                    ambiente: result.data?.ambiente || null
                 };
             }
         } catch (error) {

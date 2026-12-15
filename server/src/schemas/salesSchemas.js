@@ -26,7 +26,8 @@ const saleItemSchema = z.object({
     noGravado: z.coerce.number().optional(),
     no_gravado: z.coerce.number().optional(),
     tributos: z.any().optional(),
-    egg_shell_sale: z.any().nullable().optional()
+    egg_shell_sale: z.any().nullable().optional(),
+    skip_inventory: z.boolean().optional()
 }).passthrough();
 
 const salePaymentSchema = z.object({
@@ -48,6 +49,12 @@ const saleLinkedDocumentSchema = z.object({
     iva_retenido: z.coerce.number().nullable().optional(),
     ivaRetenido: z.coerce.number().nullable().optional(),
     descripcion: optionalString
+}).passthrough();
+
+const apendiceItemSchema = z.object({
+    campo: optionalString,
+    etiqueta: optionalString,
+    valor: optionalString
 }).passthrough();
 
 const saleCreateSchema = z.object({
@@ -88,12 +95,16 @@ const saleCreateSchema = z.object({
         remission_type: z.any().nullable().optional(),
         transporter_name: optionalString,
         vehicle_plate: optionalString,
-        cliente_nombre: optionalString
+        cliente_nombre: optionalString,
+        return_to_inventory: z.boolean().optional(),
+        deduct_from_inventory: z.boolean().optional(),
+        apendice: z.array(apendiceItemSchema).max(10).nullable().optional()
     }, { required_error: 'La cabecera de la venta es requerida' }).passthrough(),
     items: z.array(saleItemSchema, { required_error: 'Los ítems de la venta son requeridos' })
         .min(1, 'La venta debe contener al menos un producto'),
     payments: z.array(salePaymentSchema).optional().default([]),
-    linkedDocuments: z.array(saleLinkedDocumentSchema).optional().default([])
+    linkedDocuments: z.array(saleLinkedDocumentSchema).optional().default([]),
+    apendice: z.array(apendiceItemSchema).max(10).nullable().optional()
 }).passthrough();
 
 const saleChangeShiftSchema = z.object({

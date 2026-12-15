@@ -487,6 +487,16 @@ async function buildRegeneratePreview(conn, saleId, companyId, options = {}) {
             }
             : null,
         original_header: originalHeader,
+        existing_additional_info: {
+            observaciones: (dteOrigJson?.resumen?.observaciones && dteOrigJson.resumen.observaciones !== 'Ninguna')
+                ? dteOrigJson.resumen.observaciones
+                : (sale.observaciones || ''),
+            vehicle_plate: sale.vehicle_plate || '',
+            transporter_name: sale.transporter_name || '',
+            apendice: Array.isArray(dteOrigJson?.apendice)
+                ? dteOrigJson.apendice.filter(a => a && !['placa', 'motorista'].includes(String(a.campo || '').trim().toLowerCase()))
+                : []
+        },
         recalculated_header: calc.recalcHeader,
         recalculated_items: calc.recalcItems,
         recalculated_payments: calc.recalcPayments,
