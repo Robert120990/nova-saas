@@ -1,6 +1,7 @@
 const pool = require('../config/db');
 const pdfService = require('../services/pdf.service');
 const excelService = require('../services/excel.service');
+const { ncSignSql } = require('../services/dteQueryFilters');
 
 /**
  * Gestión de Turnos de Punto de Venta (Corte de Caja)
@@ -327,14 +328,14 @@ const getShiftSummary = async (req, res) => {    const { id } = req.params;
         const [salesByCategory] = await pool.query(`
             SELECT 
                 COALESCE(pc.name, 'Sin Categoría') as categoria,
-                SUM(si.cantidad) as cantidad,
-                SUM(si.cantidad * si.precio_unitario - COALESCE(si.monto_descuento, 0)) as total
+                SUM(si.cantidad * ${ncSignSql('h')}) as cantidad,
+                SUM((si.cantidad * si.precio_unitario - COALESCE(si.monto_descuento, 0)) * ${ncSignSql('h')}) as total
             FROM sales_items si
             JOIN sales_headers h ON si.sale_id = h.id
             LEFT JOIN products p ON si.product_id = p.id
             LEFT JOIN product_categories pc ON p.category_id = pc.id
             WHERE h.shift_id = ? AND h.estado = 'emitido'
-            AND COALESCE(h.tipo_documento, '01') != '07'
+            AND COALESCE(h.tipo_documento, '01') NOT IN ('04', '07')
             AND NOT EXISTS (SELECT 1 FROM dtes WHERE venta_id = h.id AND status = 'INVALIDADO')
             GROUP BY pc.name
             ORDER BY total DESC
@@ -825,7 +826,7 @@ const getShiftsHistory = async (req, res) => {
                     FROM sales_headers h
                     JOIN sales_payments p ON p.sale_id = h.id
                     WHERE h.shift_id IN (?) AND h.estado = 'emitido'
-                      AND COALESCE(h.tipo_documento, '01') != '07'
+                      AND COALESCE(h.tipo_documento, '01') NOT IN ('05', '07')
                       AND NOT EXISTS (SELECT 1 FROM dtes WHERE venta_id = h.id AND status = 'INVALIDADO')
                     GROUP BY h.id, h.shift_id, h.total_pagar
                 ) t

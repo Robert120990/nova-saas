@@ -1,5 +1,6 @@
 const pool = require('../../config/db');
 const { getOrSetDashboard } = require('../../services/dashboardCache.service');
+const { ncSignSql } = require('../../services/dteQueryFilters');
 
 /**
  * Global statistics for General Dashboard
@@ -58,12 +59,13 @@ const getStats = async (req, res) => {
                     SELECT 
                         COALESCE(SUM(CASE WHEN sh.created_at >= DATE_FORMAT(CURDATE(), '%Y-%m-01 00:00:00') 
                                            AND sh.created_at < DATE_ADD(DATE_FORMAT(CURDATE(), '%Y-%m-01 00:00:00'), INTERVAL 1 MONTH) 
-                                     THEN sh.total_pagar ELSE 0 END), 0) as monthly,
+                                     THEN sh.total_pagar * ${ncSignSql('sh')} ELSE 0 END), 0) as monthly,
                         COALESCE(SUM(CASE WHEN sh.created_at >= CURDATE() 
                                            AND sh.created_at < DATE_ADD(CURDATE(), INTERVAL 1 DAY) 
-                                     THEN sh.total_pagar ELSE 0 END), 0) as today
+                                     THEN sh.total_pagar * ${ncSignSql('sh')} ELSE 0 END), 0) as today
                     FROM sales_headers sh
                     WHERE sh.company_id = ? AND (sh.estado != 'anulado' AND sh.estado != 'ANULADO')
+                      AND COALESCE(sh.tipo_documento, '') NOT IN ('04', '07')
                       AND NOT EXISTS (SELECT 1 FROM dtes WHERE venta_id = sh.id AND status = 'INVALIDADO')
                 `, [companyId]).catch(e => { console.error('SSTATS ERR', e); return [[]]; }),
 
@@ -72,13 +74,14 @@ const getStats = async (req, res) => {
                     SELECT sh.branch_id, b.nombre as branch_name,
                         COALESCE(SUM(CASE WHEN sh.created_at >= DATE_FORMAT(CURDATE(), '%Y-%m-01 00:00:00') 
                                            AND sh.created_at < DATE_ADD(DATE_FORMAT(CURDATE(), '%Y-%m-01 00:00:00'), INTERVAL 1 MONTH) 
-                                     THEN sh.total_pagar ELSE 0 END), 0) as monthly,
+                                     THEN sh.total_pagar * ${ncSignSql('sh')} ELSE 0 END), 0) as monthly,
                         COALESCE(SUM(CASE WHEN sh.created_at >= CURDATE() 
                                            AND sh.created_at < DATE_ADD(CURDATE(), INTERVAL 1 DAY) 
-                                     THEN sh.total_pagar ELSE 0 END), 0) as today
+                                     THEN sh.total_pagar * ${ncSignSql('sh')} ELSE 0 END), 0) as today
                     FROM sales_headers sh
                     JOIN branches b ON sh.branch_id = b.id
                     WHERE sh.company_id = ? AND (sh.estado != 'anulado' AND sh.estado != 'ANULADO')
+                      AND COALESCE(sh.tipo_documento, '') NOT IN ('04', '07')
                       AND NOT EXISTS (SELECT 1 FROM dtes WHERE venta_id = sh.id AND status = 'INVALIDADO')
                     GROUP BY sh.branch_id, b.nombre
                 `, [companyId]).catch(e => { console.error('BSTATS ERR', e); return [[]]; }),
@@ -131,11 +134,12 @@ const getStats = async (req, res) => {
 
                 // 10. Monthly Branch Sales
                 pool.query(`
-                    SELECT b.id as branch_id, b.nombre as branch_name, b.ambiente, COALESCE(SUM(sh.total_pagar), 0) as total
+                    SELECT b.id as branch_id, b.nombre as branch_name, b.ambiente, COALESCE(SUM(sh.total_pagar * ${ncSignSql('sh')}), 0) as total
                     FROM branches b
                     LEFT JOIN sales_headers sh ON b.id = sh.branch_id 
                       AND sh.estado != 'anulado' 
                       AND sh.estado != 'ANULADO'
+                      AND COALESCE(sh.tipo_documento, '') NOT IN ('04', '07')
                       AND NOT EXISTS (SELECT 1 FROM dtes WHERE venta_id = sh.id AND status = 'INVALIDADO')
                       AND sh.created_at >= DATE_FORMAT(CURDATE(), '%Y-%m-01 00:00:00')
                       AND sh.created_at < DATE_ADD(DATE_FORMAT(CURDATE(), '%Y-%m-01 00:00:00'), INTERVAL 1 MONTH)
@@ -145,11 +149,12 @@ const getStats = async (req, res) => {
 
                 // 11. Top Products by Branch
                 pool.query(`
-                    SELECT sh.branch_id, p.nombre as product_name, SUM(si.cantidad) as total_qty
+                    SELECT sh.branch_id, p.nombre as product_name, SUM(si.cantidad * ${ncSignSql('sh')}) as total_qty
                     FROM sales_items si
                     JOIN sales_headers sh ON si.sale_id = sh.id
                     JOIN products p ON si.product_id = p.id
                     WHERE sh.company_id = ? AND sh.estado != 'anulado' AND sh.estado != 'ANULADO'
+                      AND COALESCE(sh.tipo_documento, '') NOT IN ('04', '07')
                       AND NOT EXISTS (SELECT 1 FROM dtes WHERE venta_id = sh.id AND status = 'INVALIDADO')
                       AND sh.created_at >= DATE_FORMAT(CURDATE(), '%Y-%m-01 00:00:00')
                       AND sh.created_at < DATE_ADD(DATE_FORMAT(CURDATE(), '%Y-%m-01 00:00:00'), INTERVAL 1 MONTH)
@@ -159,10 +164,11 @@ const getStats = async (req, res) => {
 
                 // 12. Quantities by Branch
                 pool.query(`
-                    SELECT sh.branch_id, SUM(si.cantidad) as total_qty
+                    SELECT sh.branch_id, SUM(si.cantidad * ${ncSignSql('sh')}) as total_qty
                     FROM sales_items si
                     JOIN sales_headers sh ON si.sale_id = sh.id
                     WHERE sh.company_id = ? AND sh.estado != 'anulado' AND sh.estado != 'ANULADO'
+                      AND COALESCE(sh.tipo_documento, '') NOT IN ('04', '07')
                       AND NOT EXISTS (SELECT 1 FROM dtes WHERE venta_id = sh.id AND status = 'INVALIDADO')
                       AND sh.created_at >= DATE_FORMAT(CURDATE(), '%Y-%m-01 00:00:00')
                       AND sh.created_at < DATE_ADD(DATE_FORMAT(CURDATE(), '%Y-%m-01 00:00:00'), INTERVAL 1 MONTH)
@@ -224,7 +230,7 @@ const getStats = async (req, res) => {
                 // 14. Monthly Sales By Category
                 pool.query(`
                     SELECT COALESCE(pc.name, 'Sin Categoría') as category,
-                           SUM(si.cantidad * si.precio_unitario) as total
+                           SUM(si.cantidad * si.precio_unitario * ${ncSignSql('sh')}) as total
                     FROM sales_items si
                     JOIN sales_headers sh ON si.sale_id = sh.id
                     LEFT JOIN products p ON si.product_id = p.id
@@ -233,6 +239,7 @@ const getStats = async (req, res) => {
                       AND sh.created_at >= DATE_FORMAT(CURDATE(), '%Y-%m-01 00:00:00')
                       AND sh.created_at < DATE_ADD(DATE_FORMAT(CURDATE(), '%Y-%m-01 00:00:00'), INTERVAL 1 MONTH)
                       AND sh.estado != 'anulado' AND sh.estado != 'ANULADO'
+                      AND COALESCE(sh.tipo_documento, '') NOT IN ('04', '07')
                       AND NOT EXISTS (SELECT 1 FROM dtes WHERE venta_id = sh.id AND status = 'INVALIDADO')
                     GROUP BY pc.name
                     ORDER BY total DESC LIMIT 10

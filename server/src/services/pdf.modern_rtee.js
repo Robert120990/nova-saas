@@ -474,15 +474,27 @@ const generateRTEEModern = (data) => {
             if (trInfo?.motorista) trParts.push(`Motorista: ${trInfo.motorista}`);
             if (trInfo?.unidad) trParts.push(`Unidad: ${trInfo.unidad}`);
             if (trInfo?.codigo_interno) trParts.push(`Cód. Flota: ${trInfo.codigo_interno}`);
+            let hasTransportEntries = trParts.length > 0;
+            let hasCustomApendiceEntries = false;
             if (Array.isArray(data.apendice)) {
                 data.apendice.forEach(ap => {
+                    const rawCampo = String(ap?.campo || '').trim().toLowerCase();
                     const campo = String(ap?.etiqueta || ap?.campo || '').trim();
                     const val = String(ap?.valor || '').trim();
-                    if (val && !trParts.some(p => p.includes(val))) {
+                    if (!val) return;
+                    if (['placa', 'motorista'].includes(rawCampo)) {
+                        hasTransportEntries = true;
+                    } else {
+                        hasCustomApendiceEntries = true;
+                    }
+                    if (!trParts.some(p => p.includes(val))) {
                         trParts.push(campo ? `${campo}: ${val}` : val);
                     }
                 });
             }
+            const apendiceLabel = hasTransportEntries && hasCustomApendiceEntries
+                ? 'TRANSPORTE / INFORMACIÓN ADICIONAL:'
+                : (hasCustomApendiceEntries ? 'INFORMACIÓN ADICIONAL:' : 'TRANSPORTE / FLOTA:');
             let transportBandH = 0;
             if (trParts.length > 0) {
                 const transportY = receptorY + calculatedReceptorH + 6;
@@ -497,7 +509,7 @@ const generateRTEEModern = (data) => {
                    .fillColor('#f0f9ff')
                    .fillAndStroke();
                 doc.fillColor('#0369a1').fontSize(6.2).font('Helvetica-Bold')
-                   .text('TRANSPORTE / FLOTA:', startX + 10, transportY + 4.5);
+                   .text(apendiceLabel, startX + 10, transportY + 4.5);
                 doc.fillColor(THEME.navyDark).fontSize(7.2).font('Helvetica-Bold')
                    .text(transportText, startX + 10, transportY + 12.5, { width: pageWidth - 20 });
             }
@@ -940,6 +952,29 @@ const generateRTEEModern = (data) => {
                    .fontSize(7.5)
                    .font('Helvetica-Bold')
                    .text(totalLetrasFinal.toUpperCase(), letrasX + 8, footerY + 20, { width: letrasW - 16, lineGap: 1.5 });
+
+                const obsTextRaw = String(venta.observaciones || '').trim();
+                if (obsTextRaw && obsTextRaw.toLowerCase() !== 'ninguna') {
+                    const obsBoxY = footerY + letrasH + 6;
+                    const obsBoxH = 45;
+                    doc.roundedRect(letrasX, obsBoxY, letrasW, obsBoxH, 5)
+                       .lineWidth(1)
+                       .strokeColor(THEME.borderCard)
+                       .fillColor(THEME.bgCard)
+                       .fillAndStroke();
+                    doc.fillColor(THEME.navyHeader)
+                       .fontSize(6.2)
+                       .font('Helvetica-Bold')
+                       .text('OBSERVACIONES:', letrasX + 8, obsBoxY + 6);
+                    doc.fillColor(THEME.textMedium)
+                       .fontSize(6.8)
+                       .font('Helvetica')
+                       .text(obsTextRaw.substring(0, 220), letrasX + 8, obsBoxY + 15, {
+                           width: letrasW - 16,
+                           height: obsBoxH - 19,
+                           ellipsis: true
+                       });
+                }
 
                 // --- 5.C Tarjeta de Totales (Lado Derecho) ---
                 doc.roundedRect(totCardX, footerY, totCardW, totCardH, 5)

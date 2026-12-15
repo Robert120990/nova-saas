@@ -806,7 +806,7 @@ const getVatBookSalesTaxpayersPDF = async (req, res) => {
         }
 
         const ccfFilterSql = `(
-            sh.tipo_documento = '03'
+            sh.tipo_documento IN ('03', '06')
             OR (
                 sh.tipo_documento = '05'
                 AND (
@@ -840,10 +840,11 @@ const getVatBookSalesTaxpayersPDF = async (req, res) => {
         if (req.query.format === 'excel') {
             const excelData = rows.map(r => {
                 const esNC = r.tipo_documento === '05';
+                const esND = r.tipo_documento === '06';
                 const sign = esNC ? -1 : 1;
                 return {
                     Fecha: reportPdfHelper.formatDate(r.fecha_emision),
-                    'Tipo Doc': esNC ? 'Nota de Crédito' : 'Crédito Fiscal',
+                    'Tipo Doc': esNC ? 'Nota de Crédito' : (esND ? 'Nota de Débito' : 'Crédito Fiscal'),
                     'No. Documento': r.numero_control || '---',
                     Cliente: r.customer_nombre || 'CLIENTE S/N',
                     NIT: r.customer_nit || '',
@@ -1837,8 +1838,8 @@ const calculateVatLiquidation = async (companyId, year, month, branch_id, option
     const ventasGravadasNetas = Math.round(Math.max(0, (ccfSales.gravado + fcfSales.gravado + otrosSales.gravado) - ncSales.gravado) * 100) / 100;
     const ventasExentasNetas = Math.round(Math.max(0, (ccfSales.exento + fcfSales.exento + otrosSales.exento) - ncSales.exento) * 100) / 100;
     const ventasNosujetasNetas = Math.round(Math.max(0, (ccfSales.nosujeta + fcfSales.nosujeta + otrosSales.nosujeta) - ncSales.nosujeta) * 100) / 100;
-    const retencionesIvaSufridas = Math.round(Math.max(0, (ccfSales.retenido + fcfSales.retenido) - ncSales.retenido) * 100) / 100;
-    const percepcionesIvaEfectuadas = Math.round((ccfSales.percibido + fcfSales.percibido) * 100) / 100;
+    const retencionesIvaSufridas = Math.round(Math.max(0, (ccfSales.retenido + fcfSales.retenido + otrosSales.retenido) - ncSales.retenido) * 100) / 100;
+    const percepcionesIvaEfectuadas = Math.round((ccfSales.percibido + fcfSales.percibido + otrosSales.percibido) * 100) / 100;
 
     // 2. Crédito Fiscal (Compras y Gastos del período)
     let purchasesWhere = [

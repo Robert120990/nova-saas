@@ -14,6 +14,7 @@ const {
     notificationService,
     dteValidoExistsSql,
     dteLatestColSql,
+    ncSignSql,
     reportPdfHelper,
     validateDocumentNumber,
     isValidDocumentNumber,
@@ -33,11 +34,11 @@ const getSalesByCategory = async (req, res) => {
     try {
         // 1. Obtener el total general de ventas del período para calcular porcentajes
         let totalSalesSql = `
-            SELECT SUM(si.cantidad * si.precio_unitario) as total_periodo
+            SELECT SUM(si.cantidad * si.precio_unitario * ${ncSignSql('h')}) as total_periodo
             FROM sales_headers h
             JOIN sales_items si ON h.id = si.sale_id
             WHERE h.company_id = ? AND LOWER(h.estado) = 'emitido'
-            AND COALESCE(h.tipo_documento, '') != '07' AND COALESCE(h.dte_type, '') != '07'
+            AND COALESCE(h.tipo_documento, '') NOT IN ('04', '07') AND COALESCE(h.dte_type, '') NOT IN ('04', '07')
             AND NOT EXISTS (SELECT 1 FROM dtes WHERE venta_id = h.id AND status = 'INVALIDADO')
         `;
         const totalParams = [companyId];
@@ -59,16 +60,16 @@ const getSalesByCategory = async (req, res) => {
             SELECT 
                 COALESCE(c.id, 0) as category_id,
                 COALESCE(c.name, 'Sin Categoría') as categoria,
-                SUM(si.cantidad) as total_unidades,
-                SUM(si.cantidad * si.precio_unitario) as total_venta,
-                SUM(si.cantidad * si.precio_unitario) - SUM(si.cantidad * COALESCE(p.costo, 0)) as rendimiento, -- Usando costo real de la tabla products
-                (SUM(si.cantidad * si.precio_unitario) / NULLIF(?, 0)) * 100 as porcentaje_ventas
+                SUM(si.cantidad * ${ncSignSql('h')}) as total_unidades,
+                SUM(si.cantidad * si.precio_unitario * ${ncSignSql('h')}) as total_venta,
+                SUM((si.cantidad * si.precio_unitario - si.cantidad * COALESCE(p.costo, 0)) * ${ncSignSql('h')}) as rendimiento, -- Usando costo real de la tabla products
+                (SUM(si.cantidad * si.precio_unitario * ${ncSignSql('h')}) / NULLIF(?, 0)) * 100 as porcentaje_ventas
             FROM sales_headers h
             JOIN sales_items si ON h.id = si.sale_id
             LEFT JOIN products p ON si.product_id = p.id
             LEFT JOIN product_categories c ON p.category_id = c.id
             WHERE h.company_id = ? AND LOWER(h.estado) = 'emitido'
-            AND COALESCE(h.tipo_documento, '') != '07' AND COALESCE(h.dte_type, '') != '07'
+            AND COALESCE(h.tipo_documento, '') NOT IN ('04', '07') AND COALESCE(h.dte_type, '') NOT IN ('04', '07')
             AND NOT EXISTS (SELECT 1 FROM dtes WHERE venta_id = h.id AND status = 'INVALIDADO')
         `;
         const params = [grandTotalSales, companyId];
@@ -92,15 +93,15 @@ const getSalesByCategory = async (req, res) => {
                 SELECT 
                     COALESCE(c.id, 0) as category_id,
                     p.descripcion as producto,
-                    SUM(si.cantidad) as unidades,
-                    SUM(si.cantidad * si.precio_unitario) as monto,
-                    SUM(si.cantidad * si.precio_unitario) - SUM(si.cantidad * COALESCE(p.costo, 0)) as rendimiento
+                    SUM(si.cantidad * ${ncSignSql('h')}) as unidades,
+                    SUM(si.cantidad * si.precio_unitario * ${ncSignSql('h')}) as monto,
+                    SUM((si.cantidad * si.precio_unitario - si.cantidad * COALESCE(p.costo, 0)) * ${ncSignSql('h')}) as rendimiento
                 FROM sales_headers h
                 JOIN sales_items si ON h.id = si.sale_id
                 LEFT JOIN products p ON si.product_id = p.id
                 LEFT JOIN product_categories c ON p.category_id = c.id
                 WHERE h.company_id = ? AND LOWER(h.estado) = 'emitido'
-                AND COALESCE(h.tipo_documento, '') != '07' AND COALESCE(h.dte_type, '') != '07'
+                AND COALESCE(h.tipo_documento, '') NOT IN ('04', '07') AND COALESCE(h.dte_type, '') NOT IN ('04', '07')
             `;
             const detailParams = [companyId];
             
@@ -154,7 +155,7 @@ const exportSalesByCategoryPDF = async (req, res) => {
         }
 
         // 2. Obtener datos (Total periodo)
-        let totalSalesSql = `SELECT SUM(si.cantidad * si.precio_unitario) as total_periodo FROM sales_headers h JOIN sales_items si ON h.id = si.sale_id WHERE h.company_id = ? AND LOWER(h.estado) = 'emitido' AND COALESCE(h.tipo_documento, '') != '07' AND COALESCE(h.dte_type, '') != '07' AND NOT EXISTS (SELECT 1 FROM dtes WHERE venta_id = h.id AND status = 'INVALIDADO')`;
+        let totalSalesSql = `SELECT SUM(si.cantidad * si.precio_unitario * ${ncSignSql('h')}) as total_periodo FROM sales_headers h JOIN sales_items si ON h.id = si.sale_id WHERE h.company_id = ? AND LOWER(h.estado) = 'emitido' AND COALESCE(h.tipo_documento, '') NOT IN ('04', '07') AND COALESCE(h.dte_type, '') NOT IN ('04', '07') AND NOT EXISTS (SELECT 1 FROM dtes WHERE venta_id = h.id AND status = 'INVALIDADO')`;
         const totalParams = [companyId];
         if (start_date && end_date) { totalSalesSql += ' AND h.fecha_emision BETWEEN ? AND ?'; totalParams.push(start_date, end_date); }
         if (branch_id && branch_id !== 'all') { totalSalesSql += ' AND h.branch_id = ?'; totalParams.push(branch_id); }
@@ -166,16 +167,16 @@ const exportSalesByCategoryPDF = async (req, res) => {
             SELECT 
                 COALESCE(c.id, 0) as category_id,
                 COALESCE(c.name, 'Sin Categoría') as categoria,
-                SUM(si.cantidad) as total_unidades,
-                SUM(si.cantidad * si.precio_unitario) as total_venta,
-                SUM(si.cantidad * si.precio_unitario) - SUM(si.cantidad * COALESCE(p.costo, 0)) as rendimiento,
-                (SUM(si.cantidad * si.precio_unitario) / NULLIF(?, 0)) * 100 as porcentaje_ventas
+                SUM(si.cantidad * ${ncSignSql('h')}) as total_unidades,
+                SUM(si.cantidad * si.precio_unitario * ${ncSignSql('h')}) as total_venta,
+                SUM((si.cantidad * si.precio_unitario - si.cantidad * COALESCE(p.costo, 0)) * ${ncSignSql('h')}) as rendimiento,
+                (SUM(si.cantidad * si.precio_unitario * ${ncSignSql('h')}) / NULLIF(?, 0)) * 100 as porcentaje_ventas
             FROM sales_headers h
             JOIN sales_items si ON h.id = si.sale_id
             LEFT JOIN products p ON si.product_id = p.id
             LEFT JOIN product_categories c ON p.category_id = c.id
             WHERE h.company_id = ? AND LOWER(h.estado) = 'emitido'
-            AND COALESCE(h.tipo_documento, '') != '07' AND COALESCE(h.dte_type, '') != '07'
+            AND COALESCE(h.tipo_documento, '') NOT IN ('04', '07') AND COALESCE(h.dte_type, '') NOT IN ('04', '07')
             AND NOT EXISTS (SELECT 1 FROM dtes WHERE venta_id = h.id AND status = 'INVALIDADO')
         `;
         const params = [grandTotal, companyId];
@@ -203,15 +204,15 @@ const exportSalesByCategoryPDF = async (req, res) => {
                 SELECT 
                     COALESCE(c.id, 0) as category_id,
                     p.descripcion as producto,
-                    SUM(si.cantidad) as unidades,
-                    SUM(si.cantidad * si.precio_unitario) as monto,
-                    SUM(si.cantidad * si.precio_unitario) - SUM(si.cantidad * COALESCE(p.costo, 0)) as rendimiento
+                    SUM(si.cantidad * ${ncSignSql('h')}) as unidades,
+                    SUM(si.cantidad * si.precio_unitario * ${ncSignSql('h')}) as monto,
+                    SUM((si.cantidad * si.precio_unitario - si.cantidad * COALESCE(p.costo, 0)) * ${ncSignSql('h')}) as rendimiento
                 FROM sales_headers h
                 JOIN sales_items si ON h.id = si.sale_id
                 LEFT JOIN products p ON si.product_id = p.id
                 LEFT JOIN product_categories c ON p.category_id = c.id
                 WHERE h.company_id = ? AND LOWER(h.estado) = 'emitido'
-                AND COALESCE(h.tipo_documento, '') != '07' AND COALESCE(h.dte_type, '') != '07'
+                AND COALESCE(h.tipo_documento, '') NOT IN ('04', '07') AND COALESCE(h.dte_type, '') NOT IN ('04', '07')
                 AND NOT EXISTS (SELECT 1 FROM dtes WHERE venta_id = h.id AND status = 'INVALIDADO')
             `;
             const dParams = [companyId];
@@ -307,22 +308,22 @@ const getDailySales = async (req, res) => {
                     ELSE 'Contado'
                 END as condicion,
                 COALESCE(c.nombre, h.cliente_nombre, 'Consumidor Final') as cliente,
-                h.total_gravado as gravadas,
-                h.total_exento as exentas,
-                h.total_iva as iva,
-                h.fovial,
-                h.cotrans,
-                h.iva_retenido as retencion,
-                h.iva_percibido as percepcion,
-                h.total_pagar as total
+                (h.total_gravado * ${ncSignSql('h')}) as gravadas,
+                (h.total_exento * ${ncSignSql('h')}) as exentas,
+                (h.total_iva * ${ncSignSql('h')}) as iva,
+                (h.fovial * ${ncSignSql('h')}) as fovial,
+                (h.cotrans * ${ncSignSql('h')}) as cotrans,
+                (h.iva_retenido * ${ncSignSql('h')}) as retencion,
+                (h.iva_percibido * ${ncSignSql('h')}) as percepcion,
+                (h.total_pagar * ${ncSignSql('h')}) as total
             FROM sales_headers h
             LEFT JOIN customers c ON h.customer_id = c.id
             LEFT JOIN dtes d ON h.id = d.venta_id
             WHERE h.company_id = ? AND LOWER(h.estado) = 'emitido'
             AND (d.status IS NULL OR d.status != 'INVALIDADO')
-            AND COALESCE(h.tipo_documento, '') != '07'
-            AND COALESCE(h.dte_type, '') != '07'
-            AND COALESCE(d.tipo_dte, '') != '07'
+            AND COALESCE(h.tipo_documento, '') NOT IN ('04', '07')
+            AND COALESCE(h.dte_type, '') NOT IN ('04', '07')
+            AND COALESCE(d.tipo_dte, '') NOT IN ('04', '07')
         `;
         const params = [companyId];
 
@@ -395,22 +396,22 @@ const exportDailySalesPDF = async (req, res) => {
                     ELSE 'Contado'
                 END as condicion,
                 COALESCE(c.nombre, h.cliente_nombre, 'Consumidor Final') as cliente,
-                h.total_gravado as gravadas,
-                h.total_exento as exentas,
-                h.total_iva as iva,
-                h.fovial,
-                h.cotrans,
-                h.iva_retenido as retencion,
-                h.iva_percibido as percepcion,
-                h.total_pagar as total
+                (h.total_gravado * ${ncSignSql('h')}) as gravadas,
+                (h.total_exento * ${ncSignSql('h')}) as exentas,
+                (h.total_iva * ${ncSignSql('h')}) as iva,
+                (h.fovial * ${ncSignSql('h')}) as fovial,
+                (h.cotrans * ${ncSignSql('h')}) as cotrans,
+                (h.iva_retenido * ${ncSignSql('h')}) as retencion,
+                (h.iva_percibido * ${ncSignSql('h')}) as percepcion,
+                (h.total_pagar * ${ncSignSql('h')}) as total
             FROM sales_headers h
             LEFT JOIN customers c ON h.customer_id = c.id
             LEFT JOIN dtes d ON h.id = d.venta_id
             WHERE h.company_id = ? AND LOWER(h.estado) = 'emitido'
             AND (d.status IS NULL OR d.status != 'INVALIDADO')
-            AND COALESCE(h.tipo_documento, '') != '07'
-            AND COALESCE(h.dte_type, '') != '07'
-            AND COALESCE(d.tipo_dte, '') != '07'
+            AND COALESCE(h.tipo_documento, '') NOT IN ('04', '07')
+            AND COALESCE(h.dte_type, '') NOT IN ('04', '07')
+            AND COALESCE(d.tipo_dte, '') NOT IN ('04', '07')
         `;
         const params = [companyId];
 
@@ -568,17 +569,17 @@ const exportSalesByCustomerPDF = async (req, res) => {
                 END as tipo,
                 COALESCE(d.numero_control, CONCAT('VTA-', h.id)) as documento,
                 COALESCE(p.descripcion, si.descripcion) as producto,
-                si.cantidad,
-                ROUND(COALESCE(si.venta_gravada, 0) + COALESCE(si.venta_exenta, 0) + ROUND(COALESCE(si.venta_gravada, 0) * 0.13, 2), 2) as total
+                (si.cantidad * ${ncSignSql('h')}) as cantidad,
+                ROUND((COALESCE(si.venta_gravada, 0) + COALESCE(si.venta_exenta, 0) + ROUND(COALESCE(si.venta_gravada, 0) * 0.13, 2)) * ${ncSignSql('h')}, 2) as total
             FROM sales_headers h
             JOIN sales_items si ON h.id = si.sale_id
             LEFT JOIN products p ON si.product_id = p.id
             LEFT JOIN dtes d ON h.id = d.venta_id
             WHERE h.company_id = ? AND h.customer_id = ? AND LOWER(h.estado) = 'emitido'
             AND (d.status IS NULL OR d.status != 'INVALIDADO')
-            AND COALESCE(h.tipo_documento, '') != '07'
-            AND COALESCE(h.dte_type, '') != '07'
-            AND COALESCE(d.tipo_dte, '') != '07'
+            AND COALESCE(h.tipo_documento, '') NOT IN ('04', '07')
+            AND COALESCE(h.dte_type, '') NOT IN ('04', '07')
+            AND COALESCE(d.tipo_dte, '') NOT IN ('04', '07')
         `;
         const params = [companyId, customer_id];
 
@@ -597,21 +598,21 @@ const exportSalesByCustomerPDF = async (req, res) => {
         // 4. Totales (desde las cabeceras de venta)
         let totalsSql = `
             SELECT 
-                SUM(h.total_gravado) as gravadas,
-                SUM(h.total_exento) as exentas,
-                SUM(h.total_iva) as iva,
-                SUM(h.fovial) as fovial,
-                SUM(h.cotrans) as cotrans,
-                SUM(h.iva_retenido) as retencion,
-                SUM(h.iva_percibido) as percepcion,
-                SUM(h.total_pagar) as total
+                SUM(h.total_gravado * ${ncSignSql('h')}) as gravadas,
+                SUM(h.total_exento * ${ncSignSql('h')}) as exentas,
+                SUM(h.total_iva * ${ncSignSql('h')}) as iva,
+                SUM(h.fovial * ${ncSignSql('h')}) as fovial,
+                SUM(h.cotrans * ${ncSignSql('h')}) as cotrans,
+                SUM(h.iva_retenido * ${ncSignSql('h')}) as retencion,
+                SUM(h.iva_percibido * ${ncSignSql('h')}) as percepcion,
+                SUM(h.total_pagar * ${ncSignSql('h')}) as total
             FROM sales_headers h
             LEFT JOIN dtes d ON h.id = d.venta_id
             WHERE h.company_id = ? AND h.customer_id = ? AND LOWER(h.estado) = 'emitido'
             AND (d.status IS NULL OR d.status != 'INVALIDADO')
-            AND COALESCE(h.tipo_documento, '') != '07'
-            AND COALESCE(h.dte_type, '') != '07'
-            AND COALESCE(d.tipo_dte, '') != '07'
+            AND COALESCE(h.tipo_documento, '') NOT IN ('04', '07')
+            AND COALESCE(h.dte_type, '') NOT IN ('04', '07')
+            AND COALESCE(d.tipo_dte, '') NOT IN ('04', '07')
             AND h.fecha_emision BETWEEN ? AND ?
         `;
         const totalsParams = [companyId, customer_id, start_date, end_date];
@@ -730,7 +731,7 @@ const getSalesReportPDF = async (req, res) => {
             LEFT JOIN customers c ON h.customer_id = c.id
             LEFT JOIN branches br ON h.branch_id = br.id
             WHERE h.company_id = ? AND h.fecha_emision BETWEEN ? AND ? AND h.estado != 'ANULADO' AND h.estado != 'anulado'
-            AND COALESCE(h.tipo_documento, '') != '07' AND COALESCE(h.dte_type, '') != '07'
+            AND COALESCE(h.tipo_documento, '') NOT IN ('04', '07') AND COALESCE(h.dte_type, '') NOT IN ('04', '07')
             AND NOT EXISTS (SELECT 1 FROM dtes WHERE venta_id = h.id AND status = 'INVALIDADO')
         `;
         const params = [companyId, start_date, end_date];
@@ -769,22 +770,25 @@ const getSalesReportPDF = async (req, res) => {
                         { header: 'COTRANS', key: 'cotrans', width: 14 },
                         { header: 'Total', key: 'total', width: 16 },
                     ],
-                    data: rows.map(r => ({
-                        customer_name: r.customer_name,
-                        branch_nombre: r.branch_nombre,
-                        fecha_emision: new Date(r.fecha_emision).toLocaleDateString('es-SV'),
-                        tipo_doc_nombre: r.tipo_doc_nombre,
-                        numero_control: r.numero_control,
-                        condicion_nombre: r.condicion_nombre,
-                        gravada: parseFloat(r.total_gravada || 0).toFixed(2),
-                        exenta: parseFloat(r.total_exenta || 0).toFixed(2),
-                        iva: parseFloat(r.total_iva || 0).toFixed(2),
-                        retencion: parseFloat(r.total_retencion || 0).toFixed(2),
-                        percepcion: parseFloat(r.total_percepcion || 0).toFixed(2),
-                        fovial: parseFloat(r.total_fovial || 0).toFixed(2),
-                        cotrans: parseFloat(r.total_cotrans || 0).toFixed(2),
-                        total: parseFloat(r.total_pagar || 0).toFixed(2),
-                    }))
+                    data: rows.map(r => {
+                        const sign = String(r.tipo_documento || r.dte_type || '') === '05' ? -1 : 1;
+                        return {
+                            customer_name: r.customer_name,
+                            branch_nombre: r.branch_nombre,
+                            fecha_emision: new Date(r.fecha_emision).toLocaleDateString('es-SV'),
+                            tipo_doc_nombre: r.tipo_doc_nombre,
+                            numero_control: r.numero_control,
+                            condicion_nombre: r.condicion_nombre,
+                            gravada: (sign * parseFloat(r.total_gravada || 0)).toFixed(2),
+                            exenta: (sign * parseFloat(r.total_exento || 0)).toFixed(2),
+                            iva: (sign * parseFloat(r.total_iva || 0)).toFixed(2),
+                            retencion: (sign * parseFloat(r.iva_retenido ?? r.total_retencion ?? 0)).toFixed(2),
+                            percepcion: (sign * parseFloat(r.iva_percibido ?? r.total_percepcion ?? 0)).toFixed(2),
+                            fovial: (sign * parseFloat(r.fovial ?? r.total_fovial ?? 0)).toFixed(2),
+                            cotrans: (sign * parseFloat(r.cotrans ?? r.total_cotrans ?? 0)).toFixed(2),
+                            total: (sign * parseFloat(r.total_pagar || 0)).toFixed(2),
+                        };
+                    })
                 }]
             });
             return excelService.sendExcelResponse(res, buffer, `Reporte_Ventas_${req.query.start_date}_al_${req.query.end_date}.xlsx`);
@@ -904,14 +908,15 @@ const getSalesReportPDF = async (req, res) => {
                 
                 doc.text((row.condicion_nombre || 'CONTADO').substring(0, 10), lx, currentY, { width: colW.condicion, lineBreak: false }); lx += colW.condicion;
 
-                const grav = parseFloat(row.total_gravado || 0);
-                const exe = parseFloat(row.total_exento || 0);
-                const iva = parseFloat(row.total_iva || 0);
-                const ret = parseFloat(row.iva_retenido || 0);
-                const per = parseFloat(row.iva_percibido || 0);
-                const fov = parseFloat(row.fovial || 0);
-                const cot = parseFloat(row.cotrans || 0);
-                const tot = parseFloat(row.total_pagar || 0);
+                const rowSign = String(row.tipo_documento || row.dte_type || '') === '05' ? -1 : 1;
+                const grav = rowSign * parseFloat(row.total_gravado || 0);
+                const exe = rowSign * parseFloat(row.total_exento || 0);
+                const iva = rowSign * parseFloat(row.total_iva || 0);
+                const ret = rowSign * parseFloat(row.iva_retenido || 0);
+                const per = rowSign * parseFloat(row.iva_percibido || 0);
+                const fov = rowSign * parseFloat(row.fovial || 0);
+                const cot = rowSign * parseFloat(row.cotrans || 0);
+                const tot = rowSign * parseFloat(row.total_pagar || 0);
 
                 doc.text(reportPdfHelper.fmt(grav), lx, currentY, { width: colW.gravada, align: 'right', lineBreak: false }); lx += colW.gravada;
                 doc.text(reportPdfHelper.fmt(exe), lx, currentY, { width: colW.exenta, align: 'right', lineBreak: false }); lx += colW.exenta;
@@ -1003,7 +1008,7 @@ const getSalesByPOS = async (req, res) => {
                 COALESCE(c.nit, '') as cliente_nit,
                 COALESCE(c.nrc, '') as cliente_nrc,
                 COALESCE(s.nombre, 'Vendedor Genérico') as vendedor_nombre,
-                h.total_pagar,
+                (h.total_pagar * ${ncSignSql('h')}) as total_pagar,
                 COALESCE(p.nombre, 'Sin POS') as pos_name,
                 COALESCE(d.numero_control, h.numero_control) as numero_control,
                 COALESCE(d.codigo_generacion, h.codigo_generacion) as codigo_generacion
@@ -1015,9 +1020,9 @@ const getSalesByPOS = async (req, res) => {
             LEFT JOIN dtes d ON h.id = d.venta_id
             WHERE h.company_id = ? AND LOWER(h.estado) = 'emitido'
             AND (d.status IS NULL OR d.status != 'INVALIDADO')
-            AND COALESCE(h.tipo_documento, '') != '07'
-            AND COALESCE(h.dte_type, '') != '07'
-            AND COALESCE(d.tipo_dte, '') != '07'
+            AND COALESCE(h.tipo_documento, '') NOT IN ('04', '07')
+            AND COALESCE(h.dte_type, '') NOT IN ('04', '07')
+            AND COALESCE(d.tipo_dte, '') NOT IN ('04', '07')
         `;
         const params = [companyId];
 
@@ -1071,9 +1076,9 @@ const exportSalesByPOSPDF = async (req, res) => {
                 COALESCE(c.nit, '') as cliente_nit,
                 COALESCE(c.nrc, '') as cliente_nrc,
                 COALESCE(s.nombre, 'Vendedor') as vendedor_nombre,
-                h.total_gravado,
-                h.total_iva,
-                h.total_pagar,
+                (h.total_gravado * ${ncSignSql('h')}) as total_gravado,
+                (h.total_iva * ${ncSignSql('h')}) as total_iva,
+                (h.total_pagar * ${ncSignSql('h')}) as total_pagar,
                 COALESCE(p.nombre, 'Sin POS') as pos_name,
                 COALESCE(d.numero_control, h.numero_control) as numero_control,
                 COALESCE(d.codigo_generacion, h.codigo_generacion) as codigo_generacion
@@ -1085,9 +1090,9 @@ const exportSalesByPOSPDF = async (req, res) => {
             LEFT JOIN dtes d ON h.id = d.venta_id
             WHERE h.company_id = ? AND LOWER(h.estado) = 'emitido'
             AND (d.status IS NULL OR d.status != 'INVALIDADO')
-            AND COALESCE(h.tipo_documento, '') != '07'
-            AND COALESCE(h.dte_type, '') != '07'
-            AND COALESCE(d.tipo_dte, '') != '07'
+            AND COALESCE(h.tipo_documento, '') NOT IN ('04', '07')
+            AND COALESCE(h.dte_type, '') NOT IN ('04', '07')
+            AND COALESCE(d.tipo_dte, '') NOT IN ('04', '07')
         `;
         const params = [companyId];
         if (start_date && end_date) { sql += ' AND h.fecha_emision BETWEEN ? AND ?'; params.push(start_date, end_date); }
@@ -1241,7 +1246,7 @@ const exportSalesDetailPDF = async (req, res) => {
             LEFT JOIN customers c ON h.customer_id = c.id
             LEFT JOIN cat_002_tipo_dte cat ON h.tipo_documento = cat.code
             WHERE h.company_id = ? AND LOWER(h.estado) = 'emitido'
-            AND COALESCE(h.tipo_documento, '') != '07' AND COALESCE(h.dte_type, '') != '07'
+            AND COALESCE(h.tipo_documento, '') NOT IN ('04', '07') AND COALESCE(h.dte_type, '') NOT IN ('04', '07')
             AND ${dteValidoExistsSql('h')}
             AND h.fecha_emision BETWEEN ? AND ?
         `;
@@ -1260,13 +1265,13 @@ const exportSalesDetailPDF = async (req, res) => {
         let totalsSql = `
             SELECT
                 COUNT(DISTINCT h.id) AS num_documentos,
-                SUM(h.total_iva) AS iva,
-                SUM(h.fovial) AS fovial,
-                SUM(h.cotrans) AS cotrans,
-                SUM(h.total_pagar) AS total
+                SUM(h.total_iva * ${ncSignSql('h')}) AS iva,
+                SUM(h.fovial * ${ncSignSql('h')}) AS fovial,
+                SUM(h.cotrans * ${ncSignSql('h')}) AS cotrans,
+                SUM(h.total_pagar * ${ncSignSql('h')}) AS total
             FROM sales_headers h
             WHERE h.company_id = ? AND LOWER(h.estado) = 'emitido'
-            AND COALESCE(h.tipo_documento, '') != '07' AND COALESCE(h.dte_type, '') != '07'
+            AND COALESCE(h.tipo_documento, '') NOT IN ('04', '07') AND COALESCE(h.dte_type, '') NOT IN ('04', '07')
             AND ${dteValidoExistsSql('h')}
             AND h.fecha_emision BETWEEN ? AND ?
         `;
@@ -1286,6 +1291,7 @@ const exportSalesDetailPDF = async (req, res) => {
             const cantidad = parseFloat(r.cantidad) || 0;
             const precio = parseFloat(r.precio_unitario) || 0;
             const tipoDoc = String(r.tipo_documento || '');
+            const sign = tipoDoc === '05' ? -1 : 1;
             const iva = IVA_DOC_TYPES.includes(tipoDoc) ? Math.round(gravada * (13 / 113) * 100) / 100 : 0;
             return {
                 fecha: fmtDate(r.fecha_emision),
@@ -1294,12 +1300,12 @@ const exportSalesDetailPDF = async (req, res) => {
                 cliente: String(r.cliente || 'CONSUMIDOR FINAL').toUpperCase(),
                 codigo_producto: String(r.codigo_producto || ''),
                 descripcion: String(r.descripcion || ''),
-                cantidad,
+                cantidad: sign * cantidad,
                 precio,
-                iva,
-                fovial,
-                cotrans,
-                total: gravada + exenta + fovial + cotrans
+                iva: sign * iva,
+                fovial: sign * fovial,
+                cotrans: sign * cotrans,
+                total: sign * (gravada + exenta + fovial + cotrans)
             };
         });
 
@@ -2372,6 +2378,9 @@ const getSaleRTEEPdfBuffer = async (id, companyId) => {
             totalIvaRetenido: dteJson.resumen?.totalIvaRetenido || dteJson.resumen?.totalIVAretenido || 0,
             total_retencion: dteJson.resumen?.ivaRete || dteJson.resumen?.totalIvaRetenido || 0,
             total_percepcion: dteJson.resumen?.ivaPerci || 0,
+            observaciones: (dteJson.resumen?.observaciones && dteJson.resumen.observaciones !== 'Ninguna')
+                ? dteJson.resumen.observaciones
+                : (venta.observaciones || null),
         },
         items: (dteJson.cuerpoDocumento || []).map(item => ({
             cantidad: item.cantidad || 1,

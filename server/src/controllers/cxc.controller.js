@@ -1,6 +1,12 @@
 const pool = require('../config/db');
 const mailer = require('../services/mailer.service');
-const { dteValidoExistsSql, dteLatestColSql, cxcCreditSaleFilterSql } = require('../services/dteQueryFilters');
+const {
+    dteValidoExistsSql,
+    dteLatestColSql,
+    cxcCreditSaleFilterSql,
+    cxcActiveCreditNoteTotalForSaleSql,
+    cxcCreditNoteAppliesToCxcSql
+} = require('../services/dteQueryFilters');
 const { getCxcBranchConfig } = require('../services/cxcBranchConfig.service');
 const { 
     generateStatementPDF, 
@@ -70,10 +76,12 @@ const getCustomerStatement = async (req, res) => {
             SELECT COUNT(*) as total FROM (
                 SELECT h.id FROM sales_headers h
                 WHERE h.company_id = ? AND h.branch_id = ? AND h.customer_id = ? 
-                AND (h.payment_condition = 2 OR h.condicion_operacion = 2)
-                AND h.estado != 'ANULADO'
+                AND LOWER(COALESCE(h.estado, '')) NOT IN ('anulado', 'anulada', 'invalidado')
                 AND ${dteValidoExistsSql('h')}
-                AND ${cxcCreditSaleFilterSql('h', { mode: cxcMode, desdeFecha })}
+                AND (
+                    (COALESCE(h.tipo_documento, '') NOT IN ('05', '07') AND (h.payment_condition = 2 OR h.condicion_operacion = 2) AND ${cxcCreditSaleFilterSql('h', { mode: cxcMode, desdeFecha })})
+                    OR ${cxcCreditNoteAppliesToCxcSql('h')}
+                )
                 ${searchTerm ? 'AND (h.codigo_generacion LIKE ? OR h.id LIKE ?)' : ''}
                 UNION ALL
                 SELECT p.id FROM customer_payments p
@@ -109,18 +117,25 @@ const getCustomerStatement = async (req, res) => {
                 h.fecha_emision as fecha,
                 COALESCE(cat.description, h.tipo_documento) as tipo,
                 COALESCE(${dteLatestColSql('h', 'numero_control')}, h.id) as numero,
-                h.total_pagar as cargo,
-                0 as abono,
-                CASE WHEN h.tipo_documento = '00' OR h.observaciones LIKE '%SALDO INICIAL%' THEN 'SALDO INICIAL' ELSE 'VENTA' END as concepto,
+                CASE WHEN COALESCE(h.tipo_documento, '') = '05' THEN 0 ELSE h.total_pagar END as cargo,
+                CASE WHEN COALESCE(h.tipo_documento, '') = '05' THEN h.total_pagar ELSE 0 END as abono,
+                CASE
+                    WHEN COALESCE(h.tipo_documento, '') = '05' THEN 'NOTA DE CRÉDITO'
+                    WHEN COALESCE(h.tipo_documento, '') = '06' THEN 'NOTA DE DÉBITO'
+                    WHEN h.tipo_documento = '00' OR h.observaciones LIKE '%SALDO INICIAL%' THEN 'SALDO INICIAL'
+                    ELSE 'VENTA'
+                END as concepto,
                 COALESCE(c.nombre, h.cliente_nombre, CONCAT('CLIENTE #', c.id)) as cliente_nombre
             FROM sales_headers h
             JOIN customers c ON h.customer_id = c.id
             LEFT JOIN cat_002_tipo_dte cat ON h.tipo_documento = cat.code
             WHERE h.company_id = ? AND h.branch_id = ? AND h.customer_id = ? 
-            AND (h.payment_condition = 2 OR h.condicion_operacion = 2)
-            AND h.estado != 'ANULADO'
+            AND LOWER(COALESCE(h.estado, '')) NOT IN ('anulado', 'anulada', 'invalidado')
             AND ${dteValidoExistsSql('h')}
-            AND ${cxcCreditSaleFilterSql('h', { mode: cxcMode, desdeFecha })}
+            AND (
+                (COALESCE(h.tipo_documento, '') NOT IN ('05', '07') AND (h.payment_condition = 2 OR h.condicion_operacion = 2) AND ${cxcCreditSaleFilterSql('h', { mode: cxcMode, desdeFecha })})
+                OR ${cxcCreditNoteAppliesToCxcSql('h')}
+            )
             ${searchTerm ? 'AND (h.numero_control LIKE ? OR h.id LIKE ?)' : ''}
         `, [company_id, branch_id, customer_id, ...(searchTerm ? [searchTerm, searchTerm] : [])]);
 
@@ -229,17 +244,18 @@ const getPendingDocuments = async (req, res) => {
                 COALESCE(cat.description, h.tipo_documento) as tipo,
                 COALESCE(${dteLatestColSql('h', 'numero_control')}, CONCAT('VTA-', h.id)) as documento,
                 h.total_pagar as total_original,
-                COALESCE(SUM(p.monto), 0) as total_abonado,
-                ROUND(h.total_pagar - COALESCE(SUM(p.monto), 0), 2) as saldo_pendiente
+                (COALESCE(SUM(p.monto), 0) + ${cxcActiveCreditNoteTotalForSaleSql('h')}) as total_abonado,
+                ROUND(h.total_pagar - COALESCE(SUM(p.monto), 0) - ${cxcActiveCreditNoteTotalForSaleSql('h')}, 2) as saldo_pendiente
             FROM sales_headers h
             LEFT JOIN cat_002_tipo_dte cat ON h.tipo_documento = cat.code
             LEFT JOIN customer_payments p ON p.sale_id = h.id
             WHERE h.company_id = ? AND h.branch_id = ? AND h.customer_id = ?
             AND (h.payment_condition = 2 OR h.condicion_operacion = 2)
-            AND h.estado != 'ANULADO'
+            AND COALESCE(h.tipo_documento, '') NOT IN ('05', '07')
+            AND LOWER(COALESCE(h.estado, '')) NOT IN ('anulado', 'anulada', 'invalidado')
             AND ${dteValidoExistsSql('h')}
             AND ${cxcCreditSaleFilterSql('h', { mode: cxcMode, desdeFecha })}
-            GROUP BY h.id, h.fecha_emision, h.tipo_documento, cat.description, h.total_pagar
+            GROUP BY h.id, h.fecha_emision, h.tipo_documento, cat.description, h.total_pagar, h.codigo_generacion, h.numero_control, h.company_id
             HAVING saldo_pendiente >= 0.01
             ORDER BY h.fecha_emision ASC, h.id ASC
         `, [company_id, branch_id, customer_id]);
@@ -791,14 +807,23 @@ const exportStatementPDF = async (req, res) => {
 
         const [sales] = await pool.query(`
             SELECT h.fecha_emision as fecha, COALESCE(cat.description, h.tipo_documento) as tipo, COALESCE(${dteLatestColSql('h', 'numero_control')}, h.id) as numero,
-                   h.total_pagar as cargo, 0 as abono,
-                   CASE WHEN h.tipo_documento = '00' OR h.observaciones LIKE '%SALDO INICIAL%' THEN 'SALDO INICIAL' ELSE 'VENTA' END as concepto
+                   CASE WHEN COALESCE(h.tipo_documento, '') = '05' THEN 0 ELSE h.total_pagar END as cargo,
+                   CASE WHEN COALESCE(h.tipo_documento, '') = '05' THEN h.total_pagar ELSE 0 END as abono,
+                   CASE
+                       WHEN COALESCE(h.tipo_documento, '') = '05' THEN 'NOTA DE CRÉDITO'
+                       WHEN COALESCE(h.tipo_documento, '') = '06' THEN 'NOTA DE DÉBITO'
+                       WHEN h.tipo_documento = '00' OR h.observaciones LIKE '%SALDO INICIAL%' THEN 'SALDO INICIAL'
+                       ELSE 'VENTA'
+                   END as concepto
             FROM sales_headers h
             LEFT JOIN cat_002_tipo_dte cat ON h.tipo_documento = cat.code
             WHERE h.company_id = ? AND h.branch_id = ? AND h.customer_id = ? 
-            AND (h.payment_condition = 2 OR h.condicion_operacion = 2) AND h.estado != 'ANULADO'
+            AND LOWER(COALESCE(h.estado, '')) NOT IN ('anulado', 'anulada', 'invalidado')
             AND ${dteValidoExistsSql('h')}
-            AND ${cxcCreditSaleFilterSql('h', { mode: cxcMode, desdeFecha })}
+            AND (
+                (COALESCE(h.tipo_documento, '') NOT IN ('05', '07') AND (h.payment_condition = 2 OR h.condicion_operacion = 2) AND ${cxcCreditSaleFilterSql('h', { mode: cxcMode, desdeFecha })})
+                OR ${cxcCreditNoteAppliesToCxcSql('h')}
+            )
         `, [company_id, branch_id, customer_id]);
 
         let gasCredits = [];
@@ -958,18 +983,19 @@ const getAgingReport = async (req, res) => {
                 COALESCE(cat.description, h.tipo_documento) as tipo,
                 COALESCE(${dteLatestColSql('h', 'numero_control')}, CONCAT('VTA-', h.id)) as documento,
                 h.total_pagar as total_original,
-                COALESCE(SUM(p.monto), 0) as total_abonado,
-                (h.total_pagar - COALESCE(SUM(p.monto), 0)) as saldo_pendiente,
+                (COALESCE(SUM(p.monto), 0) + ${cxcActiveCreditNoteTotalForSaleSql('h')}) as total_abonado,
+                (h.total_pagar - COALESCE(SUM(p.monto), 0) - ${cxcActiveCreditNoteTotalForSaleSql('h')}) as saldo_pendiente,
                 DATEDIFF(NOW(), h.fecha_emision) as dias_antiguedad
             FROM sales_headers h
             LEFT JOIN cat_002_tipo_dte cat ON h.tipo_documento = cat.code
             LEFT JOIN customer_payments p ON p.sale_id = h.id
             WHERE h.company_id = ? AND h.branch_id = ? AND h.customer_id = ?
             AND (h.payment_condition = 2 OR h.condicion_operacion = 2)
-            AND h.estado != 'ANULADO'
+            AND COALESCE(h.tipo_documento, '') NOT IN ('05', '07')
+            AND LOWER(COALESCE(h.estado, '')) NOT IN ('anulado', 'anulada', 'invalidado')
             AND ${dteValidoExistsSql('h')}
             AND ${cxcCreditSaleFilterSql('h', { mode: cxcMode, desdeFecha })}
-            GROUP BY h.id, h.fecha_emision, h.tipo_documento, cat.description, h.total_pagar
+            GROUP BY h.id, h.fecha_emision, h.tipo_documento, cat.description, h.total_pagar, h.codigo_generacion, h.numero_control, h.company_id
             HAVING saldo_pendiente > 0.001
             ORDER BY h.fecha_emision ASC
         `, [company_id, branch_id, customer_id]);
@@ -1054,12 +1080,14 @@ const exportAgingPDF = async (req, res) => {
                 h.id as sale_id, h.fecha_emision as fecha,
                 COALESCE(cat.description, h.tipo_documento) as tipo,
                 COALESCE(${dteLatestColSql('h', 'numero_control')}, CONCAT('VTA-', h.id)) as documento,
-                (h.total_pagar - COALESCE((SELECT SUM(monto) FROM customer_payments WHERE sale_id = h.id), 0)) as saldo_pendiente,
+                (h.total_pagar - COALESCE((SELECT SUM(monto) FROM customer_payments WHERE sale_id = h.id), 0) - ${cxcActiveCreditNoteTotalForSaleSql('h')}) as saldo_pendiente,
                 DATEDIFF(NOW(), h.fecha_emision) as dias_antiguedad
             FROM sales_headers h
             LEFT JOIN cat_002_tipo_dte cat ON h.tipo_documento = cat.code
             WHERE h.company_id = ? AND h.branch_id = ? AND h.customer_id = ?
-            AND (h.payment_condition = 2 OR h.condicion_operacion = 2) AND h.estado != 'ANULADO'
+            AND (h.payment_condition = 2 OR h.condicion_operacion = 2)
+            AND COALESCE(h.tipo_documento, '') NOT IN ('05', '07')
+            AND LOWER(COALESCE(h.estado, '')) NOT IN ('anulado', 'anulada', 'invalidado')
             AND ${dteValidoExistsSql('h')}
             AND ${cxcCreditSaleFilterSql('h', { mode: cxcMode, desdeFecha })}
             HAVING saldo_pendiente > 0.001 ORDER BY h.fecha_emision ASC
@@ -1187,12 +1215,14 @@ const sendAgingEmail = async (req, res) => {
                 h.id as sale_id, h.fecha_emision as fecha,
                 COALESCE(cat.description, h.tipo_documento) as tipo,
                 COALESCE(${dteLatestColSql('h', 'numero_control')}, CONCAT('VTA-', h.id)) as documento,
-                (h.total_pagar - COALESCE((SELECT SUM(monto) FROM customer_payments WHERE sale_id = h.id), 0)) as saldo_pendiente,
+                (h.total_pagar - COALESCE((SELECT SUM(monto) FROM customer_payments WHERE sale_id = h.id), 0) - ${cxcActiveCreditNoteTotalForSaleSql('h')}) as saldo_pendiente,
                 DATEDIFF(NOW(), h.fecha_emision) as dias_antiguedad
             FROM sales_headers h
             LEFT JOIN cat_002_tipo_dte cat ON h.tipo_documento = cat.code
             WHERE h.company_id = ? AND h.branch_id = ? AND h.customer_id = ?
-            AND (h.payment_condition = 2 OR h.condicion_operacion = 2) AND h.estado != 'ANULADO'
+            AND (h.payment_condition = 2 OR h.condicion_operacion = 2)
+            AND COALESCE(h.tipo_documento, '') NOT IN ('05', '07')
+            AND LOWER(COALESCE(h.estado, '')) NOT IN ('anulado', 'anulada', 'invalidado')
             AND ${dteValidoExistsSql('h')}
             AND ${cxcCreditSaleFilterSql('h', { mode: cxcMode, desdeFecha })}
             HAVING saldo_pendiente > 0.001 ORDER BY h.fecha_emision ASC
@@ -1314,10 +1344,21 @@ const getCustomerBalancesReport = async (req, res) => {
                         WHERE h.customer_id = c.id 
                         AND h.branch_id = ? 
                         AND (h.payment_condition = 2 OR h.condicion_operacion = 2)
-                        AND h.estado != 'ANULADO'
+                        AND COALESCE(h.tipo_documento, '') NOT IN ('05', '07')
+                        AND LOWER(COALESCE(h.estado, '')) NOT IN ('anulado', 'anulada', 'invalidado')
                         AND h.fecha_emision <= ?
                         AND ${dteValidoExistsSql('h')}
                         AND ${cxcCreditSaleFilterSql('h', { mode: cxcMode, desdeFecha })}
+                    ), 0) -
+                    COALESCE((
+                        SELECT SUM(nc.total_pagar)
+                        FROM sales_headers nc
+                        WHERE nc.customer_id = c.id
+                        AND nc.branch_id = ?
+                        AND ${cxcCreditNoteAppliesToCxcSql('nc')}
+                        AND LOWER(COALESCE(nc.estado, '')) NOT IN ('anulado', 'anulada', 'invalidado')
+                        AND nc.fecha_emision <= ?
+                        AND ${dteValidoExistsSql('nc')}
                     ), 0) +
                     ${gasSubqueryCargo} - 
                     COALESCE((
@@ -1343,6 +1384,7 @@ const getCustomerBalancesReport = async (req, res) => {
             HAVING saldo > 0.001 OR saldo < -0.001
             ORDER BY c.nombre ASC
         `, [
+            branch_id, endDate,
             branch_id, endDate,
             ...gasCargoParams,
             branch_id, endDate,
@@ -1422,6 +1464,7 @@ const exportPendingDocumentsDetailedPDF = async (req, res) => {
                     WHEN '03' THEN 'Crédito Fiscal'
                     WHEN '04' THEN 'Nota de Remisión'
                     WHEN '05' THEN 'Nota de Crédito'
+                    WHEN '06' THEN 'Nota de Débito'
                     WHEN '11' THEN 'Factura de Exportación'
                     ELSE h.tipo_documento 
                 END AS CHAR) COLLATE utf8mb4_unicode_ci as tipo,
@@ -1430,19 +1473,20 @@ const exportPendingDocumentsDetailedPDF = async (req, res) => {
                 (h.total_pagar - COALESCE((
                     SELECT SUM(monto) FROM customer_payments 
                     WHERE sale_id = h.id AND fecha_pago <= ?
-                ), 0)) as saldo,
+                ), 0) - ${cxcActiveCreditNoteTotalForSaleSql('h', '?')}) as saldo,
                 c.id as customer_id,
                 CAST(c.nombre AS CHAR) COLLATE utf8mb4_unicode_ci as customer_name
             FROM sales_headers h
             JOIN customers c ON h.customer_id = c.id
             WHERE h.company_id = ? AND h.branch_id = ?
             AND (h.payment_condition = 2 OR h.condicion_operacion = 2)
-            AND h.estado != 'ANULADO'
+            AND COALESCE(h.tipo_documento, '') NOT IN ('05', '07')
+            AND LOWER(COALESCE(h.estado, '')) NOT IN ('anulado', 'anulada', 'invalidado')
             AND ${dteValidoExistsSql('h')}
             AND ${cxcCreditSaleFilterSql('h', { mode: cxcMode, desdeFecha })}
             AND h.fecha_emision <= ?
         `;
-        const params = [cutoffDate, cutoffDate, company_id, branch_id, cutoffDate];
+        const params = [cutoffDate, cutoffDate, cutoffDate, company_id, branch_id, cutoffDate];
 
         if (customer_id && customer_id !== 'all' && customer_id !== 'undefined') {
             sql += ' AND h.customer_id = ?';

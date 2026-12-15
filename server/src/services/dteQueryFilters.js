@@ -127,5 +127,66 @@ const cxcCreditSaleFilterSql = (alias = 'h', { mode = 'dte_only', desdeFecha = n
     return '1=1';
 };
 
-module.exports = { dteValidoExistsSql, dteLatestColSql, unlinkedGasCreditoSql, unlinkedCreditSaleSql, cxcCreditSaleFilterSql };
+/**
+ * WHERE fragment: calcula la suma de Notas de Crédito (05) válidas vinculadas
+ * a una venta específica (alias `h`) para descontar su saldo en CxC.
+ */
+const cxcActiveCreditNoteTotalForSaleSql = (alias = 'h', cutoffDateSql = null) => `COALESCE((
+    SELECT SUM(nc.total_pagar)
+    FROM sales_headers nc
+    WHERE nc.company_id = ${alias}.company_id
+      AND (nc.tipo_documento = '05' OR nc.dte_type = '05')
+      AND LOWER(COALESCE(nc.estado, '')) NOT IN ('anulado', 'anulada', 'invalidado')
+      ${cutoffDateSql ? `AND nc.fecha_emision <= ${cutoffDateSql}` : ''}
+      AND ${dteValidoExistsSql('nc')}
+      AND EXISTS (
+          SELECT 1
+          FROM sales_linked_documents ld_nc
+          WHERE ld_nc.sale_id = nc.id
+            AND (
+                (${alias}.codigo_generacion IS NOT NULL AND ${alias}.codigo_generacion != '' AND ld_nc.doc_number = ${alias}.codigo_generacion)
+                OR (${alias}.numero_control IS NOT NULL AND ${alias}.numero_control != '' AND ld_nc.doc_number = ${alias}.numero_control)
+            )
+      )
+), 0)`;
+
+/**
+ * WHERE fragment: determina si un registro Nota de Crédito (05) afecta CxC
+ * (ya sea porque la NC tiene condición de crédito o porque acredita un documento original a crédito).
+ */
+const cxcCreditNoteAppliesToCxcSql = (alias = 'h') => `(
+    (${alias}.tipo_documento = '05' OR ${alias}.dte_type = '05')
+    AND (
+        ${alias}.payment_condition = 2
+        OR ${alias}.condicion_operacion = 2
+        OR EXISTS (
+            SELECT 1
+            FROM sales_linked_documents ld_orig
+            JOIN sales_headers orig_cxc
+              ON orig_cxc.company_id = ${alias}.company_id
+             AND (
+                 (orig_cxc.codigo_generacion IS NOT NULL AND orig_cxc.codigo_generacion != '' AND orig_cxc.codigo_generacion = ld_orig.doc_number)
+                 OR (orig_cxc.numero_control IS NOT NULL AND orig_cxc.numero_control != '' AND orig_cxc.numero_control = ld_orig.doc_number)
+             )
+            WHERE ld_orig.sale_id = ${alias}.id
+              AND (orig_cxc.payment_condition = 2 OR orig_cxc.condicion_operacion = 2)
+        )
+    )
+)`;
+
+/**
+ * Expresión SQL de signo (+1 ventas normales, -1 Nota de Crédito 05).
+ */
+const ncSignSql = (alias = 'h') => `(CASE WHEN COALESCE(${alias}.tipo_documento, ${alias}.dte_type, '') = '05' THEN -1 ELSE 1 END)`;
+
+module.exports = {
+    dteValidoExistsSql,
+    dteLatestColSql,
+    unlinkedGasCreditoSql,
+    unlinkedCreditSaleSql,
+    cxcCreditSaleFilterSql,
+    cxcActiveCreditNoteTotalForSaleSql,
+    cxcCreditNoteAppliesToCxcSql,
+    ncSignSql
+};
 

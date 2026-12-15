@@ -1,6 +1,7 @@
 const pool = require('../config/db');
 const pdfService = require('../services/pdf.service');
 const excelService = require('../services/excel.service');
+const { ncSignSql } = require('../services/dteQueryFilters');
 
 const getSalesSetting = async (companyId, branchId, key) => {
     const [rows] = await pool.query(
@@ -127,8 +128,8 @@ const fetchStoreProfitabilityData = async ({ companyId, branchId, startDate, end
     let whereClauses = [
         'sh.company_id = ?',
         "LOWER(sh.estado) = 'emitido'",
-        "COALESCE(sh.tipo_documento, '') != '07'",
-        "COALESCE(sh.dte_type, '') != '07'",
+        "COALESCE(sh.tipo_documento, '') NOT IN ('04', '07')",
+        "COALESCE(sh.dte_type, '') NOT IN ('04', '07')",
         'NOT EXISTS (SELECT 1 FROM dtes d WHERE d.venta_id = sh.id AND d.status = \'INVALIDADO\')',
         'DATE(sh.fecha_emision) BETWEEN ? AND ?',
         'sh.pos_id IN (?)'
@@ -146,8 +147,8 @@ const fetchStoreProfitabilityData = async ({ companyId, branchId, startDate, end
             COALESCE(p.nombre, si.descripcion, 'PRODUCTO S/N') AS descripcion,
             COALESCE(c.name, 'SIN CATEGORIA') AS categoria,
             COALESCE(p.costo, 0) AS costo,
-            SUM(si.cantidad) AS cantidad,
-            SUM(si.cantidad * si.precio_unitario - COALESCE(si.monto_descuento, 0)) AS total_venta
+            SUM(si.cantidad * ${ncSignSql('sh')}) AS cantidad,
+            SUM((si.cantidad * si.precio_unitario - COALESCE(si.monto_descuento, 0)) * ${ncSignSql('sh')}) AS total_venta
         FROM sales_headers sh
         JOIN sales_items si ON sh.id = si.sale_id
         LEFT JOIN products p ON si.product_id = p.id

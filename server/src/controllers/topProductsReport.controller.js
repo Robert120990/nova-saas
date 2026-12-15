@@ -1,6 +1,7 @@
 const pool = require('../config/db');
 const excelService = require('../services/excel.service');
 const reportPdfHelper = require('../utils/reportPdfHelper');
+const { ncSignSql } = require('../services/dteQueryFilters');
 
 /**
  * Formatea fechas a formato DD/MM/YYYY
@@ -79,8 +80,8 @@ const fetchTopProductsByCategoryData = async ({
     let whereClauses = [
         'sh.company_id = ?',
         "LOWER(sh.estado) = 'emitido'",
-        "COALESCE(sh.tipo_documento, '') != '07'",
-        "COALESCE(sh.dte_type, '') != '07'",
+        "COALESCE(sh.tipo_documento, '') NOT IN ('04', '07')",
+        "COALESCE(sh.dte_type, '') NOT IN ('04', '07')",
         'DATE(sh.fecha_emision) >= ?',
         'DATE(sh.fecha_emision) <= ?',
         'NOT EXISTS (SELECT 1 FROM dtes d WHERE d.venta_id = sh.id AND d.status = \'INVALIDADO\')'
@@ -109,8 +110,8 @@ const fetchTopProductsByCategoryData = async ({
                 COALESCE(p.costo, 0) AS costo_unitario,
                 COALESCE(c.id, 0) AS category_id,
                 COALESCE(c.name, 'SIN CATEGORÍA') AS category_name,
-                SUM(si.cantidad) AS cantidad_vendida,
-                SUM(si.cantidad * si.precio_unitario - COALESCE(si.monto_descuento, 0)) AS venta_neta
+                SUM(si.cantidad * ${ncSignSql('sh')}) AS cantidad_vendida,
+                SUM((si.cantidad * si.precio_unitario - COALESCE(si.monto_descuento, 0)) * ${ncSignSql('sh')}) AS venta_neta
             FROM sales_items si
             JOIN sales_headers sh ON si.sale_id = sh.id
             LEFT JOIN products p ON si.product_id = p.id

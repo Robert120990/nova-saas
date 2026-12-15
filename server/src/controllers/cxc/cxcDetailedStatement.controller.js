@@ -1,5 +1,11 @@
 const pool = require('../../config/db');
-const { dteValidoExistsSql, dteLatestColSql, cxcCreditSaleFilterSql } = require('../../services/dteQueryFilters');
+const {
+    dteValidoExistsSql,
+    dteLatestColSql,
+    cxcCreditSaleFilterSql,
+    cxcActiveCreditNoteTotalForSaleSql,
+    cxcCreditNoteAppliesToCxcSql
+} = require('../../services/dteQueryFilters');
 const { getCxcBranchConfig } = require('../../services/cxcBranchConfig.service');
 const reportPdfHelper = require('../../utils/reportPdfHelper');
 const excelService = require('../../services/excel.service');
@@ -71,21 +77,22 @@ const exportDetailedStatementPDF = async (req, res) => {
                 '0.00' as odometro,
                 ROUND(COALESCE(i.cantidad * i.precio_unitario, i.venta_gravada + i.venta_exenta), 2) as valor,
                 0 as abono,
-                COALESCE((SELECT SUM(p.monto) FROM customer_payments p WHERE p.sale_id = h.id), 0) as sale_total_abono
+                (COALESCE((SELECT SUM(p.monto) FROM customer_payments p WHERE p.sale_id = h.id), 0) + ${cxcActiveCreditNoteTotalForSaleSql('h')}) as sale_total_abono
             FROM sales_headers h
             JOIN sales_items i ON h.id = i.sale_id
             LEFT JOIN customer_fleets cf ON h.customer_fleet_id = cf.id
             LEFT JOIN cat_002_tipo_dte cat ON h.tipo_documento = cat.code
             WHERE h.company_id = ? AND h.branch_id = ? AND h.customer_id = ? 
               AND (h.payment_condition = 2 OR h.condicion_operacion = 2)
-              AND h.estado != 'ANULADO'
+              AND COALESCE(h.tipo_documento, '') NOT IN ('05', '07')
+              AND LOWER(COALESCE(h.estado, '')) NOT IN ('anulado', 'anulada', 'invalidado')
               AND ${dteValidoExistsSql('h')}
               AND ${cxcCreditSaleFilterSql('h', { mode: cxcMode, desdeFecha })}
         `;
         const salesParams = [company_id, branch_id, customer_id];
 
         if (onlyPending) {
-            salesSql += ' AND (h.total_pagar - COALESCE((SELECT SUM(p.monto) FROM customer_payments p WHERE p.sale_id = h.id), 0)) > 0.001';
+            salesSql += ` AND (h.total_pagar - COALESCE((SELECT SUM(p.monto) FROM customer_payments p WHERE p.sale_id = h.id), 0) - ${cxcActiveCreditNoteTotalForSaleSql('h')}) > 0.001`;
         }
         if (fromDate) { salesSql += ' AND h.fecha_emision >= ?'; salesParams.push(fromDate); }
         if (toDate) { salesSql += ' AND h.fecha_emision <= ?'; salesParams.push(toDate); }
@@ -236,8 +243,35 @@ const exportDetailedStatementPDF = async (req, res) => {
             });
         }
 
+        // 3b. Credit Notes applying to CxC (when including payments / full statement)
+        let ncRows = [];
+        if (shouldIncludePayments) {
+            let ncSql = `
+                SELECT
+                    h.fecha_emision as fecha,
+                    COALESCE(${dteLatestColSql('h', 'numero_control')}, CAST(h.id AS CHAR)) as documento,
+                    'NC' as tipo,
+                    'NOTA DE CRÉDITO' as producto,
+                    0 as cantidad,
+                    '—' as placas,
+                    '—' as odometro,
+                    0 as valor,
+                    CAST(h.total_pagar AS DECIMAL(12,2)) as abono
+                FROM sales_headers h
+                WHERE h.company_id = ? AND h.branch_id = ? AND h.customer_id = ?
+                  AND ${cxcCreditNoteAppliesToCxcSql('h')}
+                  AND LOWER(COALESCE(h.estado, '')) NOT IN ('anulado', 'anulada', 'invalidado')
+                  AND ${dteValidoExistsSql('h')}
+            `;
+            const ncParams = [company_id, branch_id, customer_id];
+            if (fromDate) { ncSql += ' AND h.fecha_emision >= ?'; ncParams.push(fromDate); }
+            if (toDate) { ncSql += ' AND h.fecha_emision <= ?'; ncParams.push(toDate); }
+            const [rawNcRows] = await pool.query(ncSql, ncParams);
+            ncRows = rawNcRows;
+        }
+
         // 4. Combine and sort
-        const combined = [...salesRows, ...gasRows, ...paymentRows].sort((a, b) => {
+        const combined = [...salesRows, ...gasRows, ...paymentRows, ...ncRows].sort((a, b) => {
             const da = new Date(a.fecha).getTime();
             const db = new Date(b.fecha).getTime();
             if (da !== db) return da - db;

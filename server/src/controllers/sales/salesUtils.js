@@ -9,7 +9,7 @@ const jwt = require('jsonwebtoken');
 const { getEffectiveProductId, getLubricantCategoryIds, isLubricantProduct } = require('../../utils/inventoryUtils');
 const excelService = require('../../services/excel.service');
 const notificationService = require('../../services/notification.service');
-const { dteValidoExistsSql, dteLatestColSql } = require('../../services/dteQueryFilters');
+const { dteValidoExistsSql, dteLatestColSql, ncSignSql } = require('../../services/dteQueryFilters');
 const reportPdfHelper = require('../../utils/reportPdfHelper');
 const { validateDocumentNumber, isValidDocumentNumber } = require('../../utils/svfeValidators');
 
@@ -66,6 +66,7 @@ module.exports = {
     notificationService,
     dteValidoExistsSql,
     dteLatestColSql,
+    ncSignSql,
     reportPdfHelper,
     validateDocumentNumber,
     isValidDocumentNumber,
