@@ -149,7 +149,7 @@ export default function CorregirDteModal({
                 const regRes = await axios.post(`/api/sales/${saleId}/regenerate-dte`, { updateDateTime });
                 toast.success(regRes.data?.message || 'DTE regenerado y emitido correctamente');
                 queryClient.invalidateQueries(['sales-history']);
-                if (onSuccess) onSuccess();
+                if (onSuccess) onSuccess(regRes.data);
                 onClose();
                 return;
             }
@@ -173,6 +173,10 @@ export default function CorregirDteModal({
             }
         } catch (err) {
             toast.error(err.response?.data?.message || 'No se pudo completar la operación');
+            if (mode === 'regenerate' && err.response?.data?.dteSummary) {
+                if (onSuccess) onSuccess(err.response.data);
+                onClose();
+            }
         } finally {
             setSaving(false);
         }

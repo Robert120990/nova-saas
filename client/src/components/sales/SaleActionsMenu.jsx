@@ -5,6 +5,7 @@ import {
     Code,
     Send,
     FileText,
+    FileMinus2,
     Wrench,
     RefreshCcw,
     User,
@@ -31,6 +32,7 @@ const SaleActionsMenu = ({
     onRetransmit,
     onEditCustomer,
     onRegenerateDTE,
+    onGenerateCreditNote,
     onPrintTicket,
     onVoid
 }) => {
@@ -48,7 +50,7 @@ const SaleActionsMenu = ({
         // Measure unconstrained natural dimensions before clamping
         menuEl.style.maxHeight = 'none';
         const menuH = menuEl.scrollHeight || 280;
-        const menuW = menuEl.offsetWidth || 192;
+        const menuW = menuEl.offsetWidth || 224;
 
         const spaceBelow = viewportH - anchorRect.bottom - margin - gap;
         const spaceAbove = anchorRect.top - margin - gap;
@@ -125,6 +127,10 @@ const SaleActionsMenu = ({
     const isRejected = sale.dte_status === 'REJECTED' || sale.dte_status === 'RECHAZADO';
     const isAlreadyVoided = sale.estado === 'anulado' || sale.estado === 'invalidado' || sale.dte_status === 'INVALIDADO';
     const voidDisabled = isAlreadyVoided || !isVoidable;
+    const docType = String(sale.tipo_documento || sale.dte_type || '').trim();
+    const canGenerateCreditNote = sale.dte_status === 'ACCEPTED' && !isInvalidated && ['03', '07'].includes(docType);
+    const isFullyCredited = Boolean(sale.is_fully_credited);
+    const isPartiallyCredited = Boolean(sale.has_credit_note && !isFullyCredited);
 
     return createPortal(
         <>
@@ -136,11 +142,11 @@ const SaleActionsMenu = ({
                 className="fixed z-[1001] bg-white rounded-xl shadow-xl border border-slate-200/80 overflow-y-auto animate-in fade-in duration-150"
                 style={{
                     top: `${Math.round(anchorRect.bottom + 6)}px`,
-                    left: `${Math.max(10, Math.round(anchorRect.right - 192))}px`,
+                    left: `${Math.max(10, Math.round(anchorRect.right - 224))}px`,
                     visibility: 'hidden'
                 }}
             >
-                <div className="p-1 grid grid-cols-1 gap-0.5 w-48 text-left">
+                <div className="p-1 grid grid-cols-1 gap-0.5 w-56 text-left">
                     <button
                         type="button"
                         onClick={() => { onViewJSON(sale.id); onClose(); }}
@@ -241,6 +247,30 @@ const SaleActionsMenu = ({
                                 <RefreshCcw size={12} />
                             </div>
                             <span className="text-[11.5px] font-semibold">Regenerar DTE</span>
+                        </button>
+                    )}
+
+                    {canGenerateCreditNote && onGenerateCreditNote && (
+                        <button
+                            type="button"
+                            onClick={() => { onGenerateCreditNote(sale); onClose(); }}
+                            title={
+                                isFullyCredited
+                                    ? 'Documento acreditado al 100%; abra para modificar monto y emitir Nota de Débito (DTE-06)'
+                                    : 'Generar Nota de Crédito (DTE-05) o modificar monto (Auto NC / Nota de Débito DTE-06)'
+                            }
+                            className="flex items-center gap-2 w-full px-2 py-1.5 text-left rounded-lg transition-all group hover:bg-violet-50 text-violet-700"
+                        >
+                            <div className="p-1 rounded-md group-hover:scale-105 transition-transform shrink-0 bg-violet-50 text-violet-600">
+                                <FileMinus2 size={12} />
+                            </div>
+                            <span className="text-[11.5px] font-semibold flex-1 truncate">Generar Nota de Crédito</span>
+                            {isFullyCredited && (
+                                <span className="px-1 py-0.2 bg-slate-100 text-slate-500 rounded text-[8.5px] font-extrabold shrink-0">100%</span>
+                            )}
+                            {isPartiallyCredited && (
+                                <span className="px-1 py-0.2 bg-amber-100 text-amber-700 rounded text-[8.5px] font-extrabold shrink-0">Parcial</span>
+                            )}
                         </button>
                     )}
 

@@ -23,6 +23,8 @@ import {
     EditarClienteDteModal, 
     SalesIntegrityAuditModal,
     RegenerateDteModal,
+    GenerateCreditNoteModal,
+    DteResultSummaryModal,
     CorregirDteModal,
     SaleCreditNoteDocIndicator,
     SaleCreditNoteStatusTag
@@ -123,6 +125,9 @@ const SalesHistory = () => {
     const [isRetransmitModalOpen, setIsRetransmitModalOpen] = useState(false);
     const [isRegenerateModalOpen, setIsRegenerateModalOpen] = useState(false);
     const [regenerateSale, setRegenerateSale] = useState(null);
+    const [isCreditNoteModalOpen, setIsCreditNoteModalOpen] = useState(false);
+    const [creditNoteSale, setCreditNoteSale] = useState(null);
+    const [dteResultSummary, setDteResultSummary] = useState(null);
     const [retransmitForm, setRetransmitForm] = useState({
         nombre: '',
         nit: '',
@@ -337,7 +342,7 @@ const SalesHistory = () => {
     };
 
     const documentTypes = useMemo(() => {
-        const allowedSalesCodes = ['01', '03', '04', '05', '07', '11'];
+        const allowedSalesCodes = ['01', '03', '04', '05', '06', '07', '11'];
         if (tipoDocs && tipoDocs.length > 0) {
             return tipoDocs
                 .filter(t => allowedSalesCodes.includes(t.code))
@@ -351,6 +356,7 @@ const SalesHistory = () => {
             { code: '03', name: 'COMPROBANTE DE CRÉDITO FISCAL' },
             { code: '04', name: 'NOTA DE REMISIÓN' },
             { code: '05', name: 'NOTA DE CRÉDITO' },
+            { code: '06', name: 'NOTA DE DÉBITO' },
             { code: '07', name: 'COMPROBANTE DE RETENCIÓN' },
             { code: '11', name: 'FACTURA DE EXPORTACIÓN' }
         ];
@@ -541,6 +547,36 @@ const SalesHistory = () => {
     const handleRegenerateDTE = (sale) => {
         setRegenerateSale(sale);
         setIsRegenerateModalOpen(true);
+    };
+
+    const handleOpenCreditNote = (sale) => {
+        setCreditNoteSale(sale);
+        setIsCreditNoteModalOpen(true);
+    };
+
+    const handleDteOperationSuccess = (responseData) => {
+        queryClient.invalidateQueries(['sales-history']);
+        if (responseData?.dteSummary) {
+            setDteResultSummary(responseData.dteSummary);
+        } else if (responseData?.codigoGeneracion || responseData?.numeroControl) {
+            setDteResultSummary({
+                sale_id: responseData.newSaleId || null,
+                operation: responseData.isNewSale ? 'regenerate_new_sale' : 'regenerate_in_place',
+                is_new_sale: Boolean(responseData.isNewSale),
+                tipo_documento: null,
+                tipo_documento_nombre: 'Documento Tributario',
+                aprobado: responseData.aprobado !== false && !responseData.contingencia,
+                contingencia: Boolean(responseData.contingencia),
+                dte_status: responseData.contingencia ? 'CONTINGENCIA_PENDIENTE' : 'ACCEPTED',
+                estado_mh: responseData.estadoMH || (responseData.contingencia ? 'CONTINGENCIA' : 'APROBADO'),
+                ambiente: responseData.ambiente === 'produccion' ? 'produccion' : 'pruebas',
+                numero_control: responseData.numeroControl || null,
+                codigo_generacion: responseData.codigoGeneracion || null,
+                sello_recepcion: responseData.selloRecepcion || null,
+                fh_procesamiento: responseData.fhProcesamiento || null,
+                observaciones: responseData.observaciones || []
+            });
+        }
     };
 
     const handlePrintTicket = async (sale) => {
@@ -1233,6 +1269,7 @@ const SalesHistory = () => {
                     setIsEditCustomerModalOpen(true);
                 }}
                 onRegenerateDTE={handleRegenerateDTE}
+                onGenerateCreditNote={handleOpenCreditNote}
                 onPrintTicket={handlePrintTicket}
                 onVoid={handleOpenVoidModal}
             />
@@ -1265,7 +1302,32 @@ const SalesHistory = () => {
                 }}
                 sale={regenerateSale}
                 currentUser={currentUser}
-                onSuccess={() => queryClient.invalidateQueries(['sales-history'])}
+                onSuccess={handleDteOperationSuccess}
+            />
+
+            {/* Modal para Generar Nota de Crédito (DTE-05) */}
+            <GenerateCreditNoteModal
+                isOpen={isCreditNoteModalOpen}
+                onClose={() => {
+                    setIsCreditNoteModalOpen(false);
+                    setCreditNoteSale(null);
+                }}
+                sale={creditNoteSale}
+                onSuccess={handleDteOperationSuccess}
+            />
+
+            {/* Popup de Resumen Detallado de Emisión / Regeneración DTE */}
+            <DteResultSummaryModal
+                isOpen={Boolean(dteResultSummary)}
+                onClose={() => setDteResultSummary(null)}
+                summary={dteResultSummary}
+                onViewPDF={handleViewRTEE}
+                onPrintTicket={handlePrintTicket}
+                onViewDetail={(id) => {
+                    setDteResultSummary(null);
+                    handleViewSale(id);
+                }}
+                onResendEmail={handleResendEmail}
             />
 
             {/* Modal de Retransmisión */}
@@ -1448,7 +1510,7 @@ const SalesHistory = () => {
                 saleId={corregirDteState.saleId}
                 initialTab={corregirDteState.initialTab}
                 canRegenerateDTE={canRegenerateDTE}
-                onSuccess={() => queryClient.invalidateQueries(['sales-history'])}
+                onSuccess={handleDteOperationSuccess}
             />
 
             {/* Modal para Corregir Datos de Cliente DTE */}
