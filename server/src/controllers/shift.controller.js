@@ -250,6 +250,65 @@ const openShift = async (req, res) => {
     }
 };
 
+const getShiftSalesByMethod = async (connOrPool, shiftId) => {
+    // sales_payments.monto para efectivo ('01') guarda el billete recibido (puede incluir vuelto),
+    // por lo que se asigna por venta: no-cash conserva su monto exacto y efectivo recibe el
+    // remanente de total_pagar (GREATEST(0, total_pagar - pagos no-cash)).
+    const [rows] = await connOrPool.query(`
+        SELECT 
+            a.metodo_pago as code, 
+            cat.description as name, 
+            SUM(CASE WHEN a.metodo_pago = '01' THEN GREATEST(0, COALESCE(a.total_pagar, 0) - a.non_cash) ELSE a.sum_monto END) as total
+        FROM (
+            SELECT 
+                h.id,
+                h.total_pagar,
+                h.non_cash,
+                COALESCE(p.metodo_pago, '99') as metodo_pago,
+                SUM(COALESCE(p.monto, h.total_pagar, 0)) as sum_monto
+            FROM (
+                SELECT 
+                    h.id, 
+                    h.total_pagar,
+                    COALESCE(SUM(CASE WHEN p.metodo_pago IS NOT NULL AND p.metodo_pago != '01' THEN p.monto ELSE 0 END), 0) as non_cash
+                FROM sales_headers h
+                LEFT JOIN sales_payments p ON p.sale_id = h.id
+                WHERE h.shift_id = ? AND h.estado = 'emitido'
+                AND COALESCE(h.tipo_documento, '01') NOT IN ('04', '07')
+                AND COALESCE(h.dte_type, '01') NOT IN ('04', '07')
+                AND (p.id IS NOT NULL OR COALESCE(h.condicion_operacion, 1) != 2)
+                AND NOT EXISTS (SELECT 1 FROM dtes WHERE venta_id = h.id AND status = 'INVALIDADO')
+                GROUP BY h.id, h.total_pagar
+            ) h
+            LEFT JOIN sales_payments p ON p.sale_id = h.id
+            GROUP BY h.id, h.total_pagar, h.non_cash, COALESCE(p.metodo_pago, '99')
+        ) a
+        LEFT JOIN cat_017_forma_pago cat ON a.metodo_pago COLLATE utf8mb4_unicode_ci = cat.code COLLATE utf8mb4_unicode_ci
+        GROUP BY a.metodo_pago, cat.description
+    `, [shiftId]);
+
+    let totalSales = 0;
+    let cashSales = 0;
+    let cardSales = 0;
+    let transferSales = 0;
+    let otherSales = 0;
+    const methods = rows.map(m => {
+        const total = parseFloat(m.total || 0);
+        if (m.code === '01') cashSales += total;
+        else if (m.code === '02' || m.code === '03') cardSales += total;
+        else if (m.code === '05') transferSales += total;
+        else otherSales += total;
+        totalSales += total;
+        return {
+            code: m.code,
+            name: m.name || `Método ${m.code}`,
+            total
+        };
+    });
+
+    return { methods, totalSales, cashSales, cardSales, transferSales, otherSales };
+};
+
 const getShiftSummary = async (req, res) => {    const { id } = req.params;
     console.log(`[DEBUG] getShiftSummary called for ID: ${id}`);
     try {
@@ -269,40 +328,8 @@ const getShiftSummary = async (req, res) => {    const { id } = req.params;
         const shift = shifts[0];
         console.log(`[DEBUG] Found shift:`, JSON.stringify(shift));
 
-        // Sumar ventas por método de pago con nombres reales.
-        // sales_payments.monto para efectivo ('01') guarda el billete recibido (puede incluir vuelto),
-        // por lo que se asigna por venta: no-cash conserva su monto exacto y efectivo recibe el
-        // remanente de total_pagar (GREATEST(0, total_pagar - pagos no-cash)).
-        const [salesByMethod] = await pool.query(`
-            SELECT 
-                a.metodo_pago as code, 
-                cat.description as name, 
-                SUM(CASE WHEN a.metodo_pago = '01' THEN GREATEST(0, COALESCE(a.total_pagar, 0) - a.non_cash) ELSE a.sum_monto END) as total
-            FROM (
-                SELECT 
-                    h.id,
-                    h.total_pagar,
-                    h.non_cash,
-                    p.metodo_pago,
-                    SUM(p.monto) as sum_monto
-                FROM (
-                    SELECT 
-                        h.id, 
-                        h.total_pagar,
-                        COALESCE(SUM(CASE WHEN p.metodo_pago != '01' THEN p.monto ELSE 0 END), 0) as non_cash
-                    FROM sales_headers h
-                    JOIN sales_payments p ON p.sale_id = h.id
-                    WHERE h.shift_id = ? AND h.estado = 'emitido'
-                    AND NOT EXISTS (SELECT 1 FROM dtes WHERE venta_id = h.id AND status = 'INVALIDADO')
-                    GROUP BY h.id
-                ) h
-                JOIN sales_payments p ON p.sale_id = h.id
-                GROUP BY h.id, h.total_pagar, h.non_cash, p.metodo_pago
-            ) a
-            LEFT JOIN cat_017_forma_pago cat ON a.metodo_pago COLLATE utf8mb4_unicode_ci = cat.code COLLATE utf8mb4_unicode_ci
-            GROUP BY a.metodo_pago, cat.description
-        `, [id]);
-        console.log(`[DEBUG] Sales by Method:`, JSON.stringify(salesByMethod));
+        const { methods, totalSales, cashSales, cardSales } = await getShiftSalesByMethod(pool, id);
+        console.log(`[DEBUG] Sales by Method:`, JSON.stringify(methods));
 
         // Obtener Gastos
         const [expenses] = await pool.query('SELECT description, amount FROM pos_shift_expenses WHERE shift_id = ?', [id]);
@@ -341,19 +368,6 @@ const getShiftSummary = async (req, res) => {    const { id } = req.params;
             ORDER BY total DESC
         `, [id]);
 
-        let totalSales = 0;
-        let cashSales = 0;
-        const methods = salesByMethod.map(m => {
-            const total = parseFloat(m.total || 0);
-            if (m.code === '01') cashSales = total;
-            totalSales += total;
-            return {
-                code: m.code,
-                name: m.name || `Método ${m.code}`,
-                total: total
-            };
-        });
-
         const cashIncomes = incomes
             .filter(i => !i.payment_method || i.payment_method === '01')
             .reduce((acc, i) => acc + parseFloat(i.amount || 0), 0);
@@ -371,6 +385,7 @@ const getShiftSummary = async (req, res) => {    const { id } = req.params;
             closing_balance: parseFloat(shift.closing_balance || 0),
             total_sales: totalSales,
             cash: cashSales,
+            card: cardSales,
             methods: methods,
             expenses: expenses.map(e => ({ description: e.description, amount: parseFloat(e.amount || 0) })),
             incomes: incomes.map(i => ({ description: i.description, amount: parseFloat(i.amount || 0), method: i.payment_method_name, payment_method: i.payment_method })),
@@ -389,7 +404,7 @@ const getShiftSummary = async (req, res) => {    const { id } = req.params;
             total_puntos: parseFloat(shift.total_puntos || puntos.reduce((acc, p) => acc + parseFloat(p.amount || 0), 0)),
             total_tarjetas: parseFloat(shift.total_tarjetas || tarjetas.reduce((acc, t) => acc + parseFloat(t.amount || 0), 0)),
             actual: parseFloat(shift.actual_cash || 0),
-            expected: parseFloat(shift.expected_cash || (parseFloat(shift.opening_balance || 0) + cashSales - parseFloat(shift.closing_balance || 0))),
+            expected: parseFloat(shift.expected_cash || (parseFloat(shift.opening_balance || 0) + cashSales + cardSales - parseFloat(shift.closing_balance || 0))),
             difference: parseFloat(shift.difference || 0),
             salesByCategory: salesByCategory.map(c => ({
                 categoria: c.categoria,
@@ -398,8 +413,16 @@ const getShiftSummary = async (req, res) => {    const { id } = req.params;
             }))
         };
 
-        summary.expected_cash = summary.opening_balance + summary.cash + cashIncomes - summary.total_expenses - summary.total_remesas - summary.total_puntos - summary.total_tarjetas - summary.closing_balance;
+        const baseSales = cashSales + cardSales;
+        summary.expected_cash = Number((
+            summary.opening_balance + baseSales + cashIncomes
+            - summary.total_expenses - summary.total_remesas - summary.total_puntos - summary.total_tarjetas
+            - summary.closing_balance
+        ).toFixed(2));
         summary.expected = summary.expected_cash;
+        summary.difference = summary.arqueado
+            ? Number((summary.actual - summary.expected_cash).toFixed(2))
+            : 0;
 
         console.log(`[DEBUG] Final Summary:`, JSON.stringify(summary));
         res.json(summary);
@@ -494,43 +517,8 @@ const saveArqueoData = async (conn, shift, { actual_cash, opening_balance, closi
         }
     }
 
-    // 5. Calcular totales de ventas del turno.
-    // Misma asignación que getShiftSummary: efectivo = remanente de total_pagar por venta.
-    const [salesTotals] = await conn.query(`
-        SELECT 
-            SUM(CASE WHEN a.metodo_pago = '01' THEN GREATEST(0, COALESCE(a.total_pagar, 0) - a.non_cash) ELSE 0 END) as cash,
-            SUM(CASE WHEN a.metodo_pago = '01' THEN GREATEST(0, COALESCE(a.total_pagar, 0) - a.non_cash) ELSE a.sum_monto END) as total,
-            SUM(CASE WHEN a.metodo_pago IN ('02', '03') THEN a.sum_monto ELSE 0 END) as card,
-            SUM(CASE WHEN a.metodo_pago = '05' THEN a.sum_monto ELSE 0 END) as transfer,
-            SUM(CASE WHEN a.metodo_pago NOT IN ('01', '02', '03', '05', '99') THEN a.sum_monto ELSE 0 END) as other
-        FROM (
-            SELECT 
-                h.id,
-                h.total_pagar,
-                h.non_cash,
-                p.metodo_pago,
-                SUM(p.monto) as sum_monto
-            FROM (
-                SELECT 
-                    h.id, 
-                    h.total_pagar,
-                    COALESCE(SUM(CASE WHEN p.metodo_pago != '01' THEN p.monto ELSE 0 END), 0) as non_cash
-                FROM sales_headers h
-                JOIN sales_payments p ON p.sale_id = h.id
-                WHERE h.shift_id = ? AND h.estado = 'emitido'
-                AND NOT EXISTS (SELECT 1 FROM dtes WHERE venta_id = h.id AND status = 'INVALIDADO')
-                GROUP BY h.id
-            ) h
-            JOIN sales_payments p ON p.sale_id = h.id
-            GROUP BY h.id, h.total_pagar, h.non_cash, p.metodo_pago
-        ) a
-    `, [id]);
-
-    const totals = salesTotals[0];
-    const cashSales = parseFloat(totals.cash || 0);
-    const cardSales = parseFloat(totals.card || 0);
-    const transferSales = parseFloat(totals.transfer || 0);
-    const otherSales = parseFloat(totals.other || 0);
+    // 5. Calcular totales de ventas del turno usando helper compartido.
+    const { totalSales, cashSales, cardSales, transferSales, otherSales } = await getShiftSalesByMethod(conn, id);
 
     const openingBalance = opening_balance !== undefined && opening_balance !== null && opening_balance !== ''
         ? (parseFloat(opening_balance) || 0)
@@ -539,10 +527,13 @@ const saveArqueoData = async (conn, shift, { actual_cash, opening_balance, closi
         ? (parseFloat(closing_balance) || 0)
         : parseFloat(shift.closing_balance || 0);
 
-    // EFECTIVO ESPERADO = (FONDO INICIAL + VENTAS CASH + INGRESOS CASH) - GASTOS - REMESAS - PUNTOS - TARJETAS - FONDO FINAL
-    const expectedCash = openingBalance + cashSales + cashIncomes - totalExpenses - totalRemesas - totalPuntos - totalTarjetas - closingBalance;
+    // EFECTIVO ESPERADO = (FONDO INICIAL + VENTAS CONTADO [EFECTIVO + TARJETA] + INGRESOS CASH) - GASTOS - REMESAS - PUNTOS - TARJETAS - FONDO FINAL
+    const expectedCash = Number((
+        openingBalance + cashSales + cardSales + cashIncomes
+        - totalExpenses - totalRemesas - totalPuntos - totalTarjetas - closingBalance
+    ).toFixed(2));
     const actualCash = parseFloat(actual_cash || 0);
-    const difference = actualCash - expectedCash;
+    const difference = Number((actualCash - expectedCash).toFixed(2));
 
     await conn.query(`
         UPDATE pos_shifts SET 
@@ -573,7 +564,7 @@ const saveArqueoData = async (conn, shift, { actual_cash, opening_balance, closi
         cardSales,
         transferSales,
         otherSales,
-        parseFloat(totals.total || 0),
+        totalSales,
         totalExpenses,
         totalIncomes,
         totalRemesas,
@@ -634,49 +625,15 @@ const closeShift = async (req, res) => {
                 summary = await saveArqueoData(conn, shift, { actual_cash, opening_balance, closing_balance, expenses, incomes, remesas, puntos, tarjetas });
             } else {
                 // Si el cajero cerró sin desglose físico de arqueo, calcular y persistir ventas reales del turno desde sales_headers
-                const [salesTotals] = await conn.query(`
-                    SELECT 
-                        SUM(CASE WHEN a.metodo_pago = '01' THEN GREATEST(0, COALESCE(a.total_pagar, 0) - a.non_cash) ELSE 0 END) as cash,
-                        SUM(CASE WHEN a.metodo_pago = '01' THEN GREATEST(0, COALESCE(a.total_pagar, 0) - a.non_cash) ELSE a.sum_monto END) as total,
-                        SUM(CASE WHEN a.metodo_pago IN ('02', '03') THEN a.sum_monto ELSE 0 END) as card,
-                        SUM(CASE WHEN a.metodo_pago = '05' THEN a.sum_monto ELSE 0 END) as transfer,
-                        SUM(CASE WHEN a.metodo_pago NOT IN ('01', '02', '03', '05', '99') THEN a.sum_monto ELSE 0 END) as other
-                    FROM (
-                        SELECT 
-                            h.id,
-                            h.total_pagar,
-                            h.non_cash,
-                            p.metodo_pago,
-                            SUM(p.monto) as sum_monto
-                        FROM (
-                            SELECT 
-                                h.id, 
-                                h.total_pagar,
-                                COALESCE(SUM(CASE WHEN p.metodo_pago != '01' THEN p.monto ELSE 0 END), 0) as non_cash
-                            FROM sales_headers h
-                            JOIN sales_payments p ON p.sale_id = h.id
-                            WHERE h.shift_id = ? AND h.estado = 'emitido'
-                            AND NOT EXISTS (SELECT 1 FROM dtes WHERE venta_id = h.id AND status = 'INVALIDADO')
-                            GROUP BY h.id
-                        ) h
-                        JOIN sales_payments p ON p.sale_id = h.id
-                        GROUP BY h.id, h.total_pagar, h.non_cash, p.metodo_pago
-                    ) a
-                `, [id]);
-
-                const totals = salesTotals[0] || {};
-                const totalSales = parseFloat(totals.total || 0);
-                const cashSales = parseFloat(totals.cash || 0);
-                const cardSales = parseFloat(totals.card || 0);
-                const transferSales = parseFloat(totals.transfer || 0);
-                const otherSales = parseFloat(totals.other || 0);
+                // sin marcar el turno como arqueado ni prellenar actual_cash.
+                const { totalSales, cashSales, cardSales, transferSales, otherSales } = await getShiftSalesByMethod(conn, id);
                 const opening = opening_balance !== undefined && opening_balance !== null && opening_balance !== ''
                     ? (parseFloat(opening_balance) || 0)
                     : parseFloat(shift.opening_balance || 0);
                 const closing = closing_balance !== undefined && closing_balance !== null && closing_balance !== ''
                     ? (parseFloat(closing_balance) || 0)
                     : parseFloat(shift.closing_balance || 0);
-                const expectedCash = opening + cashSales - closing;
+                const expectedCash = Number((opening + cashSales + cardSales - closing).toFixed(2));
 
                 await conn.query(`
                     UPDATE pos_shifts SET 
@@ -687,12 +644,11 @@ const closeShift = async (req, res) => {
                         card_sales = ?,
                         transfer_sales = ?,
                         other_sales = ?,
-                        expected_cash = ?,
-                        actual_cash = CASE WHEN actual_cash = 0 OR actual_cash IS NULL THEN ? ELSE actual_cash END,
-                        difference = CASE WHEN actual_cash = 0 OR actual_cash IS NULL THEN 0 ELSE actual_cash - ? END,
-                        arqueado = 1
+                        expected_cash = CASE WHEN arqueado = 1 THEN expected_cash ELSE ? END,
+                        actual_cash = CASE WHEN arqueado = 1 THEN actual_cash ELSE 0 END,
+                        difference = CASE WHEN arqueado = 1 THEN difference ELSE 0 END
                     WHERE id = ?
-                `, [opening, closing, totalSales, cashSales, cardSales, transferSales, otherSales, expectedCash, expectedCash, expectedCash, id]);
+                `, [opening, closing, totalSales, cashSales, cardSales, transferSales, otherSales, expectedCash, id]);
             }
 
             // Finalizar el turno (el arqueo no es requisito)
@@ -819,14 +775,18 @@ const getShiftsHistory = async (req, res) => {
                         CASE WHEN MAX(p.metodo_pago = '01') = 1
                              THEN GREATEST(0, COALESCE(h.total_pagar, 0) - COALESCE(SUM(CASE WHEN p.metodo_pago != '01' THEN p.monto ELSE 0 END), 0))
                              ELSE 0 END as cash_amt,
-                        COALESCE(SUM(CASE WHEN p.metodo_pago != '01' THEN p.monto ELSE 0 END), 0) as non_cash_amt,
+                        COALESCE(SUM(CASE WHEN p.metodo_pago IS NOT NULL AND p.metodo_pago != '01' THEN p.monto ELSE 0 END), 0)
+                            + CASE WHEN MAX(p.id) IS NULL THEN COALESCE(h.total_pagar, 0) ELSE 0 END as non_cash_amt,
                         COALESCE(SUM(CASE WHEN p.metodo_pago IN ('02', '03') THEN p.monto ELSE 0 END), 0) as card_amt,
                         COALESCE(SUM(CASE WHEN p.metodo_pago = '05' THEN p.monto ELSE 0 END), 0) as transfer_amt,
-                        COALESCE(SUM(CASE WHEN p.metodo_pago NOT IN ('01', '02', '03', '05', '99') THEN p.monto ELSE 0 END), 0) as other_amt
+                        COALESCE(SUM(CASE WHEN p.metodo_pago IS NOT NULL AND p.metodo_pago NOT IN ('01', '02', '03', '05') THEN p.monto ELSE 0 END), 0)
+                            + CASE WHEN MAX(p.id) IS NULL THEN COALESCE(h.total_pagar, 0) ELSE 0 END as other_amt
                     FROM sales_headers h
-                    JOIN sales_payments p ON p.sale_id = h.id
+                    LEFT JOIN sales_payments p ON p.sale_id = h.id
                     WHERE h.shift_id IN (?) AND h.estado = 'emitido'
-                      AND COALESCE(h.tipo_documento, '01') NOT IN ('05', '07')
+                      AND COALESCE(h.tipo_documento, '01') NOT IN ('04', '07')
+                      AND COALESCE(h.dte_type, '01') NOT IN ('04', '07')
+                      AND (p.id IS NOT NULL OR COALESCE(h.condicion_operacion, 1) != 2)
                       AND NOT EXISTS (SELECT 1 FROM dtes WHERE venta_id = h.id AND status = 'INVALIDADO')
                     GROUP BY h.id, h.shift_id, h.total_pagar
                 ) t

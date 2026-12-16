@@ -270,8 +270,8 @@ const CashClosing = () => {
             setShiftSummary(data);
             setArqueoOpeningBalance(data.opening_balance !== undefined && data.opening_balance !== null ? parseFloat(data.opening_balance).toString() : '0');
             if (data.arqueado) {
-                setActualCash(data.actual ? data.actual.toString() : '');
-                setClosingBalance(data.closing_balance ? parseFloat(data.closing_balance).toString() : '');
+                setActualCash(data.actual !== undefined && data.actual !== null ? String(data.actual) : '0');
+                setClosingBalance(data.closing_balance !== undefined && data.closing_balance !== null && parseFloat(data.closing_balance) !== 0 ? parseFloat(data.closing_balance).toString() : '');
                 setExpenses(data.expenses?.length
                     ? data.expenses.map(e => ({ description: e.description, amount: e.amount ? e.amount.toString() : '' }))
                     : [{ description: '', amount: '' }]);
@@ -368,6 +368,34 @@ const CashClosing = () => {
 
     const currentShift = currentShiftStatus?.shift;
     const activeShifts = currentShiftStatus?.shifts || (currentShift ? [currentShift] : []);
+
+    const cardSalesPos = shiftSummary
+        ? (shiftSummary.card !== undefined
+            ? parseFloat(shiftSummary.card || 0)
+            : (shiftSummary.methods?.filter(m => m.code === '02' || m.code === '03').reduce((acc, m) => acc + (parseFloat(m.total) || 0), 0) || 0))
+        : 0;
+    const cashIncomesTotal = incomes
+        .filter(i => !i.payment_method || i.payment_method === '01')
+        .reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0);
+    const totalExpensesPreview = expenses.reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0);
+    const totalRemesasPreview = remesas.reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0);
+    const totalPuntosPreview = puntos.reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0);
+    const totalTarjetasPreview = tarjetas.reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0);
+    const expectedCashPreview = shiftSummary
+        ? Number((
+            (parseFloat(arqueoOpeningBalance) || 0) +
+            (parseFloat(shiftSummary.cash) || 0) +
+            cardSalesPos +
+            cashIncomesTotal -
+            totalExpensesPreview -
+            totalRemesasPreview -
+            totalPuntosPreview -
+            totalTarjetasPreview -
+            (parseFloat(closingBalance) || 0)
+        ).toFixed(2))
+        : 0;
+    const hasActualCashInput = actualCash !== '' && actualCash !== null && actualCash !== undefined;
+    const differencePreview = hasActualCashInput ? Number((parseFloat(actualCash) - expectedCashPreview).toFixed(2)) : 0;
 
     return (
         <div className="max-w-7xl mx-auto p-4 md:p-8 space-y-8 animate-in fade-in duration-700">
@@ -618,13 +646,24 @@ const CashClosing = () => {
                                             <span className="text-xs font-bold text-slate-700"><Money value={shift.expected_cash || 0} /></span>
                                         </td>
                                         <td className="px-2 py-3 text-right tabular-nums">
-                                            <span className="text-xs font-bold text-slate-700"><Money value={shift.actual_cash || 0} /></span>
+                                            <span className="text-xs font-bold text-slate-700">
+                                                {shift.arqueado ? <Money value={shift.actual_cash || 0} /> : <span className="text-slate-400">—</span>}
+                                            </span>
                                         </td>
                                         <td className="px-2 py-3 text-right tabular-nums">
-                                            <span className={`text-xs font-black flex items-center justify-end gap-1 ${parseFloat(shift.actual_cash - shift.expected_cash) >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                                                <Money value={parseFloat(shift.actual_cash - shift.expected_cash || 0)} />
-                                                {parseFloat(shift.actual_cash - shift.expected_cash || 0) >= 0 ? <ArrowUpRight size={12} /> : <ArrowDownRight size={12} />}
-                                            </span>
+                                            {shift.arqueado ? (() => {
+                                                const shiftDiff = shift.difference !== undefined && shift.difference !== null
+                                                    ? parseFloat(shift.difference)
+                                                    : parseFloat((shift.actual_cash || 0) - (shift.expected_cash || 0));
+                                                return (
+                                                    <span className={`text-xs font-black flex items-center justify-end gap-1 ${shiftDiff >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                                                        <Money value={shiftDiff} />
+                                                        {shiftDiff >= 0 ? <ArrowUpRight size={12} /> : <ArrowDownRight size={12} />}
+                                                    </span>
+                                                );
+                                            })() : (
+                                                <span className="text-xs font-bold text-slate-400">—</span>
+                                            )}
                                         </td>
                                         <td className="px-2 py-3 text-center">
                                             {shift.arqueado ? (
@@ -992,19 +1031,10 @@ const CashClosing = () => {
                                 <div className="flex justify-between items-center bg-white p-5 rounded-2xl border border-slate-100 shadow-sm">
                                     <div className="flex flex-col">
                                         <span className="text-xs font-black uppercase text-slate-900 tracking-widest">Efectivo Físico Esperado</span>
-                                        <span className="text-[10px] text-slate-400 font-bold italic">(Fondo Inicial + Ventas Efectivo + Ingresos - Gastos - Remesas - Puntos - Tarjetas - Fondo Final)</span>
+                                        <span className="text-[10px] text-slate-400 font-bold italic">(Fondo Inicial + Ventas Contado + Ingresos - Gastos - Remesas - Puntos - Tarjetas - Fondo Final)</span>
                                     </div>
                                     <span className="text-3xl font-black text-emerald-600">
-                                        <Money value={(
-                                            (parseFloat(arqueoOpeningBalance) || 0) + 
-                                            (parseFloat(shiftSummary.cash) || 0) + 
-                                            incomes.filter(i => i.payment_method === '01').reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0) - 
-                                            expenses.reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0) - 
-                                            remesas.reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0) -
-                                            puntos.reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0) -
-                                            tarjetas.reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0) -
-                                            (parseFloat(closingBalance) || 0)
-                                        )} />
+                                        <Money value={expectedCashPreview} />
                                     </span>
                                 </div>
                             </div>
@@ -1226,31 +1256,11 @@ const CashClosing = () => {
                                         />
                                     </div>
                                     
-                                    {actualCash && (
-                                        <div className={`mt-4 p-4 rounded-2xl flex justify-between items-center ${
-                                            (parseFloat(actualCash) - (
-                                                (parseFloat(arqueoOpeningBalance) || 0) + 
-                                                (parseFloat(shiftSummary.cash) || 0) + 
-                                                incomes.filter(i => i.payment_method === '01').reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0) - 
-                                                expenses.reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0) - 
-                                                remesas.reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0) -
-                                                puntos.reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0) -
-                                                tarjetas.reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0) -
-                                                (parseFloat(closingBalance) || 0)
-                                            )) >= 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
-                                        }`}>
+                                    {hasActualCashInput && (
+                                        <div className={`mt-4 p-4 rounded-2xl flex justify-between items-center ${differencePreview >= 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>
                                             <span className="text-[10px] font-black uppercase tracking-widest">Diferencia</span>
                                             <span className="text-xl font-black tabular-nums">
-                                                <Money value={(parseFloat(actualCash) - (
-                                                    (parseFloat(arqueoOpeningBalance) || 0) + 
-                                                    (parseFloat(shiftSummary.cash) || 0) + 
-                                                    incomes.filter(i => i.payment_method === '01').reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0) - 
-                                                    expenses.reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0) - 
-                                                    remesas.reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0) -
-                                                    puntos.reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0) -
-                                                    tarjetas.reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0) -
-                                                    (parseFloat(closingBalance) || 0)
-                                                ))} />
+                                                <Money value={differencePreview} />
                                             </span>
                                         </div>
                                     )}
@@ -1270,7 +1280,7 @@ const CashClosing = () => {
                                             tarjetas: tarjetas.filter(t => parseFloat(t.amount) > 0)
                                         });
                                     }}
-                                    disabled={!actualCash || arqueoMutation.isPending}
+                                    disabled={!hasActualCashInput || arqueoMutation.isPending}
                                     className="w-full bg-slate-900 hover:bg-black text-white py-6 rounded-3xl font-black uppercase text-xs tracking-[0.2em] shadow-xl disabled:opacity-30 transition-all flex items-center justify-center gap-3"
                                 >
                                     {arqueoMutation.isPending ? 'Guardando...' : 'Guardar Arqueo'}
