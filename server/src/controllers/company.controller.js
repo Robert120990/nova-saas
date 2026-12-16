@@ -5,7 +5,13 @@ const notificationService = require('../services/notification.service');
 const { syncCertToFirmador } = require('../utils/certSync');
 const { parseFeIdLimitInput, ensureCompanyFeIdLimitColumn } = require('../utils/dteFeLimit');
 
-const SENSITIVE_COMPANY_FIELDS = ['api_password', 'certificate_password', 'clave_privada'];
+const SENSITIVE_COMPANY_FIELDS = [
+    'api_password',
+    'certificate_password',
+    'clave_privada',
+    'api_password_test',
+    'certificate_password_test'
+];
 
 function sanitizeCompanyRow(row) {
     if (!row) return row;
@@ -13,7 +19,10 @@ function sanitizeCompanyRow(row) {
         ...row,
         has_api_password: Boolean(row.api_password),
         has_certificate_password: Boolean(row.certificate_password),
-        has_clave_privada: Boolean(row.clave_privada)
+        has_clave_privada: Boolean(row.clave_privada),
+        has_api_password_test: Boolean(row.api_password_test),
+        has_certificate_password_test: Boolean(row.certificate_password_test),
+        has_certificate_crt_test: Boolean(row.certificate_crt_test_path)
     };
     for (const field of SENSITIVE_COMPANY_FIELDS) {
         delete sanitized[field];
@@ -251,6 +260,9 @@ const updateCompany = async (req, res) => {
             return res.json({ message: 'Empresa actualizada' });
         }
         await pool.query('UPDATE companies SET ? WHERE id = ?', [data, id]);
+        if (data.ambiente !== undefined && data.ambiente !== null) {
+            await pool.query('UPDATE branches SET ambiente = ? WHERE company_id = ?', [data.ambiente, id]);
+        }
         res.json({ message: 'Empresa actualizada' });
     } catch (error) {
         console.error('Error al actualizar empresa:', error.message);

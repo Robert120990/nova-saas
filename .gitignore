@@ -30,8 +30,10 @@ dte-api/.env*
 *.pfx
 *.key
 server/certificados-crt/
+server/certificados-crt-test/
 server/certificados-p12pfx/
 certificados-crt/
+certificados-crt-test/
 certificados-p12pfx/
 
 # Database & Temps

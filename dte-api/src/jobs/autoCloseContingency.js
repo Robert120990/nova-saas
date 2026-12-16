@@ -7,6 +7,7 @@
 
 const pool = require('../config/db');
 const { authenticate } = require('../transmission/transmissionService');
+const { resolveDteCredentials } = require('../utils/dteCredentials');
 const { stopContingency, sendContingencyReport } = require('../contingency/contingencyService');
 const { contingencyQueue } = require('../queue');
 
@@ -28,9 +29,9 @@ async function checkAndAutoCloseContingencies(options = {}) {
         // 1. Buscar contingencias abiertas que hayan sido originadas por activación automática (tipo 1 o motivo automático)
         // y con al menos MIN_OPEN_MINUTES de duración (salvo que bypassCooldown sea true en pruebas).
         const [openContingencies] = await pool.query(
-            'SELECT dc.id, dc.company_id, dc.branch_id, dc.fecha_inicio, ' +
+            'SELECT dc.id, dc.company_id, dc.branch_id, dc.fecha_inicio, dc.ambiente AS contingency_ambiente, ' +
             'TIMESTAMPDIFF(MINUTE, dc.fecha_inicio, NOW()) as minutes_open, ' +
-            'c.nit, c.api_user, c.api_password, c.ambiente, ' +
+            'c.nit, c.api_user, c.api_password, c.sandbox_use_prod_api_password, c.api_password_test, c.ambiente, ' +
             'b.ambiente AS branch_ambiente ' +
             'FROM dte_contingencies dc ' +
             'JOIN companies c ON dc.company_id = c.id ' +
@@ -46,11 +47,11 @@ async function checkAndAutoCloseContingencies(options = {}) {
 
         for (const task of openContingencies) {
             try {
-                const ambiente = task.branch_ambiente || task.ambiente;
-                const effectiveApiUser = (task.api_user || '').trim() || String(task.nit || '').replace(/\D/g, '');
+                const ambiente = task.contingency_ambiente || task.branch_ambiente || task.ambiente;
+                const creds = resolveDteCredentials(task, ambiente);
 
                 // 2. Comprobar salud real de conexión y autenticación con Hacienda (forzando verificación sin token en caché)
-                const auth = await authenticate(effectiveApiUser, task.api_password, ambiente, true);
+                const auth = await authenticate(creds.apiUser, creds.apiPassword, creds.mhAmbiente, true);
 
                 if (auth.success) {
                     // 3. Generar, validar, firmar y transmitir el reporte oficial del evento a Hacienda PRIMERO

@@ -381,6 +381,7 @@ router.put('/companies/:id', checkPermission('manage_companies'), upload.fields(
 router.delete('/companies/:id', checkPermission('manage_companies'), companyController.deleteCompany);
 router.get('/companies/:id/dte-tests/summary', checkPermission('manage_companies'), companyDteTestController.getTestSummary);
 router.post('/companies/:id/dte-tests/emit-single', checkPermission('manage_companies'), companyDteTestController.emitSingleTest);
+router.put('/companies/:id/dte-tests/sandbox-config', checkPermission('manage_companies'), upload.single('certificate_crt_test'), companyDteTestController.updateSandboxConfig);
 
 router.get('/users', checkPermission('manage_users'), userController.getUsers);
 router.post('/users', checkPermission('manage_users'), validate(userCreateSchema), userController.createUser);

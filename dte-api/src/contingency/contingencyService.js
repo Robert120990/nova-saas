@@ -7,13 +7,15 @@ const { v4: uuidv4 } = require('uuid');
 const { authenticate } = require('../transmission/transmissionService');
 const axios = require('axios');
 const { getEndpoint, getMHAmbiente } = require('../config/haciendaConfig');
+const { resolveDteCredentials } = require('../utils/dteCredentials');
 
 async function startContingency(payload) {
-    const { motivo, tipoContingencia, companyId, branchId } = payload;
+    const { motivo, tipoContingencia, companyId, branchId, forceAmbiente } = payload;
+    const ambiente = forceAmbiente === '00' ? '00' : null;
 
     const [result] = await pool.query(
-        'INSERT INTO dte_contingencies (company_id, branch_id, fecha_inicio, motivo, tipo_contingencia, estado) VALUES (?, ?, NOW(), ?, ?, ?)',
-        [companyId, branchId || null, motivo, tipoContingencia || 1, 'OPEN']
+        'INSERT INTO dte_contingencies (company_id, branch_id, fecha_inicio, motivo, tipo_contingencia, estado, ambiente) VALUES (?, ?, NOW(), ?, ?, ?, ?)',
+        [companyId, branchId || null, motivo, tipoContingencia || 1, 'OPEN', ambiente]
     );
 
     return {
@@ -72,8 +74,11 @@ async function getActiveContingency(companyId) {
 
 async function sendContingencyReport(contingencyId) {
     const [contingencyRows] = await pool.query(
-        'SELECT c.*, comp.nit, comp.razon_social, comp.correo, comp.telefono, comp.ambiente, ' +
-        'comp.api_user, comp.api_password, comp.certificate_path, comp.certificate_crt_path, comp.certificate_password, ' +
+        'SELECT c.*, c.ambiente AS contingency_ambiente, comp.nit, comp.razon_social, comp.correo, comp.telefono, comp.ambiente, ' +
+        'comp.api_user, comp.api_password, comp.sandbox_use_prod_api_password, comp.api_password_test, ' +
+        'comp.certificate_path, comp.certificate_crt_path, comp.certificate_password, ' +
+        'comp.sandbox_use_prod_cert_password, comp.certificate_password_test, ' +
+        'comp.sandbox_use_prod_crt, comp.certificate_crt_test_path, ' +
         'b.tipo_establecimiento, b.codigo_mh, b.codigo as punto_venta_codigo, b.ambiente AS branch_ambiente ' +
         'FROM dte_contingencies c ' +
         'LEFT JOIN companies comp ON c.company_id = comp.id ' +
@@ -84,7 +89,7 @@ async function sendContingencyReport(contingencyId) {
 
     if (contingencyRows.length === 0) return { success: false, message: 'Contingencia no encontrada' };
     const con = contingencyRows[0];
-    const ambiente = con.branch_ambiente || con.ambiente;
+    const ambiente = con.contingency_ambiente || con.branch_ambiente || con.ambiente;
 
     const [docs] = await pool.query(
         'SELECT cd.codigo_generacion, cd.tipo_documento, cd.json_dte ' +
@@ -193,20 +198,24 @@ async function sendContingencyReport(contingencyId) {
     };
 
     try {
+        const creds = resolveDteCredentials(con, ambiente);
         const signatureService = require('../services/signature/signatureService');
         const signResult = await signatureService.signDTE(report, {
-            certificatePath: con.certificate_path,
-            certificateCrtPath: con.certificate_crt_path,
-            certificatePassword: con.certificate_password,
+            certificatePath: creds.certificatePath,
+            certificateCrtPath: creds.certificateCrtPath,
+            certificatePassword: creds.certificatePassword,
             nit: con.nit,
-            ambiente: ambiente
+            ambiente: creds.mhAmbiente,
+            signerAmbiente: creds.signerAmbiente,
+            preferNativeCrt: creds.preferNativeCrt,
+            strictCustomCrt: creds.strictCustomCrt
         });
 
         if (!signResult.success) {
             throw new Error(`Falla en firma del reporte de contingencia: ${signResult.message}`);
         }
 
-        const auth = await authenticate((con.api_user || '').trim() || cleanNit, con.api_password, ambiente);
+        const auth = await authenticate(creds.apiUser, creds.apiPassword, creds.mhAmbiente);
         if (!auth.success) return { success: false, message: `Error de autenticación MH: ${auth.message}` };
 
         let jwsString = typeof signResult.jws === 'string' ? signResult.jws : signResult.jws?.body || JSON.stringify(signResult.jws);

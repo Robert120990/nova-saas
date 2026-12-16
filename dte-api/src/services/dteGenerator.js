@@ -286,9 +286,17 @@ async function generateDTE(payload) {
     const [taxRows] = await pool.query('SELECT iva_rate FROM tax_configurations WHERE company_id = ?', [companyId]);
     const ivaRate = taxRows.length > 0 ? parseFloat(taxRows[0].iva_rate) : 13;
 
-    // Verificar contingencia activa (a nivel de empresa o sucursal específica)
+    // Ambiente efectivo: permite forzar estrictamente a Pruebas ('00'), nunca a Producción ('01')
+    const effectiveAmbiente = payload.forceAmbiente === '00'
+        ? '00'
+        : getMHAmbiente(branch.ambiente || company.ambiente);
+
+    // Verificar contingencia activa (aislada por ambiente para que pruebas de contingencia no afecten Producción)
+    const contingencyEnvCondition = effectiveAmbiente === '00'
+        ? ` AND ambiente = '00'`
+        : ` AND (ambiente IS NULL OR ambiente = '01')`;
     const [contRows] = await pool.query(
-        'SELECT id, tipo_contingencia, motivo FROM dte_contingencies WHERE company_id = ? AND (branch_id = ? OR branch_id IS NULL) AND estado = ? ORDER BY id DESC LIMIT 1',
+        `SELECT id, tipo_contingencia, motivo FROM dte_contingencies WHERE company_id = ? AND (branch_id = ? OR branch_id IS NULL) AND estado = ?${contingencyEnvCondition} ORDER BY id DESC LIMIT 1`,
         [companyId, branchId || null, 'OPEN']
     );
     const activeContingency = contRows.length > 0 ? contRows[0] : null;
@@ -305,7 +313,8 @@ async function generateDTE(payload) {
         companyId,
         effectiveTipoEstab,
         branch.codigo_mh || String(branch.codigo || '1'),
-        codPuntoVentaMH
+        codPuntoVentaMH,
+        effectiveAmbiente
     );
     const numeroControl = controlResult.numero_control;
     const now = new Date();
@@ -318,7 +327,7 @@ async function generateDTE(payload) {
 
     const identificacion = {
         version: version,
-        ambiente: getMHAmbiente(branch.ambiente || company.ambiente),
+        ambiente: effectiveAmbiente,
         tipoDte: tipoDte,
         numeroControl: numeroControl,
         codigoGeneracion: codigoGeneracion,

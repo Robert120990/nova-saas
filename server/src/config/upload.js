@@ -1,5 +1,6 @@
 const multer = require('multer');
 const path = require('path');
+const fs = require('fs');
 
 const storage = multer.diskStorage({
     destination: (req, file, cb) => {
@@ -8,8 +9,14 @@ const storage = multer.diskStorage({
             dest = '../../certificados-p12pfx';
         } else if (file.fieldname === 'certificate_crt') {
             dest = '../../certificados-crt';
+        } else if (file.fieldname === 'certificate_crt_test') {
+            dest = '../../certificados-crt-test';
         }
-        cb(null, path.join(__dirname, dest));
+        const fullDest = path.join(__dirname, dest);
+        if (!fs.existsSync(fullDest)) {
+            fs.mkdirSync(fullDest, { recursive: true });
+        }
+        cb(null, fullDest);
     },
     filename: (req, file, cb) => {
         const unique = Date.now() + '-' + Math.round(Math.random() * 1E9);
@@ -20,7 +27,7 @@ const storage = multer.diskStorage({
 
 const ALLOWED_EXTENSIONS = new Set([
     '.png', '.jpg', '.jpeg', '.webp', '.gif',
-    '.p12', '.pfx', '.crt', '.pem', '.cer', '.key',
+    '.p12', '.pfx', '.crt', '.pem', '.cer', '.key', '.xml',
     '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.json'
 ]);
 

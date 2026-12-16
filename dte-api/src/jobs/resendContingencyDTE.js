@@ -8,6 +8,7 @@ const axios = require('axios');
 const { authenticate, transmitDTE } = require('../transmission/transmissionService');
 const { getSchemaVersion } = require('../utils/versionMap');
 const { getMHAmbiente } = require('../config/haciendaConfig');
+const { resolveDteCredentials } = require('../utils/dteCredentials');
 const { enrichAcceptedDTE } = require('../services/dte/dteEnricher');
 
 const MAX_RETRIES = 5;
@@ -28,16 +29,20 @@ async function processContingencyQueue() {
 
         console.log('[ContingencyWorker] Processing queue...');
 
-        // 1. Get pending contingency documents (solo de empresas cuya contingencia esté CERRADA)
+        // 1. Get pending contingency documents (solo de empresas cuya contingencia en ese mismo ambiente esté CERRADA)
         const [tasks] = await pool.query(
-            'SELECT cd.*, c.nit, c.api_user, c.api_password, d.ambiente, d.id as dte_id, d.venta_id, d.company_id ' +
+            'SELECT cd.*, c.nit, c.api_user, c.api_password, c.sandbox_use_prod_api_password, c.api_password_test, ' +
+            'c.certificate_path, c.certificate_password, c.sandbox_use_prod_cert_password, c.certificate_password_test, ' +
+            'c.certificate_crt_path, c.sandbox_use_prod_crt, c.certificate_crt_test_path, ' +
+            'd.ambiente, d.id as dte_id, d.venta_id, d.company_id ' +
             'FROM dte_contingency_documents cd ' +
             'JOIN dtes d ON cd.codigo_generacion = d.codigo_generacion ' +
             'JOIN companies c ON d.company_id = c.id ' +
             'WHERE cd.estado_envio = "PENDING" AND (cd.retry_count IS NULL OR cd.retry_count < ?) ' +
             '  AND NOT EXISTS (' +
             '      SELECT 1 FROM dte_contingencies dc ' +
-            '      WHERE dc.company_id = d.company_id AND dc.estado = "OPEN"' +
+            '      WHERE dc.company_id = d.company_id AND dc.estado = "OPEN" ' +
+            '        AND ((d.ambiente = "00" AND dc.ambiente = "00") OR (d.ambiente != "00" AND (dc.ambiente IS NULL OR dc.ambiente = "01")))' +
             '  ) ' +
             'ORDER BY cd.created_at ASC LIMIT 10',
             [MAX_RETRIES]
@@ -66,20 +71,19 @@ async function processContingencyQueue() {
                     }
                 }
 
-                // 2. Authenticate
-                const effectiveApiUser = (task.api_user || '').trim() || String(task.nit || '').replace(/\D/g, '');
-                const auth = await authenticate(effectiveApiUser, task.api_password, task.ambiente);
+                // 2. Authenticate (resolviendo credenciales Sandbox o Producción según ambiente del DTE)
+                const creds = resolveDteCredentials(task, task.ambiente);
+                const auth = await authenticate(creds.apiUser, creds.apiPassword, creds.mhAmbiente);
                 if (!auth.success) throw new Error(auth.message);
 
             // 3. Transmit
             const version = getSchemaVersion(task.tipo_documento);
-            const ambiente = getMHAmbiente(task.ambiente);
             const result = await transmitDTE(auth.token, task.json_firmado, {
-                ambiente: ambiente,
+                ambiente: creds.mhAmbiente,
                 tipoDte: task.tipo_documento,
                 codigoGeneracion: task.codigo_generacion,
                 version: version,
-                apiUser: effectiveApiUser
+                apiUser: creds.apiUser
             });
 
             const isAlreadyInMH = !result.success && (

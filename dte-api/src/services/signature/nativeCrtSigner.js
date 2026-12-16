@@ -10,28 +10,37 @@ const path = require('path');
 
 /**
  * Searches for the CRT certificate file across common locations
+ * @param {string} nit Company NIT
+ * @param {string|null} customPath Explicit path to a .crt file
+ * @param {boolean} strictCustomPath When true (e.g. Sandbox isolated from Production), never fall back to Production certificados-crt/<nit>.crt
  */
-function findCrtFile(nit, customPath) {
+function findCrtFile(nit, customPath, strictCustomPath = false) {
     const cleanNit = (nit || '').replace(/\D/g, '');
     const searchPaths = [];
 
     if (customPath) {
         searchPaths.push(customPath);
         const base = path.basename(customPath);
-        searchPaths.push(path.resolve(__dirname, '../../../../server/certificados-crt', base));
-        searchPaths.push(path.resolve(__dirname, '../../../certificados-crt', base));
-        searchPaths.push(path.resolve(process.cwd(), 'certificados-crt', base));
-        searchPaths.push(path.resolve(process.cwd(), '../server/certificados-crt', base));
+        searchPaths.push(path.resolve(__dirname, '../../../../server/certificados-crt-test', base));
+        searchPaths.push(path.resolve(process.cwd(), '../server/certificados-crt-test', base));
+        if (!strictCustomPath) {
+            searchPaths.push(path.resolve(__dirname, '../../../../server/certificados-crt', base));
+            searchPaths.push(path.resolve(__dirname, '../../../certificados-crt', base));
+            searchPaths.push(path.resolve(process.cwd(), 'certificados-crt', base));
+            searchPaths.push(path.resolve(process.cwd(), '../server/certificados-crt', base));
+        }
     }
 
-    searchPaths.push(
-        path.resolve(__dirname, '../../../../server/certificados-crt', `${cleanNit}.crt`),
-        path.resolve(__dirname, '../../../certificados-crt', `${cleanNit}.crt`),
-        path.resolve(process.cwd(), 'certificados-crt', `${cleanNit}.crt`),
-        path.resolve(process.cwd(), '../server/certificados-crt', `${cleanNit}.crt`),
-        path.resolve(process.env.USERPROFILE || 'C:/Users/rauls', 'Downloads', `Certificado_${cleanNit}.crt`),
-        path.resolve(process.env.USERPROFILE || 'C:/Users/rauls', 'Downloads', `${cleanNit}.crt`)
-    );
+    if (!strictCustomPath) {
+        searchPaths.push(
+            path.resolve(__dirname, '../../../../server/certificados-crt', `${cleanNit}.crt`),
+            path.resolve(__dirname, '../../../certificados-crt', `${cleanNit}.crt`),
+            path.resolve(process.cwd(), 'certificados-crt', `${cleanNit}.crt`),
+            path.resolve(process.cwd(), '../server/certificados-crt', `${cleanNit}.crt`),
+            path.resolve(process.env.USERPROFILE || 'C:/Users/rauls', 'Downloads', `Certificado_${cleanNit}.crt`),
+            path.resolve(process.env.USERPROFILE || 'C:/Users/rauls', 'Downloads', `${cleanNit}.crt`)
+        );
+    }
 
     for (const p of searchPaths) {
         if (p && fs.existsSync(p)) {
@@ -44,8 +53,8 @@ function findCrtFile(nit, customPath) {
 /**
  * Signs a DTE JSON using the private key in the CRT certificate with RS512 (Hacienda standard)
  */
-async function signWithNativeCrt(dteJson, nit, certificatePassword, certificateCrtPath) {
-    const crtFile = findCrtFile(nit, certificateCrtPath);
+async function signWithNativeCrt(dteJson, nit, certificatePassword, certificateCrtPath, strictCustomPath = false) {
+    const crtFile = findCrtFile(nit, certificateCrtPath, strictCustomPath);
     if (!crtFile) {
         throw new Error(`Archivo de certificado CRT no encontrado para NIT: ${nit}`);
     }

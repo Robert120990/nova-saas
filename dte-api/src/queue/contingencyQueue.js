@@ -11,6 +11,7 @@ const { logger } = require('../utils/logger');
 const { authenticate, transmitDTE } = require('../transmission/transmissionService');
 const { getSchemaVersion } = require('../utils/versionMap');
 const { getMHAmbiente } = require('../config/haciendaConfig');
+const { resolveDteCredentials } = require('../utils/dteCredentials');
 const { enrichAcceptedDTE } = require('../services/dte/dteEnricher');
 
 const QUEUE_NAME = 'contingency-resend-queue';
@@ -119,19 +120,12 @@ class ContingencyQueueService {
             throw new Error('Simulación de corte activa. Retransmisión en espera.');
         }
 
-        // 1. Double check: Contingency must NOT be OPEN
-        const [openContingencies] = await pool.query(
-            'SELECT id FROM dte_contingencies WHERE company_id = ? AND estado = "OPEN" LIMIT 1',
-            [companyId]
-        );
-        if (openContingencies.length > 0) {
-            logger.warn({ companyId, codigoGeneracion }, '[ContingencyQueue] Empresa tiene una contingencia ABIERTA activa. Se pospone retransmisión.');
-            throw new Error(`Empresa ${companyId} tiene contingencia abierta activa. Intento pospuesto.`);
-        }
-
-        // 2. Fetch full document details
+        // 1. Fetch full document details first so OPEN contingency check is scoped to same ambiente
         const [rows] = await pool.query(
-            'SELECT cd.*, c.nit, c.api_user, c.api_password, d.ambiente, d.id as dte_id, d.venta_id, d.company_id ' +
+            'SELECT cd.*, c.nit, c.api_user, c.api_password, c.sandbox_use_prod_api_password, c.api_password_test, ' +
+            'c.certificate_path, c.certificate_password, c.sandbox_use_prod_cert_password, c.certificate_password_test, ' +
+            'c.certificate_crt_path, c.sandbox_use_prod_crt, c.certificate_crt_test_path, ' +
+            'd.ambiente, d.id as dte_id, d.venta_id, d.company_id ' +
             'FROM dte_contingency_documents cd ' +
             'JOIN dtes d ON cd.codigo_generacion = d.codigo_generacion ' +
             'JOIN companies c ON d.company_id = c.id ' +
@@ -147,6 +141,18 @@ class ContingencyQueueService {
         const task = rows[0];
         if (task.estado_envio === 'SENT') {
             return { alreadyProcessed: true };
+        }
+
+        // 2. Double check: Contingency for the same ambiente must NOT be OPEN
+        const taskAmbiente = getMHAmbiente(task.ambiente);
+        const contEnvCond = taskAmbiente === '00' ? ` AND ambiente = '00'` : ` AND (ambiente IS NULL OR ambiente = '01')`;
+        const [openContingencies] = await pool.query(
+            `SELECT id FROM dte_contingencies WHERE company_id = ? AND estado = "OPEN"${contEnvCond} LIMIT 1`,
+            [companyId]
+        );
+        if (openContingencies.length > 0) {
+            logger.warn({ companyId, codigoGeneracion, taskAmbiente }, '[ContingencyQueue] Empresa tiene una contingencia ABIERTA activa en este ambiente. Se pospone retransmisión.');
+            throw new Error(`Empresa ${companyId} tiene contingencia abierta activa (${taskAmbiente}). Intento pospuesto.`);
         }
 
         // 2b. Validación de Normativa MH: Verificar que el Evento de Contingencia asociado haya sido RECIBIDO por Hacienda
@@ -165,22 +171,21 @@ class ContingencyQueueService {
             }
         }
 
-        // 3. Authenticate with Hacienda
-        const effectiveApiUser = (task.api_user || '').trim() || String(task.nit || '').replace(/\D/g, '');
-        const auth = await authenticate(effectiveApiUser, task.api_password, task.ambiente);
+        // 3. Authenticate with Hacienda (resolviendo credenciales Sandbox o Producción según ambiente del DTE)
+        const creds = resolveDteCredentials(task, task.ambiente);
+        const auth = await authenticate(creds.apiUser, creds.apiPassword, creds.mhAmbiente);
         if (!auth.success) {
             throw new Error(`Autenticación MH fallida: ${auth.message}`);
         }
 
         // 4. Transmit to Hacienda
         const version = getSchemaVersion(task.tipo_documento);
-        const ambiente = getMHAmbiente(task.ambiente);
         const result = await transmitDTE(auth.token, task.json_firmado, {
-            ambiente: ambiente,
+            ambiente: creds.mhAmbiente,
             tipoDte: task.tipo_documento,
             codigoGeneracion: task.codigo_generacion,
             version: version,
-            apiUser: effectiveApiUser
+            apiUser: creds.apiUser
         });
 
         const isAlreadyInMH = !result.success && (
@@ -296,7 +301,8 @@ class ContingencyQueueService {
             'WHERE d.company_id = ? AND cd.estado_envio = "PENDING" ' +
             '  AND NOT EXISTS (' +
             '      SELECT 1 FROM dte_contingencies dc ' +
-            '      WHERE dc.company_id = d.company_id AND dc.estado = "OPEN"' +
+            '      WHERE dc.company_id = d.company_id AND dc.estado = "OPEN" ' +
+            '        AND ((d.ambiente = "00" AND dc.ambiente = "00") OR (d.ambiente != "00" AND (dc.ambiente IS NULL OR dc.ambiente = "01")))' +
             '  ) ' +
             'ORDER BY cd.created_at ASC',
             [companyId]

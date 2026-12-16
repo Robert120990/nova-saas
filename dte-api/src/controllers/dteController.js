@@ -8,9 +8,23 @@ const signatureService = require('../services/signature/signatureService');
 const transmissionService = require('../transmission/transmissionService');
 const { getSchemaVersion } = require('../utils/versionMap');
 const { getMHAmbiente } = require('../config/haciendaConfig');
+const { resolveDteCredentials } = require('../utils/dteCredentials');
 const queue = require('../queue/transmissionQueue');
 const pool = require('../../config/db');
 const { enrichAcceptedDTE } = require('../services/dte/dteEnricher');
+
+function extractHaciendaMessage(payload) {
+    if (!payload) return null;
+    if (typeof payload === 'string') return payload;
+    const code = payload.codigoMsg ? `[${payload.codigoMsg}] ` : '';
+    const desc = payload.descripcionMsg || payload.mensaje || payload.message || '';
+    const obsList = Array.isArray(payload.observaciones)
+        ? payload.observaciones.filter(Boolean)
+        : [];
+    const obs = obsList.length > 0 ? ` — ${obsList.join(' | ')}` : '';
+    const combined = `${code}${desc}${obs}`.trim();
+    return combined || null;
+}
 
 function isNetworkError(errOrMsg) {
     if (!errOrMsg) return false;
@@ -57,24 +71,36 @@ async function emit(req, res) {
         const { codigoGeneracion, numeroControl, tipoDte } = dte.identificacion;
 
         // 2. Get Company/Branch credentials for signing and transmission
-        const [company] = await pool.query('SELECT nit, api_user, api_password, certificate_path, certificate_password, certificate_crt_path, ambiente FROM companies WHERE id = ?', [req.company_id]);
+        const [company] = await pool.query(
+            `SELECT nit, api_user, api_password, sandbox_use_prod_api_password, api_password_test,
+                    certificate_path, certificate_password, sandbox_use_prod_cert_password, certificate_password_test,
+                    certificate_crt_path, sandbox_use_prod_crt, certificate_crt_test_path, ambiente
+             FROM companies WHERE id = ?`,
+            [req.company_id]
+        );
         const [branchEnv] = await pool.query('SELECT ambiente FROM branches WHERE id = ? AND company_id = ?', [req.branch_id, req.company_id]);
-        const ambiente = (branchEnv.length > 0 && branchEnv[0].ambiente) || company[0].ambiente;
-        console.log(`[DTE-EMIT-DEBUG] Company ${req.company_id} — ambiente DB: "${ambiente}"`);
-        const certPass = bodyPassword || company[0].certificate_password;
+        const dbAmbiente = (branchEnv.length > 0 && branchEnv[0].ambiente) || company[0].ambiente;
+        const isForcedSandbox = req.body.forceAmbiente === '00';
+        const ambiente = isForcedSandbox ? '00' : getMHAmbiente(dbAmbiente);
+        console.log(`[DTE-EMIT-DEBUG] Company ${req.company_id} — ambiente DB: "${dbAmbiente}", efectivo: "${ambiente}"${isForcedSandbox ? ' (SANDBOX FORZADO)' : ''}`);
+
+        const creds = resolveDteCredentials(company[0], ambiente, bodyPassword);
         const signatureMode = process.env.SIGNATURE_MODE || 'internal';
 
-        if (signatureMode === 'internal' && !company[0].certificate_path && !company[0].certificate_crt_path) {
+        if (signatureMode === 'internal' && !creds.certificatePath && !creds.certificateCrtPath) {
             throw new Error('Certificado no configurado para la empresa (Modo Interno)');
         }
 
         // 3. Sign Document
         const signResult = await signatureService.signDTE(dte, {
-            certificatePath: company[0].certificate_path,
-            certificateCrtPath: company[0].certificate_crt_path,
-            certificatePassword: certPass,
+            certificatePath: creds.certificatePath,
+            certificateCrtPath: creds.certificateCrtPath,
+            certificatePassword: creds.certificatePassword,
             nit: company[0].nit,
-            ambiente: ambiente
+            ambiente: creds.mhAmbiente,
+            signerAmbiente: creds.signerAmbiente,
+            preferNativeCrt: creds.preferNativeCrt,
+            strictCustomCrt: creds.strictCustomCrt
         });
 
         if (!signResult.success) {
@@ -88,16 +114,17 @@ async function emit(req, res) {
         if (dte.identificacion.tipoOperacion === 2) {
             console.log(`[ContingencyEmit] Empresa ${req.company_id} en modo contingencia activo. Registrando DTE ${codigoGeneracion} para retransmisión posterior...`);
 
-            // Asegurar que exista y obtener el ID del evento de contingencia abierto
+            // Asegurar que exista y obtener el ID del evento de contingencia abierto del mismo ambiente
+            const contEnvCond = ambiente === '00' ? ` AND ambiente = '00'` : ` AND (ambiente IS NULL OR ambiente = '01')`;
             const [openPeriods] = await pool.query(
-                'SELECT id FROM dte_contingencies WHERE company_id = ? AND estado = "OPEN" ORDER BY id DESC LIMIT 1',
+                `SELECT id FROM dte_contingencies WHERE company_id = ? AND estado = "OPEN"${contEnvCond} ORDER BY id DESC LIMIT 1`,
                 [req.company_id]
             );
             let activeContingencyId = openPeriods.length > 0 ? openPeriods[0].id : null;
             if (!activeContingencyId) {
                 const [insertCont] = await pool.query(
-                    'INSERT INTO dte_contingencies (company_id, branch_id, fecha_inicio, motivo, tipo_contingencia, estado) VALUES (?, ?, DATE_SUB(NOW(), INTERVAL 1 MINUTE), ?, 1, "OPEN")',
-                    [req.company_id, req.branch_id || null, 'No disponibilidad del sistema de Hacienda (activación automática)']
+                    'INSERT INTO dte_contingencies (company_id, branch_id, fecha_inicio, motivo, tipo_contingencia, estado, ambiente) VALUES (?, ?, DATE_SUB(NOW(), INTERVAL 1 MINUTE), ?, 1, "OPEN", ?)',
+                    [req.company_id, req.branch_id || null, 'No disponibilidad del sistema de Hacienda (activación automática)', ambiente]
                 );
                 activeContingencyId = insertCont.insertId;
                 console.log(`[ContingencyEmit] Período de contingencia #${activeContingencyId} creado automáticamente para empresa ${req.company_id}`);
@@ -162,9 +189,8 @@ async function emit(req, res) {
 
             // Autenticación con Hacienda si aún no tenemos token
             if (!auth || !auth.success) {
-                const apiUser = company[0].api_user || (company[0].nit || '').replace(/\D/g, '');
-                console.log(`[HaciendaAuth] Authentication request for company ${company[0].nit} (user: ${apiUser})...`);
-                auth = await transmissionService.authenticate(apiUser, company[0].api_password, ambiente);
+                console.log(`[HaciendaAuth] Authentication request for company ${company[0].nit} (user: ${creds.apiUser}, env: ${creds.mhAmbiente})...`);
+                auth = await transmissionService.authenticate(creds.apiUser, creds.apiPassword, creds.mhAmbiente);
                 if (!auth.success) {
                     if (isNetworkError(auth.message)) {
                         isConnectivityFailure = true;
@@ -188,8 +214,8 @@ async function emit(req, res) {
                     nitEmisor: company[0].nit,
                     tipoDte: tipoDte,
                     codigoGeneracion: codigoGeneracion,
-                    apiUser: company[0].api_user
-                }, ambiente);
+                    apiUser: creds.apiUser
+                }, creds.mhAmbiente);
 
                 if (consultResult.success && consultResult.processed) {
                     console.log(`[Transmission] ✅ DTE ${codigoGeneracion} ya había sido procesado exitosamente por MH.`);
@@ -202,11 +228,11 @@ async function emit(req, res) {
             // Transmisión a Hacienda
             console.log(`[Transmission] Enviando DTE a MH (Intento ${attempt}/${MAX_ATTEMPTS}): ${jwsString.substring(0, 50)}...`);
             txResult = await transmissionService.transmitDTE(auth.token, jwsString, {
-                ambiente: getMHAmbiente(ambiente),
+                ambiente: creds.mhAmbiente,
                 tipoDte: tipoDte,
                 codigoGeneracion: codigoGeneracion,
                 version: getSchemaVersion(tipoDte),
-                apiUser: company[0].api_user
+                apiUser: creds.apiUser
             });
 
             // Si el token falló con 401 (expirado o revocado en MH), forzar renovación inmediata
@@ -242,8 +268,9 @@ async function emit(req, res) {
                 const finalConsult = await transmissionService.consultDTE(auth.token, {
                     nitEmisor: company[0].nit,
                     tipoDte: tipoDte,
-                    codigoGeneracion: codigoGeneracion
-                }, ambiente);
+                    codigoGeneracion: codigoGeneracion,
+                    apiUser: creds.apiUser
+                }, creds.mhAmbiente);
 
                 if (finalConsult.success && finalConsult.processed) {
                     console.log(`[Transmission] ✅ DTE ${codigoGeneracion} confirmado recibido por MH en verificación final.`);
@@ -259,19 +286,20 @@ async function emit(req, res) {
         if (isConnectivityFailure) {
             console.warn(`[AutoContingency] Falla de red con Hacienda detectada (${connectivityMessage}). Activando contingencia automática para empresa ${req.company_id}...`);
 
-            // 1. REGISTRAR PRIMERO EL EVENTO DE CONTINGENCIA ANTES QUE EL DOCUMENTO
+            // 1. REGISTRAR PRIMERO EL EVENTO DE CONTINGENCIA ANTES QUE EL DOCUMENTO (aislado por ambiente)
+            const autoContEnvCond = ambiente === '00' ? ` AND ambiente = '00'` : ` AND (ambiente IS NULL OR ambiente = '01')`;
             const [openPeriods] = await pool.query(
-                'SELECT id FROM dte_contingencies WHERE company_id = ? AND estado = "OPEN" ORDER BY id DESC LIMIT 1',
+                `SELECT id FROM dte_contingencies WHERE company_id = ? AND estado = "OPEN"${autoContEnvCond} ORDER BY id DESC LIMIT 1`,
                 [req.company_id]
             );
             let activeContingencyId = openPeriods.length > 0 ? openPeriods[0].id : null;
             if (!activeContingencyId) {
                 const [insertCont] = await pool.query(
-                    'INSERT INTO dte_contingencies (company_id, branch_id, fecha_inicio, motivo, tipo_contingencia, estado) VALUES (?, ?, DATE_SUB(NOW(), INTERVAL 1 MINUTE), ?, 1, "OPEN")',
-                    [req.company_id, req.branch_id || null, 'No disponibilidad del sistema de Hacienda (activación automática)']
+                    'INSERT INTO dte_contingencies (company_id, branch_id, fecha_inicio, motivo, tipo_contingencia, estado, ambiente) VALUES (?, ?, DATE_SUB(NOW(), INTERVAL 1 MINUTE), ?, 1, "OPEN", ?)',
+                    [req.company_id, req.branch_id || null, 'No disponibilidad del sistema de Hacienda (activación automática)', ambiente]
                 );
                 activeContingencyId = insertCont.insertId;
-                console.log(`[AutoContingency] Período de contingencia #${activeContingencyId} registrado PRIMERO para empresa ${req.company_id}`);
+                console.log(`[AutoContingency] Período de contingencia #${activeContingencyId} (ambiente ${ambiente}) registrado PRIMERO para empresa ${req.company_id}`);
             }
 
             // Actualizar DTE a contingencia (tipoOperacion: 2, tipoModelo: 2)
@@ -282,11 +310,13 @@ async function emit(req, res) {
 
             // Refirmar con tipoOperacion 2
             const reSignResult = await signatureService.signDTE(dte, {
-                certificatePath: company[0].certificate_path,
-                certificateCrtPath: company[0].certificate_crt_path,
-                certificatePassword: certPass,
+                certificatePath: creds.certificatePath,
+                certificateCrtPath: creds.certificateCrtPath,
+                certificatePassword: creds.certificatePassword,
                 nit: company[0].nit,
-                ambiente: ambiente
+                ambiente: creds.mhAmbiente,
+                signerAmbiente: creds.signerAmbiente,
+                preferNativeCrt: creds.preferNativeCrt
             });
             if (reSignResult.success) {
                 jwsString = typeof reSignResult.jws === 'string' ? reSignResult.jws : reSignResult.jws?.body || JSON.stringify(reSignResult.jws);
@@ -380,6 +410,11 @@ async function emit(req, res) {
             ]
         );
 
+        const mhPayload = txResult.data || txResult.error;
+        const responseMessage = dbStatus === 'ACCEPTED'
+            ? 'DTE procesado exitosamente por Hacienda'
+            : (extractHaciendaMessage(mhPayload) || 'Documento rechazado por Ministerio de Hacienda');
+
         res.status(200).json({
             success: dbStatus === 'ACCEPTED',
             venta_id: venta_id || null,
@@ -388,7 +423,8 @@ async function emit(req, res) {
             codigoGeneracion,
             numeroControl,
             estadoHacienda: txResult.status || 'REJECTED',
-            data: txResult.data || txResult.error
+            message: responseMessage,
+            data: mhPayload
         });
 
     } catch (error) {

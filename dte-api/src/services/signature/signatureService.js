@@ -14,27 +14,44 @@ require('dotenv').config();
  * @returns {Promise<Object>}
  */
 async function signDTE(dteJson, options = {}) {
-    const { certificatePath, certificateCrtPath, certificatePassword, nit, ambiente } = options;
+    const {
+        certificatePath,
+        certificateCrtPath,
+        certificatePassword,
+        nit,
+        ambiente,
+        signerAmbiente,
+        preferNativeCrt = false,
+        strictCustomCrt = false
+    } = options;
     const mode = process.env.SIGNATURE_MODE || 'internal';
+    const effectiveSignerEnv = signerAmbiente || ambiente || 'test';
     
-    console.log(`[Signature] Using mode: ${mode}`);
+    console.log(`[Signature] Using mode: ${mode}${preferNativeCrt ? ' (preferNativeCrt)' : ''}, signerEnv: ${effectiveSignerEnv}`);
     
     try {
-        if (mode === 'internal') {
-            const hasCrt = findCrtFile(nit, certificateCrtPath);
+        if (preferNativeCrt && certificateCrtPath) {
+            const hasCrt = findCrtFile(nit, certificateCrtPath, strictCustomCrt);
             if (hasCrt) {
-                return await signWithNativeCrt(dteJson, nit, certificatePassword, certificateCrtPath);
+                return await signWithNativeCrt(dteJson, nit, certificatePassword, hasCrt, strictCustomCrt);
+            }
+        }
+
+        if (mode === 'internal') {
+            const hasCrt = findCrtFile(nit, certificateCrtPath, strictCustomCrt);
+            if (hasCrt) {
+                return await signWithNativeCrt(dteJson, nit, certificatePassword, hasCrt, strictCustomCrt);
             }
             return await signWithInternalSigner(dteJson, certificatePath, certificatePassword);
         } else if (mode === 'external') {
             try {
-                return await signWithExternalSigner(dteJson, nit, certificatePassword, ambiente || 'test');
+                return await signWithExternalSigner(dteJson, nit, certificatePassword, effectiveSignerEnv);
             } catch (externalErr) {
                 console.warn('[Signature] Falló firmador externo:', externalErr.message);
-                const hasCrt = findCrtFile(nit, certificateCrtPath);
+                const hasCrt = findCrtFile(nit, certificateCrtPath, strictCustomCrt);
                 if (hasCrt) {
                     console.log(`[Signature] Ejecutando firma nativa CRT de respaldo para NIT: ${nit}...`);
-                    return await signWithNativeCrt(dteJson, nit, certificatePassword, certificateCrtPath);
+                    return await signWithNativeCrt(dteJson, nit, certificatePassword, hasCrt, strictCustomCrt);
                 }
                 throw externalErr;
             }

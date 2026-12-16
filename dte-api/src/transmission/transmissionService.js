@@ -4,15 +4,26 @@
 
 const axios = require('axios');
 const qs = require('querystring');
-const { getEndpoint } = require('../config/haciendaConfig');
+const crypto = require('crypto');
+const { getEndpoint, getMHAmbiente } = require('../config/haciendaConfig');
 const cache = require('../config/cache');
+
+function buildTokenCacheKey(apiUser, ambiente, apiPassword) {
+    const mhEnv = getMHAmbiente(ambiente);
+    const pwdHash = crypto
+        .createHash('sha256')
+        .update(String(apiPassword || ''))
+        .digest('hex')
+        .slice(0, 10);
+    return `mh:token:${apiUser}:${mhEnv}:${pwdHash}`;
+}
 
 /**
  * Autentica contra la API de Hacienda o devuelve el token en caché si sigue vigente.
  * El token oficial de Hacienda tiene vigencia de 24 horas; se reutiliza durante 23.5 horas.
  */
 async function authenticate(apiUser, apiPassword, ambiente, forceRefresh = false) {
-    const cacheKey = `mh:token:${apiUser}:${ambiente}`;
+    const cacheKey = buildTokenCacheKey(apiUser, ambiente, apiPassword);
 
     if (!forceRefresh) {
         const cachedToken = await cache.get(cacheKey);
@@ -84,9 +95,10 @@ async function invalidateToken(apiUser, ambiente) {
         console.log('[HaciendaAuth] Caché de tokens de Hacienda limpiada globalmente.');
         return;
     }
-    const cacheKey = `mh:token:${apiUser}:${ambiente}`;
-    await cache.del(cacheKey);
-    console.log(`[HaciendaAuth] Token en caché invalidado para ${cacheKey}`);
+    const mhEnv = getMHAmbiente(ambiente);
+    await cache.delByPattern(`mh:token:${apiUser}:${mhEnv}*`);
+    await cache.del(`mh:token:${apiUser}:${ambiente}`);
+    console.log(`[HaciendaAuth] Token en caché invalidado para mh:token:${apiUser}:${mhEnv}*`);
 }
 
 async function transmitDTE(token, signedDte, dteInfo) {

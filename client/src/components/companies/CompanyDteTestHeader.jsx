@@ -1,30 +1,43 @@
-import { Zap, Building2, X, AlertCircle, Sparkles, CheckCircle2 } from 'lucide-react';
+import { Zap, Building2, X, ShieldCheck, Sparkles, CheckCircle2 } from 'lucide-react';
 
-export default function CompanyDteTestHeader({ comp, mandatory, total, isRunning, onClose }) {
+export default function CompanyDteTestHeader({ comp, mandatory, total, isRunning, isProdEnv, onClose }) {
+    const isProduction = Boolean(
+        isProdEnv ?? (comp?.isTestEnv === false || comp?.effectiveAmbiente === '2' || comp?.ambiente === '2')
+    );
+
     return (
         <>
             {/* Header */}
-            <div className="px-6 py-4 border-b border-slate-200 flex items-start justify-between bg-gradient-to-r from-slate-50 to-white">
-                <div>
-                    <div className="flex items-center gap-2">
-                        <h3 className="text-lg font-black text-slate-900 tracking-tight flex items-center gap-2">
-                            <Zap className="text-amber-500 fill-amber-500" size={20} />
+            <div className="px-4 sm:px-6 py-4 border-b border-slate-200 flex items-start justify-between gap-2 bg-gradient-to-r from-slate-50 to-white">
+                <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-base sm:text-lg font-black text-slate-900 tracking-tight flex items-center gap-2">
+                            <Zap className="text-amber-500 fill-amber-500 shrink-0" size={20} />
                             <span>Pruebas de Acreditación DTE — Hacienda</span>
                         </h3>
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border ${
-                            comp?.ambiente === '2' ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                        }`}>
-                            {comp?.ambiente === '2' ? 'Ambiente: Producción' : 'Ambiente: Pruebas (Sandbox)'}
-                        </span>
+                        {isProduction ? (
+                            <>
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border bg-slate-100 text-slate-700 border-slate-200">
+                                    Empresa: Producción (01)
+                                </span>
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border bg-emerald-50 text-emerald-700 border-emerald-200">
+                                    Simulador: Sandbox (00)
+                                </span>
+                            </>
+                        ) : (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border bg-emerald-50 text-emerald-700 border-emerald-200">
+                                Ambiente: Pruebas (Sandbox 00)
+                            </span>
+                        )}
                     </div>
-                    <div className="flex items-center gap-3 text-xs text-slate-500 mt-1 font-medium">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 mt-1 font-medium">
                         <span className="flex items-center gap-1 text-slate-700 font-bold">
-                            <Building2 size={13} className="text-indigo-600" />
+                            <Building2 size={13} className="text-indigo-600 shrink-0" />
                             {comp?.razon_social}
                         </span>
-                        <span>•</span>
+                        <span className="hidden sm:inline">•</span>
                         <span>NIT: <strong className="font-mono text-slate-700">{comp?.nit}</strong></span>
-                        <span>•</span>
+                        <span className="hidden sm:inline">•</span>
                         <span>NRC: <strong className="font-mono text-slate-700">{comp?.nrc}</strong></span>
                     </div>
                 </div>
@@ -32,18 +45,18 @@ export default function CompanyDteTestHeader({ comp, mandatory, total, isRunning
                 <button
                     onClick={onClose}
                     disabled={isRunning}
-                    className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition-colors disabled:opacity-30"
+                    className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition-colors disabled:opacity-30 shrink-0"
                 >
                     <X size={18} />
                 </button>
             </div>
 
-            {/* Production Environment Warning Banner */}
-            {comp?.ambiente === '2' && (
-                <div className="px-6 py-2.5 bg-amber-50 border-b border-amber-200/70 flex items-center gap-2 text-amber-900 text-xs">
-                    <AlertCircle size={15} className="text-amber-600 flex-shrink-0" />
+            {/* Dual-Mode Sandbox Info Banner */}
+            {isProduction && (
+                <div className="px-4 sm:px-6 py-2.5 bg-emerald-50/90 border-b border-emerald-200/80 flex items-start sm:items-center gap-2 text-emerald-900 text-xs">
+                    <ShieldCheck size={16} className="text-emerald-600 flex-shrink-0 mt-0.5 sm:mt-0" />
                     <span>
-                        <strong>Atención:</strong> Esta empresa está configurada en <strong>Producción</strong>. Las pruebas de acreditación deben enviarse al ambiente de Pruebas (código 00 / cat_001 = 1) para que Hacienda incremente su contador oficial.
+                        <strong>Modo Sandbox (00) independiente activo:</strong> Esta empresa opera en <strong>Producción (01)</strong>, pero todas las pruebas de esta ventana se transmiten exclusivamente al ambiente de <strong>Pruebas (00 / apitest)</strong> con correlativos aislados, sin afectar la facturación real.
                     </span>
                 </div>
             )}

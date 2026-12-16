@@ -5,7 +5,8 @@ export default function CompanyDteTestTable({
     tests = [],
     onRunSingle,
     isRunning,
-    runningTestKey
+    runningTestKey,
+    disabled = false
 }) {
     const [quantities, setQuantities] = useState({});
     const [filter, setFilter] = useState('all');
@@ -34,8 +35,8 @@ export default function CompanyDteTestTable({
     return (
         <div className="space-y-3">
             {/* Filter Tabs */}
-            <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-2">
+                <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 p-1 rounded-xl">
                     <button
                         onClick={() => setFilter('all')}
                         className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
@@ -179,14 +180,15 @@ export default function CompanyDteTestTable({
                                                         max={test.pending || 1}
                                                         value={qty}
                                                         onChange={(e) => handleQtyChange(test.key, e.target.value, test.pending)}
-                                                        disabled={isRunning}
+                                                        disabled={isRunning || disabled}
                                                         className="w-12 px-1.5 py-1 text-xs text-center border border-slate-200 rounded-lg outline-hidden focus:ring-1 focus:ring-indigo-500 disabled:opacity-50"
                                                         title="Cantidad a emitir"
                                                     />
                                                 )}
                                                 <button
                                                     onClick={() => onRunSingle(test, qty)}
-                                                    disabled={isRunning}
+                                                    disabled={isRunning || disabled}
+                                                    title={disabled ? 'Cambie la empresa a ambiente de Pruebas (00) para ejecutar pruebas' : undefined}
                                                     className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 active:scale-95 shadow-xs disabled:opacity-50 disabled:pointer-events-none ${
                                                         test.isFinished 
                                                             ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200' 

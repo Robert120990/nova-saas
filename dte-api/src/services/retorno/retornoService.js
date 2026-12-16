@@ -3,6 +3,7 @@ const signatureService = require('../signature/signatureService');
 const { authenticate } = require('../../transmission/transmissionService');
 const axios = require('axios');
 const { getEndpoint } = require('../../config/haciendaConfig');
+const { resolveDteCredentials } = require('../../utils/dteCredentials');
 const { validateDTE } = require('../../validators/schemaValidator');
 const { getSchemaVersion } = require('../../utils/versionMap');
 const { round, getAmountInWords } = require('../../utils/calculations');
@@ -226,7 +227,11 @@ async function emitERET(payload, companyId, user) {
     const branchId = origDte.length > 0 ? origDte[0].branch_id : null;
 
     const [company] = await pool.query(
-        'SELECT nit, api_user, api_password, certificate_path, certificate_crt_path, certificate_password FROM companies WHERE id = ?',
+        `SELECT nit, api_user, api_password, sandbox_use_prod_api_password, api_password_test,
+                certificate_path, certificate_crt_path, certificate_password,
+                sandbox_use_prod_cert_password, certificate_password_test,
+                sandbox_use_prod_crt, certificate_crt_test_path
+         FROM companies WHERE id = ?`,
         [companyId]
     );
 
@@ -234,27 +239,29 @@ async function emitERET(payload, companyId, user) {
         throw new Error('Empresa no encontrada');
     }
 
-    const certPass = password || company[0].certificate_password;
+    const creds = resolveDteCredentials(company[0], eretJson.identificacion.ambiente, password);
     const signatureMode = process.env.SIGNATURE_MODE || 'internal';
 
-    if (signatureMode === 'internal' && !company[0].certificate_path && !company[0].certificate_crt_path) {
+    if (signatureMode === 'internal' && !creds.certificatePath && !creds.certificateCrtPath) {
         throw new Error('Certificado no configurado para la empresa (Modo Interno)');
     }
 
     const signResult = await signatureService.signDTE(eretJson, {
-        certificatePath: company[0].certificate_path,
-        certificateCrtPath: company[0].certificate_crt_path,
-        certificatePassword: certPass,
+        certificatePath: creds.certificatePath,
+        certificateCrtPath: creds.certificateCrtPath,
+        certificatePassword: creds.certificatePassword,
         nit: company[0].nit,
-        ambiente: eretJson.identificacion.ambiente
+        ambiente: creds.mhAmbiente,
+        signerAmbiente: creds.signerAmbiente,
+        preferNativeCrt: creds.preferNativeCrt,
+        strictCustomCrt: creds.strictCustomCrt
     });
 
     if (!signResult.success) {
         throw new Error(`Falla en firma: ${signResult.message}`);
     }
 
-    const effectiveApiUser = (company[0].api_user || '').trim() || String(company[0].nit || '').replace(/\D/g, '');
-    const auth = await authenticate(effectiveApiUser, company[0].api_password, eretJson.identificacion.ambiente);
+    const auth = await authenticate(creds.apiUser, creds.apiPassword, creds.mhAmbiente);
     if (!auth.success) {
         throw new Error(`Error MH Auth: ${auth.message}`);
     }

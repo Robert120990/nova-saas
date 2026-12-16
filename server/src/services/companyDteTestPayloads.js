@@ -67,7 +67,10 @@ async function buildTestPayload(type, company, branch) {
     }
     if (type === '05' || type === '06') {
         const [related] = await pool.query(
-            'SELECT codigo_generacion, tipo_dte, DATE_FORMAT(created_at, "%Y-%m-%d") as fecha FROM dtes WHERE company_id = ? AND tipo_dte = "03" AND status = "ACCEPTED" ORDER BY id DESC LIMIT 1',
+            `SELECT codigo_generacion, tipo_dte, DATE_FORMAT(created_at, "%Y-%m-%d") as fecha
+             FROM dtes
+             WHERE company_id = ? AND tipo_dte = "03" AND status = "ACCEPTED" AND ambiente IN ('00', '1', 'test')
+             ORDER BY id DESC LIMIT 1`,
             [company.id]
         );
         const todaySv = new Date().toLocaleDateString('en-CA', { timeZone: 'America/El_Salvador' });

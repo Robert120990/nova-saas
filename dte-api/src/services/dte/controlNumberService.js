@@ -6,6 +6,7 @@
  */
 
 const pool = require('../../config/db');
+const { getMHAmbiente } = require('../../config/haciendaConfig');
 
 function getEstablecimientoLetter(tipoEstablecimiento, codEstableMH) {
     if (codEstableMH) {
@@ -29,9 +30,10 @@ function getEstablecimientoLetter(tipoEstablecimiento, codEstableMH) {
  * @param {string} codPuntoVentaMH MH-assigned point of sale code (points_of_sale.codigo)
  * @returns {Promise<Object>} Object with numero_control, serie, correlativo and anio
  */
-async function generateControlNumber(tipoDte, companyId, tipoEstablecimiento, codEstableMH, codPuntoVentaMH) {
+async function generateControlNumber(tipoDte, companyId, tipoEstablecimiento, codEstableMH, codPuntoVentaMH, ambiente = '01') {
     const connection = await pool.getConnection();
     const year = new Date().getFullYear();
+    const mhAmbiente = getMHAmbiente(ambiente);
     const letter = getEstablecimientoLetter(tipoEstablecimiento, codEstableMH);
     const estabDigits = (String(codEstableMH || '1').match(/\d+/) || ['1'])[0];
     const estabCode = estabDigits.slice(-3).padStart(3, '0');
@@ -42,25 +44,36 @@ async function generateControlNumber(tipoDte, companyId, tipoEstablecimiento, co
     try {
         await connection.beginTransaction();
 
-        // Correlativo único por empresa, tipo DTE y año (NO por sucursal/POS)
+        // Correlativo único por empresa, tipo DTE, año y ambiente ('00' Pruebas vs '01' Producción)
         const [rows] = await connection.query(
-            'SELECT current_number FROM dte_correlativos WHERE company_id = ? AND tipo_dte = ? AND year = ? FOR UPDATE',
-            [companyId, tipoDte, year]
+            'SELECT current_number FROM dte_correlativos WHERE company_id = ? AND branch_id = 0 AND tipo_dte = ? AND year = ? AND ambiente = ? FOR UPDATE',
+            [companyId, tipoDte, year, mhAmbiente]
         );
 
         let nextCorrelativo;
 
         if (rows.length === 0) {
-            nextCorrelativo = 1;
+            let initialBase = 0;
+            if (mhAmbiente === '00') {
+                // Sembrar desde el máximo correlativo histórico en Pruebas (00) para evitar colisiones (004) en MH Sandbox
+                const [maxRows] = await connection.query(
+                    `SELECT MAX(CAST(SUBSTRING_INDEX(numero_control, '-', -1) AS UNSIGNED)) AS max_corr
+                     FROM dtes
+                     WHERE company_id = ? AND tipo_dte = ? AND ambiente = '00' AND YEAR(created_at) = ?`,
+                    [companyId, tipoDte, year]
+                );
+                initialBase = Number(maxRows[0]?.max_corr || 0);
+            }
+            nextCorrelativo = initialBase + 1;
             await connection.query(
-                'INSERT INTO dte_correlativos (company_id, branch_id, tipo_dte, year, current_number) VALUES (?, ?, ?, ?, ?)',
-                [companyId, 0, tipoDte, year, nextCorrelativo]
+                'INSERT INTO dte_correlativos (company_id, branch_id, tipo_dte, year, ambiente, current_number) VALUES (?, ?, ?, ?, ?, ?)',
+                [companyId, 0, tipoDte, year, mhAmbiente, nextCorrelativo]
             );
         } else {
             nextCorrelativo = rows[0].current_number + 1;
             await connection.query(
-                'UPDATE dte_correlativos SET current_number = ? WHERE company_id = ? AND tipo_dte = ? AND year = ?',
-                [nextCorrelativo, companyId, tipoDte, year]
+                'UPDATE dte_correlativos SET current_number = ? WHERE company_id = ? AND branch_id = 0 AND tipo_dte = ? AND year = ? AND ambiente = ?',
+                [nextCorrelativo, companyId, tipoDte, year, mhAmbiente]
             );
         }
 
@@ -69,7 +82,7 @@ async function generateControlNumber(tipoDte, companyId, tipoEstablecimiento, co
         const correlativoStr = nextCorrelativo.toString().padStart(15, '0');
         const numero_control = `DTE-${tipoDte}-${serie}-${correlativoStr}`;
 
-        console.log(`[SafeControl] Generated: ${numero_control} for Company: ${companyId}, Year: ${year}`);
+        console.log(`[SafeControl] Generated: ${numero_control} for Company: ${companyId}, Year: ${year}, Ambiente: ${mhAmbiente}`);
 
         return {
             numero_control,

@@ -10,6 +10,7 @@ const { validateDTE } = require('../validators/schemaValidator');
 const axios = require('axios');
 const { v4: uuidv4 } = require('uuid');
 const { getEndpoint } = require('../config/haciendaConfig');
+const { resolveDteCredentials } = require('../utils/dteCredentials');
 
 async function invalidateDTE(payload, companyId, user) {
     const {
@@ -219,15 +220,19 @@ async function invalidateDTE(payload, companyId, user) {
         throw new Error(`Validación de esquema de invalidación fallida: ${errorMsgs}`);
     }
 
-    // 3. Firmar la Invalidación
+    // 3. Firmar la Invalidación (usando credenciales del ambiente del DTE: '00' Sandbox o '01' Producción)
+    const creds = resolveDteCredentials(company, dte.ambiente);
     const signResult = await signatureService.signDTE(
         invalidacionJson,
         {
-            certificatePath: company.certificate_path,
-            certificateCrtPath: company.certificate_crt_path,
-            certificatePassword: company.certificate_password,
+            certificatePath: creds.certificatePath,
+            certificateCrtPath: creds.certificateCrtPath,
+            certificatePassword: creds.certificatePassword,
             nit: company.nit,
-            ambiente: dte.ambiente
+            ambiente: creds.mhAmbiente,
+            signerAmbiente: creds.signerAmbiente,
+            preferNativeCrt: creds.preferNativeCrt,
+            strictCustomCrt: creds.strictCustomCrt
         }
     );
 
@@ -236,8 +241,7 @@ async function invalidateDTE(payload, companyId, user) {
     }
 
     // 4. Enviar a Hacienda
-    const effectiveApiUser = (company.api_user || '').trim() || String(company.nit || '').replace(/\D/g, '');
-    const auth = await authenticate(effectiveApiUser, company.api_password, dte.ambiente);
+    const auth = await authenticate(creds.apiUser, creds.apiPassword, creds.mhAmbiente);
     if (!auth.success) {
         throw new Error(`Error de autenticación: ${auth.message}`);
     }

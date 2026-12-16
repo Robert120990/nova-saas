@@ -38,7 +38,29 @@ const emitSingleTest = async (req, res) => {
     }
 };
 
+const updateSandboxConfig = async (req, res) => {
+    try {
+        const { id } = req.params;
+        if (!id) {
+            return res.status(400).json({ success: false, message: 'ID de empresa requerido' });
+        }
+        const data = await companyDteTestService.updateSandboxConfig(id, req.body, req.file);
+        res.json({
+            success: true,
+            message: 'Credenciales de Pruebas (Sandbox) guardadas correctamente',
+            data
+        });
+    } catch (error) {
+        console.error('[CompanyDteTestController.updateSandboxConfig] Error:', error);
+        res.status(400).json({
+            success: false,
+            message: error.message || 'Error al guardar credenciales de Pruebas (Sandbox)'
+        });
+    }
+};
+
 module.exports = {
     getTestSummary,
-    emitSingleTest
+    emitSingleTest,
+    updateSandboxConfig
 };
