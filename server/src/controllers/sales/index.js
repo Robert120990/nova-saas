@@ -6,6 +6,7 @@
 module.exports = {
     ...require('./salesCore.controller'),
     ...require('./salesDte.controller'),
+    ...require('./salesDteBatch.controller'),
     ...require('./salesDteCorrection.controller'),
     ...require('./salesEditDteItems.controller'),
     ...require('./salesContingencyAndRetorno.controller'),

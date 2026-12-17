@@ -25,6 +25,7 @@ const {
 const { formatDeliveryDteJson } = require('../../utils/dteDeliveryHelper');
 const dteRegenerateFiscal = require('../../services/sales/dteRegenerateFiscal.service');
 const { buildDteResultSummary } = require('../../services/sales/dteResultSummary.helper');
+const { loadSaleRegenerateContext, regenerateRejectedSaleInPlace } = require('../../services/sales/dteRegenerateInPlace.service');
 
 
 // --- GESTIÓN, TRANSMISIÓN Y CONSULTA DE DOCUMENTOS TRIBUTARIOS ELECTRÓNICOS (DTE) ---
@@ -170,6 +171,14 @@ const retransmitSaleDTE = async (req, res) => {
                 message: 'DTE retransmitido y aceptado con éxito',
                 data: result.data
             });
+        } else if (result.requiresRegenerate) {
+            return res.status(400).json({
+                success: false,
+                requiresRegenerate: true,
+                message: result.message || (typeof result.error === 'string' ? result.error : 'Este DTE requiere usar "Regenerar DTE".'),
+                error: result.error,
+                details: result.details || null
+            });
         } else {
             // Actualizar el error capturado en la tabla dtes
             await pool.query(
@@ -264,57 +273,73 @@ const regenerateDTE = async (req, res) => {
     try {
         connection = await pool.getConnection();
 
-        const [sales] = await connection.query(
-            `SELECT s.*, c.*, s.id as sale_id, cat.description as actividad_economica,
-                    b.ambiente as branch_ambiente,
-                    cust.nombre as cust_nombre, cust.nit as cust_nit, cust.nrc as cust_nrc, cust.numero_documento as cust_num_doc
-             FROM sales_headers s
-             JOIN companies c ON s.company_id = c.id
-             LEFT JOIN branches b ON s.branch_id = b.id
-             LEFT JOIN customers cust ON s.customer_id = cust.id
-             LEFT JOIN cat_019_actividad_economica cat ON c.codigo_actividad = cat.code
-             WHERE s.id = ? AND s.company_id = ?`,
-            [id, req.company_id]
-        );
-
-        if (sales.length === 0) {
+        const ctx = await loadSaleRegenerateContext(connection, id, req.company_id);
+        if (!ctx) {
             return res.status(404).json({ message: 'Venta no encontrada' });
         }
 
-        const sale = sales[0];
+        const { sale, origItems, origPayments, linkedDocs, codPuntoVentaMH, activeDte, origDteJson } = ctx;
 
         if (!sale.dte_active) {
             return res.status(400).json({ message: 'La empresa no tiene activado el módulo DTE' });
         }
 
-        const [origItems] = await connection.query('SELECT * FROM sales_items WHERE sale_id = ? ORDER BY id ASC', [id]);
-        const [origPayments] = await connection.query('SELECT * FROM sales_payments WHERE sale_id = ?', [id]);
-        const [linkedDocs] = await connection.query('SELECT * FROM sales_linked_documents WHERE sale_id = ?', [id]);
-
-        let codPuntoVentaMH = null;
-        if (sale.pos_id) {
-            const [pos] = await connection.query('SELECT codigo FROM points_of_sale WHERE id = ?', [sale.pos_id]);
-            if (pos.length > 0) codPuntoVentaMH = pos[0].codigo;
-        }
-
-        // Consultar el estado del DTE activo previo
-        const [dteRows] = await connection.query(
-            `SELECT id, codigo_generacion, numero_control, status, sello_recepcion, json_original 
-             FROM dtes 
-             WHERE (venta_id = ? OR (codigo_generacion = ? AND codigo_generacion IS NOT NULL AND codigo_generacion != '')) 
-               AND company_id = ? 
-             ORDER BY id DESC LIMIT 1`,
-            [id, sale.codigo_generacion, req.company_id]
-        );
-        const activeDte = dteRows[0] || null;
         const isAlreadyAccepted = (activeDte?.status === 'ACCEPTED' || Boolean(activeDte?.sello_recepcion) || Boolean(sale.sello_recepcion));
-        let origDteJson = null;
-        try {
-            origDteJson = typeof activeDte?.json_original === 'string'
-                ? JSON.parse(activeDte.json_original)
-                : (activeDte?.json_original || null);
-        } catch {
-            origDteJson = null;
+
+        // =====================================================================
+        // CASO A: DTE NO ACEPTADO PREVIAMENTE -> REGENERAR IN-SITU + EMAIL
+        // =====================================================================
+        if (!isAlreadyAccepted) {
+            connection.release();
+            connection = null;
+
+            const outcome = await regenerateRejectedSaleInPlace({
+                pool,
+                dteService,
+                mailerService,
+                saleId: Number(id),
+                companyId: req.company_id,
+                userId: req.user.id,
+                updateDateTime,
+                useCurrentCustomerState,
+                stripIvaOnExempt,
+                addIvaFromExempt,
+                observaciones,
+                vehicle_plate,
+                transporter_name,
+                apendice,
+                notifyEmail: true,
+                preloadedCtx: ctx
+            });
+
+            if (!outcome.success) {
+                return res.status(400).json({
+                    success: false,
+                    message: outcome.error || 'Error al regenerar DTE',
+                    dteSummary: outcome.dteSummary
+                });
+            }
+
+            const dteInfo = outcome.dteInfo;
+            const dteSummary = outcome.dteSummary;
+            return res.json({
+                success: true,
+                isNewSale: false,
+                recalculatedWithCurrentCustomer: outcome.recalculatedWithCurrentCustomer,
+                emailQueued: outcome.emailQueued,
+                hasEmail: outcome.hasEmail,
+                message: 'DTE regenerado exitosamente',
+                codigoGeneracion: dteInfo.codigo_generacion,
+                numeroControl: dteInfo.numero_control,
+                selloRecepcion: dteInfo.sello_recepcion || null,
+                fhProcesamiento: dteInfo.fh_procesamiento || null,
+                estadoMH: dteSummary.estado_mh,
+                aprobado: dteSummary.aprobado,
+                contingencia: dteSummary.contingencia,
+                observaciones: dteSummary.observaciones,
+                ambiente: outcome.effectiveAmbiente,
+                dteSummary
+            });
         }
         const effectiveVehiclePlate = vehicle_plate !== undefined
             ? (String(vehicle_plate || '').trim().slice(0, 20) || null)
@@ -755,211 +780,8 @@ const regenerateDTE = async (req, res) => {
             });
         }
 
-        // =====================================================================
-        // CASO A: DTE NO ACEPTADO PREVIAMENTE -> REINTENTAR EN LA MISMA VENTA
-        // =====================================================================
-        // Desvincular cualquier DTE previo en 'dtes' para esta venta (se conserva para auditoría con venta_id = NULL)
-        await connection.query(
-            'UPDATE dtes SET venta_id = NULL WHERE venta_id = ? AND company_id = ?',
-            [id, req.company_id]
-        );
-
-        connection.release();
-        connection = null;
-
-        const obsCaseA = userCustomObs !== null
-            ? (userCustomObs || null)
-            : (appliedCurrentFiscalState
-                ? ((sale.observaciones ? `${sale.observaciones} | ` : '') + 'Recalculado con estado fiscal actual del cliente')
-                : (sale.observaciones || null));
-
-        const dtePayload = buildEmitPayload(id, sale.shift_id || null, obsCaseA);
-
-        // Preservar fecha/hora original del DTE si el usuario no solicita actualizarlas
-        if (!updateDateTime && origDteJson) {
-            if (origDteJson?.identificacion?.fecEmi && origDteJson?.identificacion?.horEmi) {
-                dtePayload.identificacionExtra = {
-                    fecEmi: origDteJson.identificacion.fecEmi,
-                    horEmi: origDteJson.identificacion.horEmi
-                };
-            }
-        }
-
-        const effectiveAmbiente = sale.branch_ambiente || sale.ambiente || 'test';
-        const docRelSummaryCaseA = linkedDocs.length > 0 ? {
-            doc_type: linkedDocs[0].doc_type || linkedDocs[0].tipo_documento || null,
-            doc_number: linkedDocs[0].doc_number || linkedDocs[0].numero_documento || null,
-            control_number: null,
-            emission_date: linkedDocs[0].emission_date || linkedDocs[0].fecha_emision || null
-        } : null;
-
-        console.log(`[SalesController] Regenerando DTE in-situ para venta ${id} con ambiente ${effectiveAmbiente}`);
-        const dteResult = await dteService.emitDTE(company, dtePayload, id);
-
-        if (!dteResult.success || dteResult.skip) {
-            const dteSummary = buildDteResultSummary({
-                saleId: id,
-                operation: 'regenerate_in_place',
-                isNewSale: false,
-                tipoDocumento: sale.tipo_documento || sale.dte_type,
-                dteActive: Boolean(sale.dte_active),
-                dteSuccess: false,
-                contingencia: false,
-                dteInfo: {
-                    codigo_generacion: dteResult.codigo_generacion || null,
-                    numero_control: dteResult.numero_control || null,
-                    estado_mh: dteResult.estado_mh || 'RECHAZADO',
-                    codigo_msg: dteResult.codigo_msg || null,
-                    descripcion_msg: dteResult.descripcion_msg || dteResult.error || null,
-                    observaciones: dteResult.observaciones || [],
-                    ambiente: dteResult.ambiente || effectiveAmbiente
-                },
-                dteError: dteResult.error || 'Error al regenerar DTE',
-                ambiente: effectiveAmbiente,
-                clienteNombre: sale.cust_nombre || sale.cliente_nombre || 'Consumidor Final',
-                clienteNit: sale.cust_nit || sale.cust_num_doc || null,
-                clienteNrc: sale.cust_nrc || null,
-                totals: effectiveTotals,
-                documentoRelacionado: docRelSummaryCaseA,
-                recalculatedWithCurrentCustomer: appliedCurrentFiscalState
-            });
-            return res.status(400).json({
-                success: false,
-                message: dteResult.error || 'Error al regenerar DTE',
-                dteSummary
-            });
-        }
-
-        const dteInfo = dteResult.data;
-
-        connection = await pool.getConnection();
-        await connection.beginTransaction();
-
-        // Actualizar montos/ítems/pagos in-situ solo tras emisión DTE exitosa si se aplicó recálculo fiscal
-        if (appliedCurrentFiscalState) {
-            await connection.query(
-                `UPDATE sales_headers
-                 SET total_gravado = ?, total_exento = ?, total_nosujetas = ?, fovial = ?, cotrans = ?,
-                     total_iva = ?, descuento_general = ?, iva_percibido = ?, iva_retenido = ?, total_pagar = ?,
-                     observaciones = ?
-                 WHERE id = ? AND company_id = ?`,
-                [
-                    effectiveTotals.total_gravado,
-                    effectiveTotals.total_exento,
-                    effectiveTotals.total_nosujetas,
-                    effectiveTotals.fovial,
-                    effectiveTotals.cotrans,
-                    effectiveTotals.total_iva,
-                    effectiveTotals.descuento_general,
-                    effectiveTotals.iva_percibido,
-                    effectiveTotals.iva_retenido,
-                    effectiveTotals.total_pagar,
-                    obsCaseA,
-                    id,
-                    req.company_id
-                ]
-            );
-            for (const item of items) {
-                if (!item.id) continue;
-                await connection.query(
-                    `UPDATE sales_items
-                     SET precio_unitario = ?, monto_descuento = ?, venta_gravada = ?, venta_exenta = ?, tributos = ?
-                     WHERE id = ? AND sale_id = ?`,
-                    [
-                        item.precio_unitario,
-                        item.monto_descuento || 0,
-                        item.venta_gravada || 0,
-                        item.venta_exenta || 0,
-                        typeof item.tributos === 'string' ? item.tributos : JSON.stringify(item.tributos || []),
-                        item.id,
-                        id
-                    ]
-                );
-            }
-            for (const pay of payments) {
-                if (!pay.id) continue;
-                await connection.query(
-                    'UPDATE sales_payments SET monto = ? WHERE id = ? AND sale_id = ?',
-                    [pay.monto, pay.id, id]
-                );
-            }
-        }
-
-        // 2. Desvincular cualquier intento anterior y vincular exclusivamente el nuevo DTE a la venta
-        await connection.query(
-            'UPDATE dtes SET venta_id = NULL WHERE venta_id = ? AND codigo_generacion != ? AND company_id = ?',
-            [id, dteInfo.codigo_generacion, req.company_id]
-        );
-        await connection.query(
-            'UPDATE dtes SET venta_id = ? WHERE codigo_generacion = ? AND company_id = ?',
-            [id, dteInfo.codigo_generacion, req.company_id]
-        );
-        const isContingencyA = Boolean(dteResult.contingency || dteInfo.contingency);
-        await connection.query(
-            `UPDATE sales_headers
-             SET codigo_generacion = ?, numero_control = ?, sello_recepcion = ?, fh_procesamiento = ?,
-                 estado = ?, observaciones = ?, vehicle_plate = ?, transporter_name = ?
-             WHERE id = ? AND company_id = ?`,
-            [
-                dteInfo.codigo_generacion,
-                dteInfo.numero_control,
-                dteInfo.sello_recepcion || null,
-                dteInfo.fh_procesamiento || null,
-                isContingencyA ? 'contingencia' : 'emitido',
-                obsCaseA,
-                effectiveVehiclePlate,
-                effectiveTransporterName,
-                id,
-                req.company_id
-            ]
-        );
-
-        // Sincronizar parada de despacho si la venta provino de despacho
-        try {
-            await connection.query(
-                'UPDATE egg_dispatch_stops SET dte_codigo_generacion = ? WHERE sale_id = ?',
-                [dteInfo.codigo_generacion, id]
-            );
-        } catch (_) {}
-
-        await connection.commit();
-        connection.release();
-        connection = null;
-
-        const dteSummary = buildDteResultSummary({
-            saleId: Number(id),
-            operation: 'regenerate_in_place',
-            isNewSale: false,
-            tipoDocumento: sale.tipo_documento || sale.dte_type,
-            dteActive: Boolean(sale.dte_active),
-            dteSuccess: true,
-            contingencia: Boolean(dteResult.contingency || dteInfo.contingency),
-            dteInfo,
-            ambiente: effectiveAmbiente,
-            clienteNombre: sale.cust_nombre || sale.cliente_nombre || 'Consumidor Final',
-            clienteNit: sale.cust_nit || sale.cust_num_doc || null,
-            clienteNrc: sale.cust_nrc || null,
-            totals: effectiveTotals,
-            documentoRelacionado: docRelSummaryCaseA,
-            recalculatedWithCurrentCustomer: appliedCurrentFiscalState
-        });
-
-        res.json({
-            success: true,
-            isNewSale: false,
-            recalculatedWithCurrentCustomer: appliedCurrentFiscalState,
-            message: 'DTE regenerado exitosamente',
-            codigoGeneracion: dteInfo.codigo_generacion,
-            numeroControl: dteInfo.numero_control,
-            selloRecepcion: dteInfo.sello_recepcion || null,
-            fhProcesamiento: dteInfo.fh_procesamiento || null,
-            estadoMH: dteSummary.estado_mh,
-            aprobado: dteSummary.aprobado,
-            contingencia: dteSummary.contingencia,
-            observaciones: dteSummary.observaciones,
-            ambiente: effectiveAmbiente,
-            dteSummary
-        });
+        // CASO A ya fue resuelto arriba vía regenerateRejectedSaleInPlace.
+        return res.status(400).json({ message: 'Estado de DTE inesperado durante regeneración' });
     } catch (error) {
         if (connection) {
             try { await connection.rollback(); } catch (_) {}

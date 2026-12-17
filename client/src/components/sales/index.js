@@ -7,6 +7,7 @@ export { default as EditarClienteDteModal } from './EditarClienteDteModal';
 export { default as SalesIntegrityAuditModal } from './SalesIntegrityAuditModal';
 export { default as ShiftSalesByCategoryModal } from './ShiftSalesByCategoryModal';
 export { default as RegenerateDteModal } from './RegenerateDteModal';
+export { default as BatchRegenerateDteModal } from './BatchRegenerateDteModal';
 export { default as GenerateCreditNoteModal } from './GenerateCreditNoteModal';
 export { default as DteResultSummaryModal } from './DteResultSummaryModal';
 export { default as SaleCreditNoteRelationsCard } from './SaleCreditNoteRelationsCard';

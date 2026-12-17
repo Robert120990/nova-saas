@@ -23,6 +23,7 @@ import {
     EditarClienteDteModal, 
     SalesIntegrityAuditModal,
     RegenerateDteModal,
+    BatchRegenerateDteModal,
     GenerateCreditNoteModal,
     DteResultSummaryModal,
     CorregirDteModal,
@@ -124,6 +125,7 @@ const SalesHistory = () => {
     });
     const [isRetransmitModalOpen, setIsRetransmitModalOpen] = useState(false);
     const [isRegenerateModalOpen, setIsRegenerateModalOpen] = useState(false);
+    const [isBatchRegenerateOpen, setIsBatchRegenerateOpen] = useState(false);
     const [regenerateSale, setRegenerateSale] = useState(null);
     const [isCreditNoteModalOpen, setIsCreditNoteModalOpen] = useState(false);
     const [creditNoteSale, setCreditNoteSale] = useState(null);
@@ -855,7 +857,18 @@ const SalesHistory = () => {
                     <h2 className="text-2xl font-bold text-slate-900 tracking-tight text-Spanish">Historial de Ventas</h2>
                     <p className="text-slate-500 font-medium text-Spanish">Consulta y gestión de documentos emitidos</p>
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+                    {canRegenerateDTE && (
+                        <button
+                            type="button"
+                            onClick={() => setIsBatchRegenerateOpen(true)}
+                            className="flex items-center gap-2 px-4 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold rounded-2xl border border-rose-200/70 shadow-sm hover:shadow transition-all text-xs active:scale-95 cursor-pointer"
+                            title="Regenerar en lote los DTEs rechazados (sin duplicar venta y notificando por correo)"
+                        >
+                            <RefreshCcw size={15} className="text-rose-600" />
+                            <span>Regenerar Rechazadas</span>
+                        </button>
+                    )}
                     <button
                         onClick={() => setIsAuditModalOpen(true)}
                         className="flex items-center gap-2 px-4 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold rounded-2xl border border-emerald-200/70 shadow-sm hover:shadow transition-all text-xs active:scale-95 cursor-pointer"
@@ -1303,6 +1316,14 @@ const SalesHistory = () => {
                 sale={regenerateSale}
                 currentUser={currentUser}
                 onSuccess={handleDteOperationSuccess}
+            />
+
+            {/* Modal de Regeneración en Lote de Rechazadas */}
+            <BatchRegenerateDteModal
+                isOpen={isBatchRegenerateOpen}
+                onClose={() => setIsBatchRegenerateOpen(false)}
+                initialFilters={{ startDate, endDate, tipoDocumento, search: debouncedSearch }}
+                onCompleted={() => queryClient.invalidateQueries({ queryKey: ['sales'] })}
             />
 
             {/* Modal para Generar Nota de Crédito (DTE-05) */}

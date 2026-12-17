@@ -692,8 +692,10 @@ router.get('/sales/audit-integrity', salesController.getSalesIntegrityAudit);
 router.get('/sales/audit-integrity/pdf', salesController.exportSalesIntegrityAuditPDF);
 router.post('/sales/audit-integrity/sync-stamps', salesController.syncUnsyncedDteStamps);
 
-// Corrección Integral de DTE rechazados/pendientes (buscador antes de /sales/:id)
+// Corrección y regeneración masiva de DTE rechazados/pendientes (antes de /sales/:id)
 router.get('/sales/dte-correction/search-docs', salesController.searchRelatedDteDocuments);
+router.get('/sales/batch-regenerate/candidates', checkPermission('regenerate_dte'), salesController.getBatchRegenerateCandidates);
+router.post('/sales/batch-regenerate-dte', checkPermission('regenerate_dte'), salesController.batchRegenerateRejectedDTE);
 
 router.get('/sales/:id', salesController.getSaleById);
 router.get('/sales/:id/dte-diagnosis', salesController.getDteDiagnosis);
