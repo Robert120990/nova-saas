@@ -12,6 +12,8 @@ import { unwrapList } from '../../utils/apiUtils';
  * Modal for batch regenerating rejected/non-accepted DTEs in-place (preserving sales & shifts)
  * and optionally sending customer email notifications.
  */
+const BATCH_CHUNK_SIZE = 5;
+
 const BatchRegenerateDteModal = ({
     isOpen,
     onClose,
@@ -21,8 +23,10 @@ const BatchRegenerateDteModal = ({
     const [selectedIds, setSelectedIds] = useState([]);
     const [updateDateTime, setUpdateDateTime] = useState(true);
     const [notifyEmail, setNotifyEmail] = useState(true);
+    const [useCurrentCustomerState, setUseCurrentCustomerState] = useState(false);
     const [codigoFilter, setCodigoFilter] = useState('');
     const [submitting, setSubmitting] = useState(false);
+    const [progress, setProgress] = useState({ processed: 0, total: 0 });
     const [batchResult, setBatchResult] = useState(null);
 
     const { data: candidates = [], isLoading, refetch } = useQuery({
@@ -49,11 +53,14 @@ const BatchRegenerateDteModal = ({
             setSelectedIds([]);
             setBatchResult(null);
             setSubmitting(false);
+            setProgress({ processed: 0, total: 0 });
             return;
         }
         setBatchResult(null);
         setUpdateDateTime(true);
         setNotifyEmail(true);
+        setUseCurrentCustomerState(false);
+        setProgress({ processed: 0, total: 0 });
     }, [isOpen]);
 
     useEffect(() => {
@@ -87,24 +94,48 @@ const BatchRegenerateDteModal = ({
             return;
         }
         setSubmitting(true);
+        setProgress({ processed: 0, total: selectedIds.length });
+        const acc = {
+            totalRequested: selectedIds.length,
+            acceptedCount: 0,
+            failedCount: 0,
+            skippedCount: 0,
+            emailQueuedCount: 0,
+            noEmailCount: 0,
+            results: []
+        };
         try {
-            const res = await axios.post('/api/sales/batch-regenerate-dte', {
-                sale_ids: selectedIds,
-                updateDateTime,
-                notifyEmail
-            });
-            setBatchResult(res.data);
-            const ok = Number(res.data?.acceptedCount || 0);
-            const fail = Number(res.data?.failedCount || 0);
-            if (ok > 0) {
-                toast.success(`${ok} DTE(s) regenerados y aceptados en Hacienda`);
+            for (let i = 0; i < selectedIds.length; i += BATCH_CHUNK_SIZE) {
+                const chunk = selectedIds.slice(i, i + BATCH_CHUNK_SIZE);
+                const res = await axios.post('/api/sales/batch-regenerate-dte', {
+                    sale_ids: chunk,
+                    updateDateTime,
+                    notifyEmail,
+                    useCurrentCustomerState
+                });
+                const d = res.data || {};
+                acc.acceptedCount += Number(d.acceptedCount || 0);
+                acc.failedCount += Number(d.failedCount || 0);
+                acc.skippedCount += Number(d.skippedCount || 0);
+                acc.emailQueuedCount += Number(d.emailQueuedCount || 0);
+                acc.noEmailCount += Number(d.noEmailCount || 0);
+                if (Array.isArray(d.results)) acc.results.push(...d.results);
+                setProgress({ processed: Math.min(i + chunk.length, selectedIds.length), total: selectedIds.length });
+                setBatchResult({ ...acc });
+            }
+            if (acc.acceptedCount > 0) {
+                toast.success(`${acc.acceptedCount} DTE(s) regenerados y aceptados en Hacienda`);
                 onCompleted?.();
                 refetch();
             }
-            if (fail > 0) {
-                toast.warning(`${fail} DTE(s) continuaron rechazados; revisa el detalle.`);
+            if (acc.failedCount > 0) {
+                toast.warning(`${acc.failedCount} DTE(s) continuaron rechazados; revisa el detalle.`);
             }
         } catch (err) {
+            if (acc.acceptedCount > 0) {
+                onCompleted?.();
+                refetch();
+            }
             toast.error(err.response?.data?.message || 'Error al regenerar DTEs en lote');
         } finally {
             setSubmitting(false);
@@ -163,6 +194,16 @@ const BatchRegenerateDteModal = ({
                                 className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                             />
                             <span>Actualizar fecha y hora a hoy</span>
+                        </label>
+                        <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer select-none" title="Recalcula montos e impuestos usando la configuración fiscal actual del cliente">
+                            <input
+                                type="checkbox"
+                                checked={useCurrentCustomerState}
+                                onChange={(e) => setUseCurrentCustomerState(e.target.checked)}
+                                disabled={submitting}
+                                className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                            />
+                            <span>Usar datos fiscales actuales</span>
                         </label>
                     </div>
                     <button
@@ -306,7 +347,7 @@ const BatchRegenerateDteModal = ({
                             className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-md shadow-indigo-500/20 transition-all disabled:opacity-50"
                         >
                             {submitting ? <Loader2 size={14} className="animate-spin" /> : <RefreshCcw size={14} />}
-                            <span>{submitting ? 'Regenerando lote...' : `Regenerar (${selectedIds.length})`}</span>
+                            <span>{submitting ? `Regenerando (${progress.processed}/${progress.total})...` : `Regenerar (${selectedIds.length})`}</span>
                         </button>
                     </div>
                 </div>

@@ -32,6 +32,7 @@ const getBatchRegenerateCandidates = async (req, res) => {
             tipo_documento = '',
             search = '',
             codigo_msg = '',
+            branch_id = '',
             limit = 100
         } = req.query;
 
@@ -47,6 +48,9 @@ const getBatchRegenerateCandidates = async (req, res) => {
         if (req.user?.branch_id) {
             conditions.push('h.branch_id = ?');
             params.push(req.user.branch_id);
+        } else if (branch_id && branch_id !== 'all') {
+            conditions.push('h.branch_id = ?');
+            params.push(Number(branch_id));
         }
         if (start_date) {
             conditions.push('DATE(h.fecha_emision) >= ?');
@@ -71,7 +75,9 @@ const getBatchRegenerateCandidates = async (req, res) => {
             params.push(term, term, term, term);
         }
         if (codigo_msg) {
-            conditions.push("JSON_UNQUOTE(JSON_EXTRACT(d.respuesta_hacienda, '$.codigoMsg')) = ?");
+            conditions.push(
+                "COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(d.respuesta_hacienda, '$.codigoMsg')), ''), JSON_UNQUOTE(JSON_EXTRACT(d.respuesta_hacienda, '$.respuestaHacienda.codigoMsg'))) = ?"
+            );
             params.push(String(codigo_msg).trim());
         }
 
@@ -109,7 +115,7 @@ const getBatchRegenerateCandidates = async (req, res) => {
         const data = rows.map(r => {
             const { codigoMsg, descripcionMsg } = parseRejectionInfo(r.respuesta_hacienda);
             const cleanEmail = r.customer_email && r.customer_email !== 'null' ? String(r.customer_email).trim() : '';
-            const needsCustomerFix = codigoMsg === '009' || /nit|distrito|municipio|departamento|nrc/i.test(descripcionMsg);
+            const needsCustomerFix = codigoMsg === '009' || codigoMsg === '096' || /\b(nit|distrito|municipio|departamento|nrc)\b/i.test(descripcionMsg);
             return {
                 id: r.id,
                 branch_id: r.branch_id,
@@ -204,7 +210,7 @@ const batchRegenerateRejectedDTE = async (req, res) => {
                 results.push({ saleId, status: 'skipped', message: 'Venta anulada/invalidada' });
                 continue;
             }
-            if (meta.dte_status === 'ACCEPTED' || Boolean(meta.sello_recepcion)) {
+            if (String(meta.dte_status || '').toUpperCase() === 'ACCEPTED' || Boolean(meta.sello_recepcion)) {
                 skippedCount += 1;
                 results.push({ saleId, status: 'skipped', message: 'El DTE ya fue aceptado por Hacienda' });
                 continue;

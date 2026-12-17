@@ -1323,7 +1323,10 @@ const SalesHistory = () => {
                 isOpen={isBatchRegenerateOpen}
                 onClose={() => setIsBatchRegenerateOpen(false)}
                 initialFilters={{ startDate, endDate, tipoDocumento, search: debouncedSearch }}
-                onCompleted={() => queryClient.invalidateQueries({ queryKey: ['sales'] })}
+                onCompleted={() => {
+                    queryClient.invalidateQueries({ queryKey: ['sales-history'] });
+                    queryClient.invalidateQueries({ queryKey: ['sales'] });
+                }}
             />
 
             {/* Modal para Generar Nota de Crédito (DTE-05) */}
