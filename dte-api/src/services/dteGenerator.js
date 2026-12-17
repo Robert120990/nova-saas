@@ -302,21 +302,24 @@ async function generateDTE(payload) {
     const activeContingency = contRows.length > 0 ? contRows[0] : null;
 
     // 2. Generate Identificacion
-    const codigoGeneracion = uuidv4().toUpperCase();
+    const codigoGeneracion = identificacionExtra.codigoGeneracion || uuidv4().toUpperCase();
     const emisorAdic = payload.emisor_adicional || {};
     const codPuntoVentaMH = emisorAdic.codPuntoVentaMH || '001';
     const effectiveTipoEstab = (branch.es_casa_matriz && (!branch.tipo_establecimiento || branch.tipo_establecimiento === '01'))
         ? '02'
         : (branch.tipo_establecimiento || '01');
-    const controlResult = await generateControlNumber(
-        tipoDte,
-        companyId,
-        effectiveTipoEstab,
-        branch.codigo_mh || String(branch.codigo || '1'),
-        codPuntoVentaMH,
-        effectiveAmbiente
-    );
-    const numeroControl = controlResult.numero_control;
+    let numeroControl = identificacionExtra.numeroControl || null;
+    if (!payload.skipControlNumber || !numeroControl) {
+        const controlResult = await generateControlNumber(
+            tipoDte,
+            companyId,
+            effectiveTipoEstab,
+            branch.codigo_mh || String(branch.codigo || '1'),
+            codPuntoVentaMH,
+            effectiveAmbiente
+        );
+        numeroControl = controlResult.numero_control;
+    }
     const now = new Date();
     // Force El Salvador timezone for Hacienda compliance
     const fecEmi = now.toLocaleDateString('en-CA', { timeZone: 'America/El_Salvador' });

@@ -85,7 +85,7 @@ async function buildPayloadFromSale(dteRecord, newReceptor, companyId) {
             tipoGeneracion: genType,
             numeroDocumento: docNum,
             fechaEmision: doc.emission_date instanceof Date
-                ? `${doc.emission_date.getFullYear()}-${String(doc.emission_date.getMonth() + 1).padStart(2, '0')}-${String(doc.emission_date.getDate()).padStart(2, '0')}`
+                ? doc.emission_date.toLocaleDateString('en-CA', { timeZone: 'America/El_Salvador' })
                 : String(doc.emission_date || '').substring(0, 10)
         });
     }
@@ -320,12 +320,41 @@ async function retransmit(req, res) {
         if (rows.length === 0) return res.status(404).json({ success: false, message: 'DTE no encontrado' });
 
         const dteRecord = rows[0];
+        if (dteRecord.status === 'ACCEPTED') {
+            return res.status(400).json({
+                success: false,
+                message: `El DTE ${dteRecord.numero_control} ya fue aceptado por Hacienda y no requiere retransmisión.`
+            });
+        }
+        let parsedPrevResp = dteRecord.respuesta_hacienda;
+        if (typeof parsedPrevResp === 'string') {
+            try { parsedPrevResp = JSON.parse(parsedPrevResp); } catch { parsedPrevResp = null; }
+        }
+        const prevMsg = `${parsedPrevResp?.codigoMsg || ''} ${parsedPrevResp?.descripcionMsg || ''}`.toUpperCase();
+        if (
+            dteRecord.status === 'REJECTED' &&
+            !dteRecord.sello_recepcion &&
+            (prevMsg.includes('YA EXISTE UN REGISTRO') || String(parsedPrevResp?.codigoMsg || '') === '004') &&
+            prevMsg.includes('NUMEROCONTROL')
+        ) {
+            return res.status(400).json({
+                success: false,
+                requiresRegenerate: true,
+                message: `El número de control ${dteRecord.numero_control} ya existe en Hacienda (código 004). Use "Regenerar DTE" para emitir esta venta con un correlativo nuevo sin duplicar el cobro.`
+            });
+        }
         let dteJson;
 
-        // 2. Regenerar DTE desde los datos originales de la venta si existe venta_id
+        // 2. Regenerar DTE desde los datos originales de la venta si existe venta_id (sin consumir nuevo correlativo)
         if (dteRecord.venta_id) {
             console.log(`[Retransmit] Regenerando DTE desde venta ${dteRecord.venta_id}...`);
             const payload = await buildPayloadFromSale(dteRecord, newReceptor, req.company_id);
+            payload.skipControlNumber = true;
+            payload.identificacionExtra = {
+                ...(payload.identificacionExtra || {}),
+                codigoGeneracion: dteRecord.codigo_generacion,
+                numeroControl: dteRecord.numero_control
+            };
             dteJson = await dteGenerator.generateDTE(payload);
             // Preservar datos de identificación originales (Hacienda espera los mismos)
             dteJson.identificacion.codigoGeneracion = dteRecord.codigo_generacion;

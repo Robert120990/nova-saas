@@ -472,7 +472,7 @@ const createColdroomBilling = async (req, res) => {
                 // Si dte-api no está levantado localmente, registrar en dtes como PENDING / PRE_FACTURA
                 const year = now.getFullYear();
                 const [corrRows] = await connection.query(
-                    "SELECT current_number FROM dte_correlativos WHERE company_id = ? AND tipo_dte = ? AND year = ? AND ambiente = '01' LIMIT 1",
+                    "SELECT current_number FROM dte_correlativos WHERE company_id = ? AND branch_id = 0 AND tipo_dte = ? AND year = ? AND ambiente = '01' ORDER BY current_number DESC LIMIT 1",
                     [companyId, tipoDte, year]
                 );
                 const previewCorr = (Number(corrRows[0]?.current_number || 0) + 1).toString().padStart(15, '0');
@@ -503,7 +503,7 @@ const createColdroomBilling = async (req, res) => {
             // Modo Pre-Factura / Borrador en SIPE (sin consumir correlativo oficial definitivo hasta firma)
             const year = now.getFullYear();
             const [corrRows] = await connection.query(
-                "SELECT current_number FROM dte_correlativos WHERE company_id = ? AND tipo_dte = ? AND year = ? AND ambiente = '01' LIMIT 1",
+                "SELECT current_number FROM dte_correlativos WHERE company_id = ? AND branch_id = 0 AND tipo_dte = ? AND year = ? AND ambiente = '01' ORDER BY current_number DESC LIMIT 1",
                 [companyId, tipoDte, year]
             );
             const previewCorr = (Number(corrRows[0]?.current_number || 0) + 1).toString().padStart(15, '0');

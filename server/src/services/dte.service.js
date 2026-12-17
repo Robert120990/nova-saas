@@ -322,6 +322,8 @@ class DteService {
                         : (result.message || result.data || 'Error en retransmisión DTE');
                 return {
                     success: false,
+                    requiresRegenerate: Boolean(result.requiresRegenerate),
+                    message: result.message || null,
                     error: normalizedError,
                     details: result.details || null
                 };

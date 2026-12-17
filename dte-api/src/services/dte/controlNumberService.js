@@ -32,7 +32,7 @@ function getEstablecimientoLetter(tipoEstablecimiento, codEstableMH) {
  */
 async function generateControlNumber(tipoDte, companyId, tipoEstablecimiento, codEstableMH, codPuntoVentaMH, ambiente = '01') {
     const connection = await pool.getConnection();
-    const year = new Date().getFullYear();
+    const year = Number(new Date().toLocaleDateString('en-CA', { timeZone: 'America/El_Salvador' }).slice(0, 4)) || new Date().getFullYear();
     const mhAmbiente = getMHAmbiente(ambiente);
     const letter = getEstablecimientoLetter(tipoEstablecimiento, codEstableMH);
     const estabDigits = (String(codEstableMH || '1').match(/\d+/) || ['1'])[0];
@@ -53,22 +53,42 @@ async function generateControlNumber(tipoDte, companyId, tipoEstablecimiento, co
         let nextCorrelativo;
 
         if (rows.length === 0) {
-            let initialBase = 0;
-            if (mhAmbiente === '00') {
-                // Sembrar desde el máximo correlativo histórico en Pruebas (00) para evitar colisiones (004) en MH Sandbox
-                const [maxRows] = await connection.query(
-                    `SELECT MAX(CAST(SUBSTRING_INDEX(numero_control, '-', -1) AS UNSIGNED)) AS max_corr
-                     FROM dtes
-                     WHERE company_id = ? AND tipo_dte = ? AND ambiente = '00' AND YEAR(created_at) = ?`,
-                    [companyId, tipoDte, year]
-                );
-                initialBase = Number(maxRows[0]?.max_corr || 0);
-            }
-            nextCorrelativo = initialBase + 1;
-            await connection.query(
-                'INSERT INTO dte_correlativos (company_id, branch_id, tipo_dte, year, ambiente, current_number) VALUES (?, ?, ?, ?, ?, ?)',
-                [companyId, 0, tipoDte, year, mhAmbiente, nextCorrelativo]
+            // Sembrar siempre desde el máximo entre filas heredadas (cualquier branch_id) y dtes emitidos
+            // en ese mismo ambiente ('00' Pruebas o '01' Producción) para evitar colisiones (código 004 MH).
+            const [legacyRows] = await connection.query(
+                `SELECT COALESCE(MAX(current_number), 0) AS max_legacy
+                 FROM dte_correlativos
+                 WHERE company_id = ? AND tipo_dte = ? AND year = ? AND ambiente = ?`,
+                [companyId, tipoDte, year, mhAmbiente]
             );
+            const [maxRows] = await connection.query(
+                `SELECT COALESCE(MAX(CAST(SUBSTRING_INDEX(numero_control, '-', -1) AS UNSIGNED)), 0) AS max_corr
+                 FROM dtes
+                 WHERE company_id = ? AND tipo_dte = ? AND ambiente = ? AND YEAR(created_at) = ? AND numero_control LIKE 'DTE-%'`,
+                [companyId, tipoDte, mhAmbiente, year]
+            );
+            const initialBase = Math.max(
+                Number(legacyRows[0]?.max_legacy || 0),
+                Number(maxRows[0]?.max_corr || 0)
+            );
+            nextCorrelativo = initialBase + 1;
+            try {
+                await connection.query(
+                    'INSERT INTO dte_correlativos (company_id, branch_id, tipo_dte, year, ambiente, current_number) VALUES (?, ?, ?, ?, ?, ?)',
+                    [companyId, 0, tipoDte, year, mhAmbiente, nextCorrelativo]
+                );
+            } catch (dupErr) {
+                if (dupErr?.code !== 'ER_DUP_ENTRY') throw dupErr;
+                const [retryRows] = await connection.query(
+                    'SELECT current_number FROM dte_correlativos WHERE company_id = ? AND branch_id = 0 AND tipo_dte = ? AND year = ? AND ambiente = ? FOR UPDATE',
+                    [companyId, tipoDte, year, mhAmbiente]
+                );
+                nextCorrelativo = Number(retryRows[0]?.current_number || initialBase) + 1;
+                await connection.query(
+                    'UPDATE dte_correlativos SET current_number = ? WHERE company_id = ? AND branch_id = 0 AND tipo_dte = ? AND year = ? AND ambiente = ?',
+                    [nextCorrelativo, companyId, tipoDte, year, mhAmbiente]
+                );
+            }
         } else {
             nextCorrelativo = rows[0].current_number + 1;
             await connection.query(
