@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { printTicket } from '../utils/qzPrint';
@@ -60,6 +60,8 @@ const CashClosing = () => {
     const [isClosingModalOpen, setIsClosingModalOpen] = useState(false);
     const [isRefreshingSummary, setIsRefreshingSummary] = useState(false);
     const [actualCash, setActualCash] = useState('');
+    const [actualCashError, setActualCashError] = useState(false);
+    const actualCashInputRef = useRef(null);
     const [arqueoOpeningBalance, setArqueoOpeningBalance] = useState('');
     const [closingBalance, setClosingBalance] = useState('');
     const [shiftSummary, setShiftSummary] = useState(null);
@@ -210,7 +212,7 @@ const CashClosing = () => {
     const openShiftMutation = useMutation({
         mutationFn: async (data) => (await axios.post('/api/shifts/open', data)).data,
         onSuccess: () => {
-            queryClient.invalidateQueries(['shifts']);
+            queryClient.invalidateQueries({ queryKey: ['shifts'] });
             setIsOpeningModalOpen(false);
             setSelectedSellers([]);
             setSelectedResponsibleId('');
@@ -222,7 +224,7 @@ const CashClosing = () => {
     const closeShiftMutation = useMutation({
         mutationFn: async ({ id, actualCash, openingBalance, closingBalance, expenses, incomes, remesas, puntos, tarjetas }) => (await axios.post(`/api/shifts/${id}/close`, { actual_cash: actualCash, opening_balance: openingBalance, closing_balance: closingBalance, expenses, incomes, remesas, puntos, tarjetas })).data,
         onSuccess: (data) => {
-            queryClient.invalidateQueries(['shifts']);
+            queryClient.invalidateQueries({ queryKey: ['shifts'] });
             setShiftSummary(data.summary);
             setIsClosingModalOpen(false);
             setIsSummaryModalOpen(true);
@@ -239,7 +241,7 @@ const CashClosing = () => {
     const arqueoMutation = useMutation({
         mutationFn: async ({ id, actualCash, openingBalance, closingBalance, expenses, incomes, remesas, puntos, tarjetas }) => (await axios.post(`/api/shifts/${id}/arqueo`, { actual_cash: actualCash, opening_balance: openingBalance, closing_balance: closingBalance, expenses, incomes, remesas, puntos, tarjetas })).data,
         onSuccess: () => {
-            queryClient.invalidateQueries(['shifts']);
+            queryClient.invalidateQueries({ queryKey: ['shifts'] });
             setIsClosingModalOpen(false);
             setExpenses([{ description: '', amount: '' }]); // Reset
             setIncomes([{ description: '', amount: '', payment_method: '01' }]); // Reset
@@ -254,7 +256,7 @@ const CashClosing = () => {
     const updateSellersMutation = useMutation({
         mutationFn: async ({ id, seller_ids }) => (await axios.put(`/api/shifts/${id}/sellers`, { seller_ids })).data,
         onSuccess: () => {
-            queryClient.invalidateQueries(['shifts']);
+            queryClient.invalidateQueries({ queryKey: ['shifts'] });
             setIsEditSellersModalOpen(false);
             setEditingShiftSellers(null);
             setShiftSellersList([]);
@@ -265,6 +267,7 @@ const CashClosing = () => {
 
     const loadSummary = async (shiftId) => {
         if (!shiftId) return;
+        setActualCashError(false);
         try {
             const { data } = await axios.get(`/api/shifts/${shiftId}/summary`);
             setShiftSummary(data);
@@ -396,6 +399,65 @@ const CashClosing = () => {
         : 0;
     const hasActualCashInput = actualCash !== '' && actualCash !== null && actualCash !== undefined;
     const differencePreview = hasActualCashInput ? Number((parseFloat(actualCash) - expectedCashPreview).toFixed(2)) : 0;
+    const hasBreakdownEntries = (parseFloat(closingBalance) || 0) > 0
+        || totalExpensesPreview > 0
+        || totalRemesasPreview > 0
+        || totalPuntosPreview > 0
+        || totalTarjetasPreview > 0;
+    const canAutoZeroActualCash = expectedCashPreview <= 0.01 && (hasBreakdownEntries || Math.abs(expectedCashPreview) <= 0.01);
+
+    const handleSaveArqueo = async () => {
+        let effectiveActualCash = actualCash;
+        if (hasActualCashInput) {
+            const parsed = parseFloat(actualCash);
+            if (Number.isNaN(parsed) || parsed < 0) {
+                setActualCashError(true);
+                toast.error('Ingresa un monto válido (0 o mayor) en Efectivo Contado (Físico)');
+                actualCashInputRef.current?.focus();
+                return;
+            }
+        } else if (canAutoZeroActualCash) {
+            effectiveActualCash = '0';
+        } else {
+            setActualCashError(true);
+            toast.warning('Ingresa el Efectivo Contado (Físico) o usa "Sin efectivo (0)" / "= Esperado" para guardar el arqueo.');
+            actualCashInputRef.current?.focus();
+            return;
+        }
+
+        const numericActual = parseFloat(effectiveActualCash) || 0;
+        const projectedDiff = Number((numericActual - expectedCashPreview).toFixed(2));
+        if (
+            (totalRemesasPreview > 0 || totalTarjetasPreview > 0 || totalExpensesPreview > 0 || totalPuntosPreview > 0) &&
+            expectedCashPreview <= 1 &&
+            numericActual >= 20 &&
+            projectedDiff >= Math.max(20, (totalRemesasPreview + totalTarjetasPreview) * 0.5)
+        ) {
+            const okDoubleCheck = await confirm({
+                title: 'Posible doble conteo de efectivo',
+                message: `Ya descontaste remesas/tarjetas/gastos y el Efectivo Físico Esperado en caja es $${expectedCashPreview.toFixed(2)}. Si guardas $${numericActual.toFixed(2)} como efectivo físico restante, quedará un sobrante de +$${projectedDiff.toFixed(2)}. ¿Deseas guardar así de todas formas?`,
+                confirmLabel: 'Sí, guardar así',
+                variant: 'warning',
+            });
+            if (!okDoubleCheck) {
+                actualCashInputRef.current?.focus();
+                return;
+            }
+        }
+
+        setActualCashError(false);
+        arqueoMutation.mutate({
+            id: shiftSummary?.id || selectedShiftId || activeShifts[0]?.id,
+            actualCash: effectiveActualCash,
+            openingBalance: parseFloat(arqueoOpeningBalance) || 0,
+            closingBalance: parseFloat(closingBalance) || 0,
+            expenses: expenses.filter(e => parseFloat(e.amount) > 0),
+            incomes: incomes.filter(i => parseFloat(i.amount) > 0),
+            remesas: remesas.filter(r => parseFloat(r.amount) > 0),
+            puntos: puntos.filter(p => parseFloat(p.amount) > 0),
+            tarjetas: tarjetas.filter(t => parseFloat(t.amount) > 0)
+        });
+    };
 
     return (
         <div className="max-w-7xl mx-auto p-4 md:p-8 space-y-8 animate-in fade-in duration-700">
@@ -600,24 +662,29 @@ const CashClosing = () => {
                         <table className="w-full">
                             <thead>
                                 <tr className="bg-slate-50/50 border-b border-slate-100">
-                                    <th className="px-2 py-3 text-left text-[10px] font-black uppercase text-slate-400 tracking-widest min-w-[160px]">Inicio / Fin</th>
+                                    <th className="px-2 py-3 text-left text-[10px] font-black uppercase text-slate-400 tracking-widest min-w-[125px]">Inicio / Fin</th>
                                     <th className="px-2 py-3 text-center text-[10px] font-black uppercase text-slate-400 tracking-widest">Turno</th>
-                                    <th className="px-2 py-3 text-left text-[10px] font-black uppercase text-slate-400 tracking-widest min-w-[200px]">Responsable</th>
-                                    <th className="px-2 py-3 text-left text-[10px] font-black uppercase text-slate-400 tracking-widest min-w-[160px]">POS</th>
+                                    <th className="px-2 py-3 text-left text-[10px] font-black uppercase text-slate-400 tracking-widest min-w-[140px]">Responsable</th>
+                                    <th className="px-2 py-3 text-left text-[10px] font-black uppercase text-slate-400 tracking-widest min-w-[105px]">POS</th>
                                     <th className="px-2 py-3 text-right text-[10px] font-black uppercase text-slate-400 tracking-widest">Ventas</th>
                                     <th className="px-2 py-3 text-right text-[10px] font-black uppercase text-slate-400 tracking-widest">Esperado</th>
                                     <th className="px-2 py-3 text-right text-[10px] font-black uppercase text-slate-400 tracking-widest">Contado</th>
                                     <th className="px-2 py-3 text-right text-[10px] font-black uppercase text-slate-400 tracking-widest">Diferencia</th>
                                     <th className="px-2 py-3 text-center text-[10px] font-black uppercase text-slate-400 tracking-widest">Arqueo</th>
-                                    <th className="px-2 py-3 text-center text-[10px] font-black uppercase text-slate-400 tracking-widest">Acciones</th>
+                                    <th className="px-2 py-3 text-center text-[10px] font-black uppercase text-slate-400 tracking-widest sticky right-0 bg-slate-50/95">Acciones</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100">
                                 {shiftsHistory.length > 0 ? shiftsHistory.map((shift) => (
                                     <tr key={shift.id} className="hover:bg-slate-50 transition-colors group">
-                                        <td className="px-2 py-3 min-w-[160px]">
-                                            <div className="flex flex-col">
-                                                <span className="text-xs font-black text-slate-900">{formatDate(shift.start_time)}</span>
+                                        <td className="px-2 py-3 min-w-[125px]">
+                                            <div className="flex flex-col gap-0.5">
+                                                <div className="flex items-center gap-1.5">
+                                                    <span className="text-xs font-black text-slate-900">{formatDate(shift.start_time)}</span>
+                                                    <span className={`px-1.5 py-0.5 rounded text-[8px] font-black uppercase ${shift.status === 'closed' ? 'bg-slate-100 text-slate-500' : 'bg-emerald-50 text-emerald-600'}`}>
+                                                        {shift.status === 'closed' ? 'Finalizado' : 'Abierto'}
+                                                    </span>
+                                                </div>
                                                 <span className="text-[9px] font-bold text-slate-400 tabular-nums">
                                                     {formatTime(shift.start_time)} - {shift.end_time ? formatTime(shift.end_time) : 'Abierto'}
                                                 </span>
@@ -626,7 +693,7 @@ const CashClosing = () => {
                                         <td className="px-2 py-3 text-center">
                                             <span className="text-[11px] font-black text-indigo-600">#{shift.shift_number || '-'}</span>
                                         </td>
-                                        <td className="px-2 py-3 min-w-[200px]">
+                                        <td className="px-2 py-3 min-w-[140px]">
                                             <div className="flex items-center gap-2">
                                                 <div className="w-6 h-6 bg-indigo-50 rounded-full flex items-center justify-center text-indigo-600 text-[9px] font-black">
                                                     {shift.seller_name?.charAt(0)}
@@ -634,7 +701,7 @@ const CashClosing = () => {
                                                 <span className="text-xs font-bold text-slate-700 whitespace-nowrap">{shift.seller_name}</span>
                                             </div>
                                         </td>
-                                        <td className="px-2 py-3 min-w-[160px]">
+                                        <td className="px-2 py-3 min-w-[105px]">
                                             <span className="text-[11px] font-black text-slate-500 uppercase tracking-wider">{shift.pos_name}</span>
                                         </td>
                                         <td className="px-2 py-3 text-right tabular-nums">
@@ -668,11 +735,20 @@ const CashClosing = () => {
                                         <td className="px-2 py-3 text-center">
                                             {shift.arqueado ? (
                                                 <span className="inline-flex items-center gap-1 px-2 py-1 bg-emerald-100 text-emerald-700 font-bold text-[9px] rounded-lg"><CheckCircle2 size={10} /> Realizado</span>
+                                            ) : canProcessShiftsArqueo ? (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => { setSelectedShiftId(shift.id); loadSummary(shift.id); }}
+                                                    title={shift.status === 'closed' ? 'Turno finalizado — clic para realizar arqueo' : 'Turno abierto — clic para realizar arqueo'}
+                                                    className="inline-flex items-center gap-1 px-2 py-1 bg-amber-100 hover:bg-amber-200/80 text-amber-700 font-bold text-[9px] rounded-lg cursor-pointer transition-colors"
+                                                >
+                                                    <Clock size={10} /> Arqueo Pendiente
+                                                </button>
                                             ) : (
                                                 <span className="inline-flex items-center gap-1 px-2 py-1 bg-amber-100 text-amber-700 font-bold text-[9px] rounded-lg"><Clock size={10} /> Pendiente</span>
                                             )}
                                         </td>
-                                        <td className="px-2 py-3 text-center">
+                                        <td className="px-2 py-3 text-center sticky right-0 bg-white group-hover:bg-slate-50 shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]">
                                             <div className="flex items-center justify-center gap-1">
                                                 {canProcessShiftsArqueo && (
                                                     <button 
@@ -1245,16 +1321,45 @@ const CashClosing = () => {
 
                                 {/* Entrada de Efectivo Contado */}
                                 <div>
-                                    <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest block mb-2 px-1">Efectivo Contado (Físico)</label>
+                                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2 px-1">
+                                        <div>
+                                            <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest block">Efectivo Físico Restante en Caja</label>
+                                            <span className="text-[9px] font-medium text-slate-400">Solo efectivo que queda en caja después de remesas, tarjetas, puntos, gastos y fondo final</span>
+                                        </div>
+                                        <div className="flex items-center gap-1.5">
+                                            <button
+                                                type="button"
+                                                onClick={() => { setActualCash('0'); setActualCashError(false); }}
+                                                className="text-[9px] font-black uppercase tracking-tight text-slate-600 hover:text-slate-800 bg-slate-100 hover:bg-slate-200 px-2 py-0.5 rounded-md transition-colors"
+                                            >
+                                                Sin efectivo (0)
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => { setActualCash(Math.max(0, expectedCashPreview).toFixed(2)); setActualCashError(false); }}
+                                                className="text-[9px] font-black uppercase tracking-tight text-indigo-600 hover:text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-2 py-0.5 rounded-md transition-colors"
+                                            >
+                                                = Esperado
+                                            </button>
+                                        </div>
+                                    </div>
                                     <div className="relative">
                                         <span className="absolute left-4 top-1/2 -translate-y-1/2 text-2xl font-black text-slate-300">$</span>
                                         <MoneyInput 
+                                            ref={actualCashInputRef}
                                             value={actualCash}
-                                            onChange={(e) => setActualCash(e.target.value)}
-                                            className="w-full pl-12 pr-4 py-6 bg-slate-50 border border-slate-100 rounded-3xl text-4xl font-black outline-none focus:ring-8 focus:ring-emerald-500/5 focus:border-emerald-400 transition-all tabular-nums"
+                                            onChange={(e) => { setActualCash(e.target.value); setActualCashError(false); }}
+                                            className={`w-full pl-12 pr-4 py-6 bg-slate-50 border rounded-3xl text-4xl font-black outline-none transition-all tabular-nums ${actualCashError ? 'border-amber-400 ring-4 ring-amber-500/10' : 'border-slate-100 focus:ring-8 focus:ring-emerald-500/5 focus:border-emerald-400'}`}
                                             placeholder="0.00"
                                         />
                                     </div>
+                                    {!hasActualCashInput && (
+                                        <p className="mt-1.5 px-1 text-[10px] font-semibold text-amber-600">
+                                            {canAutoZeroActualCash
+                                                ? 'El efectivo esperado ya es 0 o menor; puedes guardar directamente (se registrará 0 en efectivo físico) o digitar un monto.'
+                                                : 'Digita el efectivo físico contado en caja o usa «Sin efectivo (0)» / «= Esperado».'}
+                                        </p>
+                                    )}
                                     
                                     {hasActualCashInput && (
                                         <div className={`mt-4 p-4 rounded-2xl flex justify-between items-center ${differencePreview >= 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>
@@ -1267,20 +1372,9 @@ const CashClosing = () => {
                                 </div>
 
                                 <button 
-                                onClick={() => {
-                                        arqueoMutation.mutate({ 
-                                            id: shiftSummary?.id || selectedShiftId || activeShifts[0]?.id, 
-                                            actualCash,
-                                            openingBalance: parseFloat(arqueoOpeningBalance) || 0,
-                                            closingBalance: parseFloat(closingBalance) || 0,
-                                            expenses: expenses.filter(e => parseFloat(e.amount) > 0),
-                                            incomes: incomes.filter(i => parseFloat(i.amount) > 0),
-                                            remesas: remesas.filter(r => parseFloat(r.amount) > 0),
-                                            puntos: puntos.filter(p => parseFloat(p.amount) > 0),
-                                            tarjetas: tarjetas.filter(t => parseFloat(t.amount) > 0)
-                                        });
-                                    }}
-                                    disabled={!hasActualCashInput || arqueoMutation.isPending}
+                                    type="button"
+                                    onClick={handleSaveArqueo}
+                                    disabled={arqueoMutation.isPending}
                                     className="w-full bg-slate-900 hover:bg-black text-white py-6 rounded-3xl font-black uppercase text-xs tracking-[0.2em] shadow-xl disabled:opacity-30 transition-all flex items-center justify-center gap-3"
                                 >
                                     {arqueoMutation.isPending ? 'Guardando...' : 'Guardar Arqueo'}

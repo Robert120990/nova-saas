@@ -2048,6 +2048,13 @@ const SalesTerminal = () => {
                 saleIdempotencyKeyRef.current = null;
             }
             const data = error.response?.data;
+            if (data?.code === 'SHIFT_CLOSED') {
+                setCurrentShift(null);
+                setSellerSession(null);
+                setSellerId('');
+                try { sessionStorage.removeItem(SELLER_KEY); } catch {}
+                setIsAuthModalOpen(true);
+            }
             const baseMsg = data?.error || data?.message || error.message;
             const details = data?.details;
             let fullMsg = baseMsg;

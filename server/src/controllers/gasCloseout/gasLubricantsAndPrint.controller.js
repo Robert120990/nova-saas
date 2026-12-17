@@ -23,6 +23,7 @@ const {
     recalcularLubricantesPosteriores,
     logDeleteRow
 } = require('./gasCloseoutUtils');
+const { recalculateShiftTotals } = require('../../services/shiftRecalc.service');
 
 
 // --- LECTURAS Y CONTROL DE LUBRICANTES ---
@@ -816,6 +817,14 @@ exports.generarComplementaria = async (req, res) => {
 
         const exitosos = resultados.filter(r => r.success).length;
         const fallidos = resultados.filter(r => !r.success).length;
+
+        if (exitosos > 0) {
+            try {
+                await recalculateShiftTotals(pool, posShift[0].id);
+            } catch (recalcErr) {
+                console.warn('[GenerarComplementaria] Error recalculating shift totals:', recalcErr.message);
+            }
+        }
 
         if (resultados.length === 0) {
             return res.status(400).json({ message: 'No se generó ninguna complementaria' });

@@ -32,6 +32,7 @@ const {
     unlinkSaleFromGasCreditos
 } = require('../../services/gasCloseout/gasCreditoSaleLink.service');
 const { buildDteResultSummary } = require('../../services/sales/dteResultSummary.helper');
+const { recalculateShiftTotals, recalculateMultipleShifts } = require('../../services/shiftRecalc.service');
 const {
     createWriteOffInTransaction,
     revertWriteOffsForSale,
@@ -504,6 +505,26 @@ const createSale = async (req, res) => {
         if (!itemValidation.valid) {
             await connection.rollback();
             return res.status(400).json({ message: itemValidation.message, success: false });
+        }
+
+        // 0h. Validar que el turno POS enviado exista y siga abierto antes de registrar la venta
+        if (header.shift_id) {
+            const [shiftRows] = await connection.query(
+                'SELECT id, status, shift_number FROM pos_shifts WHERE id = ? AND company_id = ? LIMIT 1',
+                [header.shift_id, req.company_id]
+            );
+            if (shiftRows.length === 0) {
+                await connection.rollback();
+                return res.status(400).json({ message: 'El turno seleccionado no existe', success: false });
+            }
+            if (shiftRows[0].status !== 'open') {
+                await connection.rollback();
+                return res.status(409).json({
+                    success: false,
+                    code: 'SHIFT_CLOSED',
+                    message: `El turno #${shiftRows[0].shift_number || shiftRows[0].id} ya fue finalizado. Inicie sesión en el turno activo antes de facturar.`
+                });
+            }
         }
 
         // 1. Insertar Cabecera de Venta (sin DTE aún)
@@ -1478,6 +1499,15 @@ const voidSale = async (req, res) => {
             console.warn('[VoidSale] Error unlinking gas closeout creditos:', unlinkErr.message);
         }
 
+        // Sincronizar ventas y efectivo esperado del turno afectado tras la anulación
+        if (sale.shift_id) {
+            try {
+                await recalculateShiftTotals(pool, sale.shift_id);
+            } catch (recalcErr) {
+                console.warn('[VoidSale] Error recalculating shift totals:', recalcErr.message);
+            }
+        }
+
         // 5. Restaurar Stock e Inventario (en su propia transacción)
         //    Si falla, el estado ya quedó como "anulado" y el usuario puede corregir stock manualmente
         connection = await pool.getConnection();
@@ -1697,6 +1727,13 @@ const changeSalesShift = async (req, res) => {
             'UPDATE sales_headers SET shift_id = ?, pos_id = COALESCE(?, pos_id) WHERE id IN (?) AND company_id = ?',
             [shift_id, targetShift.pos_id, ids, req.company_id]
         );
+
+        const affectedShiftIds = [...new Set([...sales.map(s => s.shift_id), Number(shift_id)].filter(Boolean))];
+        try {
+            await recalculateMultipleShifts(pool, affectedShiftIds);
+        } catch (recalcErr) {
+            console.warn('[ChangeSalesShift] Error recalculating affected shifts:', recalcErr.message);
+        }
 
         res.json({ success: true, message: `${sales.length} venta(s) cambiada(s) de turno correctamente`, updated: sales.length });
     } catch (error) {

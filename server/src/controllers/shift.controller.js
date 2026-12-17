@@ -2,6 +2,14 @@ const pool = require('../config/db');
 const pdfService = require('../services/pdf.service');
 const excelService = require('../services/excel.service');
 const { ncSignSql } = require('../services/dteQueryFilters');
+const {
+    normalizePaymentMethod,
+    getShiftSalesByMethod,
+    getBulkShiftLiveMetrics,
+    recalculateShiftTotals
+} = require('../services/shiftRecalc.service');
+
+const hasBranchAccess = (req, shift) => !req.user?.branch_id || Number(shift?.branch_id) === Number(req.user.branch_id);
 
 /**
  * Gestión de Turnos de Punto de Venta (Corte de Caja)
@@ -250,65 +258,6 @@ const openShift = async (req, res) => {
     }
 };
 
-const getShiftSalesByMethod = async (connOrPool, shiftId) => {
-    // sales_payments.monto para efectivo ('01') guarda el billete recibido (puede incluir vuelto),
-    // por lo que se asigna por venta: no-cash conserva su monto exacto y efectivo recibe el
-    // remanente de total_pagar (GREATEST(0, total_pagar - pagos no-cash)).
-    const [rows] = await connOrPool.query(`
-        SELECT 
-            a.metodo_pago as code, 
-            cat.description as name, 
-            SUM(CASE WHEN a.metodo_pago = '01' THEN GREATEST(0, COALESCE(a.total_pagar, 0) - a.non_cash) ELSE a.sum_monto END) as total
-        FROM (
-            SELECT 
-                h.id,
-                h.total_pagar,
-                h.non_cash,
-                COALESCE(p.metodo_pago, '99') as metodo_pago,
-                SUM(COALESCE(p.monto, h.total_pagar, 0)) as sum_monto
-            FROM (
-                SELECT 
-                    h.id, 
-                    h.total_pagar,
-                    COALESCE(SUM(CASE WHEN p.metodo_pago IS NOT NULL AND p.metodo_pago != '01' THEN p.monto ELSE 0 END), 0) as non_cash
-                FROM sales_headers h
-                LEFT JOIN sales_payments p ON p.sale_id = h.id
-                WHERE h.shift_id = ? AND h.estado = 'emitido'
-                AND COALESCE(h.tipo_documento, '01') NOT IN ('04', '07')
-                AND COALESCE(h.dte_type, '01') NOT IN ('04', '07')
-                AND (p.id IS NOT NULL OR COALESCE(h.condicion_operacion, 1) != 2)
-                AND NOT EXISTS (SELECT 1 FROM dtes WHERE venta_id = h.id AND status = 'INVALIDADO')
-                GROUP BY h.id, h.total_pagar
-            ) h
-            LEFT JOIN sales_payments p ON p.sale_id = h.id
-            GROUP BY h.id, h.total_pagar, h.non_cash, COALESCE(p.metodo_pago, '99')
-        ) a
-        LEFT JOIN cat_017_forma_pago cat ON a.metodo_pago COLLATE utf8mb4_unicode_ci = cat.code COLLATE utf8mb4_unicode_ci
-        GROUP BY a.metodo_pago, cat.description
-    `, [shiftId]);
-
-    let totalSales = 0;
-    let cashSales = 0;
-    let cardSales = 0;
-    let transferSales = 0;
-    let otherSales = 0;
-    const methods = rows.map(m => {
-        const total = parseFloat(m.total || 0);
-        if (m.code === '01') cashSales += total;
-        else if (m.code === '02' || m.code === '03') cardSales += total;
-        else if (m.code === '05') transferSales += total;
-        else otherSales += total;
-        totalSales += total;
-        return {
-            code: m.code,
-            name: m.name || `Método ${m.code}`,
-            total
-        };
-    });
-
-    return { methods, totalSales, cashSales, cardSales, transferSales, otherSales };
-};
-
 const getShiftSummary = async (req, res) => {    const { id } = req.params;
     console.log(`[DEBUG] getShiftSummary called for ID: ${id}`);
     try {
@@ -321,7 +270,7 @@ const getShiftSummary = async (req, res) => {    const { id } = req.params;
             LEFT JOIN branches b ON ps.branch_id = b.id
             WHERE ps.id = ? AND ps.company_id = ?
         `, [id, req.company_id]);
-        if (shifts.length === 0) {
+        if (shifts.length === 0 || !hasBranchAccess(req, shifts[0])) {
             console.error(`[DEBUG] Shift ${id} not found for company ${req.company_id}`);
             return res.status(404).json({ message: 'Turno no encontrado' });
         }
@@ -464,13 +413,14 @@ const saveArqueoData = async (conn, shift, { actual_cash, opening_balance, closi
     for (const inc of incomes) {
         const amount = parseFloat(inc.amount || 0);
         if (amount > 0) {
+            const method = normalizePaymentMethod(inc.payment_method);
             await conn.query(`
                 INSERT INTO pos_shift_incomes (shift_id, description, amount, payment_method)
                 VALUES (?, ?, ?, ?)
-            `, [id, inc.description || 'Ingreso adicional', amount, inc.payment_method || '01']);
+            `, [id, inc.description || 'Ingreso adicional', amount, method]);
 
             totalIncomes += amount;
-            if (inc.payment_method === '01') {
+            if (method === '01') {
                 cashIncomes += amount;
             }
         }
@@ -582,7 +532,7 @@ const saveArqueo = async (req, res) => {
 
     try {
         const [shifts] = await pool.query('SELECT * FROM pos_shifts WHERE id = ? AND company_id = ?', [id, req.company_id]);
-        if (shifts.length === 0) return res.status(404).json({ message: 'Turno no encontrado' });
+        if (shifts.length === 0 || !hasBranchAccess(req, shifts[0])) return res.status(404).json({ message: 'Turno no encontrado' });
 
         const conn = await pool.getConnection();
         try {
@@ -609,7 +559,7 @@ const closeShift = async (req, res) => {
     try {
         // Obtener resumen actual
         const [shifts] = await pool.query('SELECT * FROM pos_shifts WHERE id = ? AND company_id = ?', [id, req.company_id]);
-        if (shifts.length === 0) return res.status(404).json({ message: 'Turno no encontrado' });
+        if (shifts.length === 0 || !hasBranchAccess(req, shifts[0])) return res.status(404).json({ message: 'Turno no encontrado' });
         const shift = shifts[0];
 
         if (shift.status === 'closed') return res.status(400).json({ message: 'El turno ya se encuentra cerrado' });
@@ -711,9 +661,10 @@ const getShiftsHistory = async (req, res) => {
         let whereSql = ` WHERE s.company_id = ?`;
         const params = [req.company_id];
 
-        if (branch_id) {
+        const effectiveBranchId = req.user?.branch_id || (branch_id && branch_id !== 'all' ? branch_id : null);
+        if (effectiveBranchId) {
             whereSql += ` AND s.branch_id = ?`;
-            params.push(branch_id);
+            params.push(effectiveBranchId);
         }
         if (seller_id) {
             whereSql += ` AND s.seller_id = ?`;
@@ -757,50 +708,20 @@ const getShiftsHistory = async (req, res) => {
             pool.query(dataSql, dataParams)
         ]);
 
-        // Calcular ventas únicamente para los turnos de la página actual (evita escaneo global de sales_headers)
-        const shiftIds = rows.map(r => r.id);
-        if (shiftIds.length > 0) {
-            const [salesByShift] = await pool.query(`
-                SELECT
-                    t.shift_id,
-                    SUM(t.cash_amt + t.non_cash_amt) as total,
-                    SUM(t.cash_amt) as cash_sales,
-                    SUM(t.card_amt) as card_sales,
-                    SUM(t.transfer_amt) as transfer_sales,
-                    SUM(t.other_amt) as other_sales
-                FROM (
-                    SELECT
-                        h.id,
-                        h.shift_id,
-                        CASE WHEN MAX(p.metodo_pago = '01') = 1
-                             THEN GREATEST(0, COALESCE(h.total_pagar, 0) - COALESCE(SUM(CASE WHEN p.metodo_pago != '01' THEN p.monto ELSE 0 END), 0))
-                             ELSE 0 END as cash_amt,
-                        COALESCE(SUM(CASE WHEN p.metodo_pago IS NOT NULL AND p.metodo_pago != '01' THEN p.monto ELSE 0 END), 0)
-                            + CASE WHEN MAX(p.id) IS NULL THEN COALESCE(h.total_pagar, 0) ELSE 0 END as non_cash_amt,
-                        COALESCE(SUM(CASE WHEN p.metodo_pago IN ('02', '03') THEN p.monto ELSE 0 END), 0) as card_amt,
-                        COALESCE(SUM(CASE WHEN p.metodo_pago = '05' THEN p.monto ELSE 0 END), 0) as transfer_amt,
-                        COALESCE(SUM(CASE WHEN p.metodo_pago IS NOT NULL AND p.metodo_pago NOT IN ('01', '02', '03', '05') THEN p.monto ELSE 0 END), 0)
-                            + CASE WHEN MAX(p.id) IS NULL THEN COALESCE(h.total_pagar, 0) ELSE 0 END as other_amt
-                    FROM sales_headers h
-                    LEFT JOIN sales_payments p ON p.sale_id = h.id
-                    WHERE h.shift_id IN (?) AND h.estado = 'emitido'
-                      AND COALESCE(h.tipo_documento, '01') NOT IN ('04', '07')
-                      AND COALESCE(h.dte_type, '01') NOT IN ('04', '07')
-                      AND (p.id IS NOT NULL OR COALESCE(h.condicion_operacion, 1) != 2)
-                      AND NOT EXISTS (SELECT 1 FROM dtes WHERE venta_id = h.id AND status = 'INVALIDADO')
-                    GROUP BY h.id, h.shift_id, h.total_pagar
-                ) t
-                GROUP BY t.shift_id
-            `, [shiftIds]);
-
-            const salesMap = new Map(salesByShift.map(item => [Number(item.shift_id), item]));
+        // Calcular ventas, efectivo esperado y diferencia en vivo para los turnos de la página actual
+        if (rows.length > 0) {
+            const metricsMap = await getBulkShiftLiveMetrics(pool, rows);
             for (const row of rows) {
-                const s = salesMap.get(Number(row.id));
-                row.total_sales = s?.total != null ? s.total : (row.total_sales || 0);
-                row.cash_sales = s?.cash_sales != null ? s.cash_sales : (row.cash_sales || 0);
-                row.card_sales = s?.card_sales != null ? s.card_sales : (row.card_sales || 0);
-                row.transfer_sales = s?.transfer_sales != null ? s.transfer_sales : (row.transfer_sales || 0);
-                row.other_sales = s?.other_sales != null ? s.other_sales : (row.other_sales || 0);
+                const m = metricsMap.get(Number(row.id));
+                if (m) {
+                    row.total_sales = m.totalSales;
+                    row.cash_sales = m.cashSales;
+                    row.card_sales = m.cardSales;
+                    row.transfer_sales = m.transferSales;
+                    row.other_sales = m.otherSales;
+                    row.expected_cash = m.expectedCash;
+                    row.difference = m.difference;
+                }
             }
         }
 
@@ -824,15 +745,17 @@ const exportArqueosPDF = async (req, res) => {
         const [companyRows] = await pool.query('SELECT razon_social, nit, nrc FROM companies WHERE id = ?', [companyId]);
         const company = companyRows[0] || { razon_social: 'EMPRESA', nit: '', nrc: '' };
 
+        const effectiveBranchId = req.user?.branch_id || (branch_id && branch_id !== 'all' ? branch_id : null);
         let branchName = 'Todas las sucursales';
-        if (branch_id && branch_id !== 'all') {
-            const [branchRows] = await pool.query('SELECT nombre FROM branches WHERE id = ?', [branch_id]);
+        if (effectiveBranchId) {
+            const [branchRows] = await pool.query('SELECT nombre FROM branches WHERE id = ?', [effectiveBranchId]);
             if (branchRows.length > 0) branchName = branchRows[0].nombre;
         }
 
         let sql = `
             SELECT
                 s.id,
+                s.branch_id,
                 s.shift_number,
                 s.start_time,
                 s.end_time,
@@ -866,12 +789,16 @@ const exportArqueosPDF = async (req, res) => {
         if (shift_id) {
             sql += ' AND s.id = ?';
             params.push(shift_id);
+            if (req.user?.branch_id) {
+                sql += ' AND s.branch_id = ?';
+                params.push(req.user.branch_id);
+            }
         } else {
             sql += ' AND s.start_time BETWEEN ? AND ?';
             params.push(`${start_date} 00:00:00`, `${end_date} 23:59:59`);
-            if (branch_id && branch_id !== 'all') {
+            if (effectiveBranchId) {
                 sql += ' AND s.branch_id = ?';
-                params.push(branch_id);
+                params.push(effectiveBranchId);
             }
             if (pos_ids) {
                 const ids = pos_ids.split(',').map(n => parseInt(n, 10)).filter(n => Number.isInteger(n) && n > 0);
@@ -881,6 +808,19 @@ const exportArqueosPDF = async (req, res) => {
         sql += ' ORDER BY s.start_time ASC, s.id ASC';
 
         const [rows] = await pool.query(sql, params);
+        if (rows.length > 0) {
+            const liveMap = await getBulkShiftLiveMetrics(pool, rows);
+            for (const r of rows) {
+                const m = liveMap.get(Number(r.id));
+                if (m) {
+                    r.total_sales = m.totalSales;
+                    r.cash_sales = m.cashSales;
+                    r.card_sales = m.cardSales;
+                    r.expected_cash = m.expectedCash;
+                    r.difference = m.difference;
+                }
+            }
+        }
 
         const num = (v) => parseFloat(v || 0);
         const mapRow = (r) => {
@@ -1321,10 +1261,10 @@ const getShiftSellers = async (req, res) => {
     const { id } = req.params;
     try {
         const [shift] = await pool.query(
-            'SELECT seller_id FROM pos_shifts WHERE id = ? AND company_id = ?',
+            'SELECT seller_id, branch_id FROM pos_shifts WHERE id = ? AND company_id = ?',
             [id, req.company_id]
         );
-        if (shift.length === 0) {
+        if (shift.length === 0 || !hasBranchAccess(req, shift[0])) {
             return res.status(404).json({ message: 'Turno no encontrado' });
         }
 
@@ -1358,7 +1298,7 @@ const updateShiftSellers = async (req, res) => {
             'SELECT * FROM pos_shifts WHERE id = ? AND company_id = ?',
             [id, req.company_id]
         );
-        if (shift.length === 0) {
+        if (shift.length === 0 || !hasBranchAccess(req, shift[0])) {
             return res.status(404).json({ message: 'Turno no encontrado' });
         }
         if (shift[0].status !== 'open') {
@@ -1418,6 +1358,14 @@ const deleteShift = async (req, res) => {
     try {
         const { id } = req.params;
 
+        const [shifts] = await pool.query(
+            'SELECT id, branch_id FROM pos_shifts WHERE id = ? AND company_id = ?',
+            [id, req.company_id]
+        );
+        if (shifts.length === 0 || !hasBranchAccess(req, shifts[0])) {
+            return res.status(404).json({ message: 'Turno no encontrado' });
+        }
+
         const [sales] = await pool.query(
             'SELECT COUNT(*) as count FROM sales_headers WHERE shift_id = ? AND company_id = ?',
             [id, req.company_id]
@@ -1453,7 +1401,7 @@ const updateShift = async (req, res) => {
             'SELECT * FROM pos_shifts WHERE id = ? AND company_id = ?',
             [id, req.company_id]
         );
-        if (shifts.length === 0) {
+        if (shifts.length === 0 || !hasBranchAccess(req, shifts[0])) {
             return res.status(404).json({ message: 'Turno no encontrado' });
         }
 
@@ -1474,25 +1422,17 @@ const updateShift = async (req, res) => {
             ? (parseFloat(closing_balance) || 0)
             : parseFloat(currentShift.closing_balance || 0);
 
-        let newExpected = parseFloat(currentShift.expected_cash || 0);
-        let newDiff = parseFloat(currentShift.difference || 0);
-
-        if (currentShift.arqueado) {
-            const deltaOpening = newOpening - parseFloat(currentShift.opening_balance || 0);
-            const deltaClosing = newClosing - parseFloat(currentShift.closing_balance || 0);
-            newExpected = newExpected + deltaOpening - deltaClosing;
-            newDiff = parseFloat(currentShift.actual_cash || 0) - newExpected;
-        }
-
         const [result] = await pool.query(
-            `UPDATE pos_shifts SET seller_id = ?, pos_id = ?, opening_balance = ?, closing_balance = ?, expected_cash = ?, difference = ?, shift_number = ?
+            `UPDATE pos_shifts SET seller_id = ?, pos_id = ?, opening_balance = ?, closing_balance = ?, shift_number = ?
              WHERE id = ? AND company_id = ?`,
-            [seller_id, pos_id, newOpening, newClosing, newExpected, newDiff, shift_number, id, req.company_id]
+            [seller_id, pos_id, newOpening, newClosing, shift_number, id, req.company_id]
         );
 
         if (result.affectedRows === 0) {
             return res.status(404).json({ message: 'Turno no encontrado' });
         }
+
+        await recalculateShiftTotals(pool, id);
 
         res.json({ message: 'Turno actualizado correctamente' });
     } catch (error) {
