@@ -69,13 +69,26 @@ const GasCreditosModal = ({
 
     const handleUnlinkCredito = async (credito) => {
         if (!closeoutId || !isPersistedRowId(credito?.id)) return;
+        const sameSaleCount = credito?.sale_id
+            ? creditos.filter(c => Number(c.sale_id) === Number(credito.sale_id)).length
+            : 1;
+        let unlinkGroup = false;
+        if (sameSaleCount > 1) {
+            unlinkGroup = window.confirm(
+                `Este DTE (${credito.linked_numero_control || '#' + credito.sale_id}) está vinculado a ${sameSaleCount} vales en este cierre.\n\n` +
+                `Aceptar: Desvincular los ${sameSaleCount} vales.\nCancelar: Desvincular solo el vale actual.`
+            );
+        }
         setUnlinkingId(credito.id);
         try {
             const res = await axios.delete(
-                `/api/gas-station/closeouts/${closeoutId}/creditos/${credito.id}/link-sale`
+                `/api/gas-station/closeouts/${closeoutId}/creditos/${credito.id}/link-sale`,
+                { params: unlinkGroup ? { group: '1' } : undefined }
             );
             toast.success(res.data?.message || 'Vínculo con DTE eliminado');
-            if (res.data?.credito) {
+            if (Array.isArray(res.data?.creditos)) {
+                onSyncCreditoRow?.(res.data.creditos);
+            } else if (res.data?.credito) {
                 onSyncCreditoRow?.(res.data.credito);
             }
         } catch (error) {
@@ -376,7 +389,11 @@ const GasCreditosModal = ({
                                                                 <div className="inline-flex items-center gap-1">
                                                                     <span
                                                                         className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                                                        title={`Vinculado a ${c.linked_numero_control || 'DTE #' + c.sale_id}. En CxC se muestra este vale y se oculta el DTE duplicado.`}
+                                                                        title={
+                                                                            Number(c.linked_sale_payment_condition) === 1
+                                                                                ? `Vinculado a DTE de Contado ${c.linked_numero_control || 'DTE #' + c.sale_id} (ya facturado).`
+                                                                                : `Vinculado a DTE al Crédito ${c.linked_numero_control || 'DTE #' + c.sale_id}. En CxC se muestra este vale y se oculta el DTE duplicado.`
+                                                                        }
                                                                     >
                                                                         <CheckCircle2 size={10} />
                                                                         DTE {shortCtrl}
@@ -476,8 +493,11 @@ const GasCreditosModal = ({
                         onClose={() => setLinkingCredito(null)}
                         closeoutId={closeoutId}
                         credito={linkingCredito}
+                        allCreditos={creditos}
                         onLinked={(resData) => {
-                            if (resData?.credito) {
+                            if (Array.isArray(resData?.creditos)) {
+                                onSyncCreditoRow?.(resData.creditos);
+                            } else if (resData?.credito) {
                                 onSyncCreditoRow?.(resData.credito);
                             }
                         }}

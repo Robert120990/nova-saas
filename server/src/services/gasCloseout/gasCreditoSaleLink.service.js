@@ -83,6 +83,14 @@ function matchValesForSaleItem(saleItem, sameDayCandidateVales) {
                 }
             }
         }
+
+        // Rule 3b: Consolidated N-to-1 sum by exact monetary amount (covers placeholder qty=1.00 vales)
+        if (sameDayProd.length > 1 && saleAmt > 0) {
+            const sumAmt = sameDayProd.reduce((acc, v) => acc + (Number(v.amt) || 0), 0);
+            if (Math.abs(sumAmt - saleAmt) <= 0.10) {
+                return { vales: sameDayProd, rule: 'all_same_day_prod_amt' };
+            }
+        }
     }
 
     // Rule 4: Fallback 1-to-1 same-day match across minor product name differences

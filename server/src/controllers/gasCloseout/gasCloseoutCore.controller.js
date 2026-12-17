@@ -579,7 +579,8 @@ exports.getCloseout = async (req, res) => {
                     ${dteLatestColSql('sh', 'numero_control')} as linked_numero_control,
                     sh.fecha_emision as linked_sale_fecha,
                     sh.total_pagar as linked_sale_total,
-                    sh.estado as linked_sale_estado
+                    sh.estado as linked_sale_estado,
+                    COALESCE(sh.payment_condition, sh.condicion_operacion, 1) as linked_sale_payment_condition
              FROM gas_station_closeout_creditos c
              LEFT JOIN gas_station_despachadores d ON c.despachador_id = d.id
              LEFT JOIN gas_station_closeout_despachadores cd ON cd.closeout_id = c.closeout_id AND cd.despachador_id = c.despachador_id

@@ -2379,10 +2379,16 @@ const GasCloseout = () => {
         setCreditos(prev => prev.filter(c => c.id !== id));
     };
 
-    const handleSyncCreditoRow = (updatedRow) => {
-        if (!updatedRow) return;
+    const handleSyncCreditoRow = (updatedRowOrList) => {
+        if (!updatedRowOrList) return;
         setCreditos(prev => {
-            const next = prev.map(c => Number(c.id) === Number(updatedRow.id) ? updatedRow : c);
+            let next;
+            if (Array.isArray(updatedRowOrList)) {
+                const byId = new Map(updatedRowOrList.map(r => [Number(r.id), r]));
+                next = prev.map(c => (byId.has(Number(c.id)) ? byId.get(Number(c.id)) : c));
+            } else {
+                next = prev.map(c => Number(c.id) === Number(updatedRowOrList.id) ? updatedRowOrList : c);
+            }
             if (!isSectionDirty('creditos') && modalSnapshotsRef.current) {
                 modalSnapshotsRef.current.creditos = JSON.stringify(next);
             }

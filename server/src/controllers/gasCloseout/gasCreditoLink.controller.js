@@ -13,7 +13,8 @@ async function fetchEnrichedCloseoutCreditos(closeoutId) {
                ${dteLatestColSql('sh', 'numero_control')} as linked_numero_control,
                sh.fecha_emision as linked_sale_fecha,
                sh.total_pagar as linked_sale_total,
-               sh.estado as linked_sale_estado
+               sh.estado as linked_sale_estado,
+               COALESCE(sh.payment_condition, sh.condicion_operacion, 1) as linked_sale_payment_condition
         FROM gas_station_closeout_creditos c
         LEFT JOIN gas_station_despachadores d ON c.despachador_id = d.id
         LEFT JOIN gas_station_closeout_despachadores cd ON cd.closeout_id = c.closeout_id AND cd.despachador_id = c.despachador_id
@@ -30,7 +31,8 @@ async function fetchEnrichedCloseoutCreditos(closeoutId) {
 exports.getLinkableCreditSales = async (req, res) => {
     try {
         const { id } = req.params;
-        const { customer_id, search = '', date } = req.query;
+        const { customer_id, search = '', date, include_contado = '1' } = req.query;
+        const includeContado = include_contado !== '0' && include_contado !== 'false';
 
         const [closeouts] = await pool.query(
             'SELECT branch_id, fecha_turno FROM gas_station_closeouts WHERE id = ? AND company_id = ?',
@@ -45,11 +47,13 @@ exports.getLinkableCreditSales = async (req, res) => {
         const conditions = [
             'h.company_id = ?',
             'h.branch_id = ?',
-            '(h.payment_condition = 2 OR h.condicion_operacion = 2)',
             "h.estado != 'ANULADO'",
             "h.tipo_documento != '00'",
             dteValidoExistsSql('h')
         ];
+        if (!includeContado) {
+            conditions.push('(h.payment_condition = 2 OR h.condicion_operacion = 2)');
+        }
         const params = [req.company_id, effectiveBranchId];
 
         if (customer_id) {
@@ -64,15 +68,30 @@ exports.getLinkableCreditSales = async (req, res) => {
 
         if (search && String(search).trim()) {
             const term = `%${String(search).trim()}%`;
-            conditions.push(`(COALESCE(${dteLatestColSql('h', 'numero_control')}, '') LIKE ? OR CAST(h.id AS CHAR) LIKE ?)`);
-            params.push(term, term);
+            conditions.push(`(
+                COALESCE(${dteLatestColSql('h', 'numero_control')}, '') LIKE ?
+                OR CAST(h.id AS CHAR) LIKE ?
+                OR CAST(h.total_pagar AS CHAR) LIKE ?
+                OR EXISTS (SELECT 1 FROM sales_items si_s WHERE si_s.sale_id = h.id AND si_s.descripcion LIKE ?)
+            )`);
+            params.push(term, term, term, term);
         }
+
+        const turnoDateYmd = closeout.fecha_turno
+            ? (closeout.fecha_turno instanceof Date ? closeout.fecha_turno.toISOString().slice(0, 10) : String(closeout.fecha_turno).slice(0, 10))
+            : null;
+        const orderSql = turnoDateYmd
+            ? `ORDER BY CASE WHEN DATE(h.fecha_emision) = ? THEN 0 ELSE 1 END ASC, CASE WHEN (h.payment_condition = 2 OR h.condicion_operacion = 2) THEN 0 ELSE 1 END ASC, ABS(DATEDIFF(DATE(h.fecha_emision), ?)) ASC, h.id DESC`
+            : `ORDER BY CASE WHEN (h.payment_condition = 2 OR h.condicion_operacion = 2) THEN 0 ELSE 1 END ASC, h.fecha_emision DESC, h.id DESC`;
+        const orderParams = turnoDateYmd ? [turnoDateYmd, turnoDateYmd] : [];
 
         const [rows] = await pool.query(`
             SELECT
                 h.id,
                 h.fecha_emision,
                 h.tipo_documento,
+                COALESCE(h.payment_condition, h.condicion_operacion, 1) AS payment_condition,
+                COALESCE(h.condicion_operacion, h.payment_condition, 1) AS condicion_operacion,
                 COALESCE(${dteLatestColSql('h', 'numero_control')}, CONCAT('VTA-', h.id)) AS numero_control,
                 h.total_pagar,
                 h.customer_id,
@@ -84,10 +103,10 @@ exports.getLinkableCreditSales = async (req, res) => {
             LEFT JOIN customers c ON c.id = h.customer_id
             LEFT JOIN sales_items i ON i.sale_id = h.id
             WHERE ${conditions.join(' AND ')}
-            GROUP BY h.id, h.fecha_emision, h.tipo_documento, h.total_pagar, h.customer_id, c.nombre
-            ORDER BY h.fecha_emision DESC, h.id DESC
-            LIMIT 40
-        `, params);
+            GROUP BY h.id, h.fecha_emision, h.tipo_documento, h.payment_condition, h.condicion_operacion, h.total_pagar, h.customer_id, c.nombre
+            ${orderSql}
+            LIMIT 60
+        `, [...params, ...orderParams]);
 
         res.json({ data: rows, fecha_turno: closeout.fecha_turno });
     } catch (error) {
@@ -102,10 +121,18 @@ exports.getLinkableCreditSales = async (req, res) => {
 exports.linkCreditoToSale = async (req, res) => {
     try {
         const { id, creditoId } = req.params;
-        const { sale_id } = req.body || {};
+        const { sale_id, credito_ids } = req.body || {};
 
         if (!sale_id) {
             return res.status(400).json({ message: 'Debe seleccionar el DTE a vincular' });
+        }
+
+        const requestedIds = Array.isArray(credito_ids) && credito_ids.length > 0
+            ? Array.from(new Set(credito_ids.map(v => Number(v)).filter(v => Number.isInteger(v) && v > 0)))
+            : [Number(creditoId)].filter(v => Number.isInteger(v) && v > 0);
+
+        if (requestedIds.length === 0) {
+            return res.status(400).json({ message: 'Debe especificar al menos un crédito válido para vincular' });
         }
 
         const [closeouts] = await pool.query(
@@ -124,13 +151,20 @@ exports.linkCreditoToSale = async (req, res) => {
         }
 
         const [creditRows] = await pool.query(
-            'SELECT * FROM gas_station_closeout_creditos WHERE id = ? AND closeout_id = ?',
-            [creditoId, id]
+            'SELECT * FROM gas_station_closeout_creditos WHERE id IN (?) AND closeout_id = ?',
+            [requestedIds, id]
         );
-        if (creditRows.length === 0) {
-            return res.status(404).json({ message: 'Crédito de cierre no encontrado' });
+        if (creditRows.length !== requestedIds.length) {
+            return res.status(404).json({ message: 'Uno o más créditos del cierre no fueron encontrados' });
         }
-        const credito = creditRows[0];
+
+        const alreadyLinked = creditRows.filter(r => Boolean(r.sale_id));
+        if (alreadyLinked.length > 0 && requestedIds.length > 1) {
+            return res.status(400).json({
+                message: 'Uno o más vales seleccionados ya están vinculados a otro DTE.'
+            });
+        }
+        const credito = creditRows.find(r => Number(r.id) === Number(creditoId)) || creditRows[0];
 
         const [payments] = await pool.query(
             'SELECT COALESCE(SUM(monto), 0) AS total_abonado FROM customer_payments WHERE sale_id = ?',
@@ -150,7 +184,6 @@ exports.linkCreditoToSale = async (req, res) => {
              WHERE h.id = ?
                AND h.company_id = ?
                AND h.branch_id = ?
-               AND (h.payment_condition = 2 OR h.condicion_operacion = 2)
                AND h.estado != 'ANULADO'
                AND h.tipo_documento != '00'
                AND ${dteValidoExistsSql('h')}
@@ -158,27 +191,34 @@ exports.linkCreditoToSale = async (req, res) => {
             [sale_id, req.company_id, closeout.branch_id]
         );
         if (sales.length === 0) {
-            return res.status(404).json({ message: 'El DTE al crédito seleccionado no es válido para esta sucursal' });
+            return res.status(404).json({ message: 'El DTE seleccionado no es válido para esta sucursal' });
         }
         const sale = sales[0];
 
-        if (credito.cliente_id && sale.customer_id && Number(credito.cliente_id) !== Number(sale.customer_id)) {
+        const mismatch = creditRows.some(
+            c => c.cliente_id && sale.customer_id && Number(c.cliente_id) !== Number(sale.customer_id)
+        );
+        if (mismatch) {
             return res.status(400).json({
                 message: 'El DTE seleccionado pertenece a un cliente diferente al crédito del cierre'
             });
         }
 
+        const linkedRule = requestedIds.length > 1 ? 'manual_ui_multi' : 'manual_ui';
         await pool.query(
             `UPDATE gas_station_closeout_creditos
-             SET sale_id = ?, linked_at = NOW(), linked_by = 'manual', linked_rule = 'manual_ui'
-             WHERE id = ? AND closeout_id = ?`,
-            [sale.id, creditoId, id]
+             SET sale_id = ?, linked_at = NOW(), linked_by = 'manual', linked_rule = ?
+             WHERE id IN (?) AND closeout_id = ?`,
+            [sale.id, linkedRule, requestedIds, id]
         );
 
         const updatedRows = await fetchEnrichedCloseoutCreditos(id);
-        const updatedRow = updatedRows.find(r => Number(r.id) === Number(creditoId)) || null;
+        const updatedRow = updatedRows.find(r => Number(r.id) === Number(credito.id)) || null;
         res.json({
-            message: `Crédito vinculado correctamente a ${sale.numero_control}`,
+            message: requestedIds.length > 1
+                ? `${requestedIds.length} vales vinculados correctamente a ${sale.numero_control}`
+                : `Crédito vinculado correctamente a ${sale.numero_control}`,
+            linkedCount: requestedIds.length,
             credito: updatedRow,
             creditos: updatedRows
         });
@@ -194,6 +234,7 @@ exports.linkCreditoToSale = async (req, res) => {
 exports.unlinkCreditoFromSale = async (req, res) => {
     try {
         const { id, creditoId } = req.params;
+        const unlinkGroup = req.query.group === '1' || req.query.group === 'true' || req.body?.unlink_group === true;
 
         const [closeouts] = await pool.query(
             'SELECT id, estado, branch_id FROM gas_station_closeouts WHERE id = ? AND company_id = ?',
@@ -210,20 +251,39 @@ exports.unlinkCreditoFromSale = async (req, res) => {
             return res.status(404).json({ message: 'Cierre no encontrado' });
         }
 
-        const [result] = await pool.query(
-            `UPDATE gas_station_closeout_creditos
-             SET sale_id = NULL, linked_at = NULL, linked_by = NULL, linked_rule = NULL
-             WHERE id = ? AND closeout_id = ?`,
+        const [targetRows] = await pool.query(
+            'SELECT id, sale_id FROM gas_station_closeout_creditos WHERE id = ? AND closeout_id = ?',
             [creditoId, id]
         );
-        if (!result.affectedRows) {
+        if (targetRows.length === 0) {
             return res.status(404).json({ message: 'Crédito de cierre no encontrado' });
+        }
+
+        const targetSaleId = targetRows[0].sale_id;
+        let result;
+        if (unlinkGroup && targetSaleId) {
+            [result] = await pool.query(
+                `UPDATE gas_station_closeout_creditos
+                 SET sale_id = NULL, linked_at = NULL, linked_by = NULL, linked_rule = NULL
+                 WHERE closeout_id = ? AND sale_id = ?`,
+                [id, targetSaleId]
+            );
+        } else {
+            [result] = await pool.query(
+                `UPDATE gas_station_closeout_creditos
+                 SET sale_id = NULL, linked_at = NULL, linked_by = NULL, linked_rule = NULL
+                 WHERE id = ? AND closeout_id = ?`,
+                [creditoId, id]
+            );
         }
 
         const updatedRows = await fetchEnrichedCloseoutCreditos(id);
         const updatedRow = updatedRows.find(r => Number(r.id) === Number(creditoId)) || null;
         res.json({
-            message: 'Vínculo con DTE eliminado correctamente',
+            message: result.affectedRows > 1
+                ? `${result.affectedRows} vales desvinculados del DTE correctamente`
+                : 'Vínculo con DTE eliminado correctamente',
+            unlinkedCount: result.affectedRows || 0,
             credito: updatedRow,
             creditos: updatedRows
         });
