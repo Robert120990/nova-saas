@@ -2381,15 +2381,35 @@ const GasCloseout = () => {
 
     const handleSyncCreditoRow = (updatedRowOrList) => {
         if (!updatedRowOrList) return;
+        const mergeLinkMetadata = (orig, fresh) => ({
+            ...orig,
+            sale_id: fresh.sale_id ?? null,
+            linked_at: fresh.linked_at ?? null,
+            linked_by: fresh.linked_by ?? null,
+            linked_rule: fresh.linked_rule ?? null,
+            linked_numero_control: fresh.linked_numero_control ?? null,
+            linked_sale_fecha: fresh.linked_sale_fecha ?? null,
+            linked_sale_total: fresh.linked_sale_total ?? null,
+            linked_sale_estado: fresh.linked_sale_estado ?? null,
+            linked_sale_payment_condition: fresh.linked_sale_payment_condition ?? null
+        });
         setCreditos(prev => {
+            const dirty = isSectionDirty('creditos');
             let next;
             if (Array.isArray(updatedRowOrList)) {
                 const byId = new Map(updatedRowOrList.map(r => [Number(r.id), r]));
-                next = prev.map(c => (byId.has(Number(c.id)) ? byId.get(Number(c.id)) : c));
+                next = prev.map(c => {
+                    const fresh = byId.get(Number(c.id));
+                    if (!fresh) return c;
+                    return dirty ? mergeLinkMetadata(c, fresh) : fresh;
+                });
             } else {
-                next = prev.map(c => Number(c.id) === Number(updatedRowOrList.id) ? updatedRowOrList : c);
+                next = prev.map(c => {
+                    if (Number(c.id) !== Number(updatedRowOrList.id)) return c;
+                    return dirty ? mergeLinkMetadata(c, updatedRowOrList) : updatedRowOrList;
+                });
             }
-            if (!isSectionDirty('creditos') && modalSnapshotsRef.current) {
+            if (!dirty && modalSnapshotsRef.current) {
                 modalSnapshotsRef.current.creditos = JSON.stringify(next);
             }
             return next;

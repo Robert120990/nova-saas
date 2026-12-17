@@ -78,7 +78,9 @@ exports.getLinkableCreditSales = async (req, res) => {
         }
 
         const turnoDateYmd = closeout.fecha_turno
-            ? (closeout.fecha_turno instanceof Date ? closeout.fecha_turno.toISOString().slice(0, 10) : String(closeout.fecha_turno).slice(0, 10))
+            ? (closeout.fecha_turno instanceof Date
+                ? `${closeout.fecha_turno.getFullYear()}-${String(closeout.fecha_turno.getMonth() + 1).padStart(2, '0')}-${String(closeout.fecha_turno.getDate()).padStart(2, '0')}`
+                : String(closeout.fecha_turno).slice(0, 10))
             : null;
         const orderSql = turnoDateYmd
             ? `ORDER BY CASE WHEN DATE(h.fecha_emision) = ? THEN 0 ELSE 1 END ASC, CASE WHEN (h.payment_condition = 2 OR h.condicion_operacion = 2) THEN 0 ELSE 1 END ASC, ABS(DATEDIFF(DATE(h.fecha_emision), ?)) ASC, h.id DESC`

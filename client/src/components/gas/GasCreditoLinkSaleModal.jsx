@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { Link2, Search, X, Loader2, CheckCircle2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -23,6 +23,7 @@ const GasCreditoLinkSaleModal = ({
     allCreditos = [],
     onLinked
 }) => {
+    const queryClient = useQueryClient();
     const [searchTerm, setSearchTerm] = useState('');
     const [debouncedSearch, setDebouncedSearch] = useState('');
     const [includeContado, setIncludeContado] = useState(true);
@@ -95,6 +96,7 @@ const GasCreditoLinkSaleModal = ({
                 }
             );
             toast.success(res.data?.message || 'Crédito vinculado correctamente');
+            queryClient.invalidateQueries({ queryKey: ['gas-credito-linkable-sales'] });
             onLinked?.(res.data);
             onClose?.();
         } catch (error) {
@@ -144,7 +146,7 @@ const GasCreditoLinkSaleModal = ({
                                 type="text"
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
-                                placeholder="Buscar por N° de control DTE o ID de venta..."
+                                placeholder="Buscar por N° control DTE, producto, monto o ID..."
                                 className="w-full pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400"
                             />
                         </div>

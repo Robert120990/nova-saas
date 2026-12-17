@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { CreditCard, X, Plus, Trash2, Save, Loader2, Link2, Unlink, CheckCircle2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -31,6 +31,7 @@ const GasCreditosModal = ({
     isSaving = false,
     onSyncCreditoRow
 }) => {
+    const queryClient = useQueryClient();
     const { data: fetchedLubricants = [] } = useQuery({
         queryKey: ['products-lubricants-modal', branchId, closeoutId],
         queryFn: async () => unwrapList(await axios.get('/api/products/lubricants', {
@@ -86,6 +87,7 @@ const GasCreditosModal = ({
                 { params: unlinkGroup ? { group: '1' } : undefined }
             );
             toast.success(res.data?.message || 'Vínculo con DTE eliminado');
+            queryClient.invalidateQueries({ queryKey: ['gas-credito-linkable-sales'] });
             if (Array.isArray(res.data?.creditos)) {
                 onSyncCreditoRow?.(res.data.creditos);
             } else if (res.data?.credito) {
