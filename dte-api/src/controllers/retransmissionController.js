@@ -330,11 +330,12 @@ async function retransmit(req, res) {
         if (typeof parsedPrevResp === 'string') {
             try { parsedPrevResp = JSON.parse(parsedPrevResp); } catch { parsedPrevResp = null; }
         }
-        const prevMsg = `${parsedPrevResp?.codigoMsg || ''} ${parsedPrevResp?.descripcionMsg || ''}`.toUpperCase();
+        const prevResp = parsedPrevResp?.respuestaHacienda || parsedPrevResp || {};
+        const prevMsg = `${prevResp?.codigoMsg || ''} ${prevResp?.descripcionMsg || ''}`.toUpperCase();
         if (
             dteRecord.status === 'REJECTED' &&
             !dteRecord.sello_recepcion &&
-            (prevMsg.includes('YA EXISTE UN REGISTRO') || String(parsedPrevResp?.codigoMsg || '') === '004') &&
+            (prevMsg.includes('YA EXISTE UN REGISTRO') || String(prevResp?.codigoMsg || '') === '004') &&
             prevMsg.includes('NUMEROCONTROL')
         ) {
             return res.status(400).json({
