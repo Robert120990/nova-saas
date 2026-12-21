@@ -166,6 +166,11 @@ const createCustomer = async (req, res) => {
         }
     }
 
+    // Validate NRC format: only digits, hyphens, and spaces allowed (prevents license plates or letters)
+    if (data.nrc && /[^0-9\s-]/.test(String(data.nrc).trim())) {
+        return res.status(400).json({ message: 'El NRC solo puede contener números y guiones (no letras ni placas).' });
+    }
+
     // Normalización de condición fiscal según NRC:
     // Sin NRC no es contribuyente de IVA; se normaliza a 'otro' (consumidor final)
     if (data.condicion_fiscal) {
@@ -255,6 +260,11 @@ const updateCustomer = async (req, res) => {
         if (actStr.length === 4 && /^\d+$/.test(actStr)) {
             data.codigo_actividad = actStr.padStart(5, '0');
         }
+    }
+
+    // Validate NRC format: only digits, hyphens, and spaces allowed (prevents license plates or letters)
+    if (data.nrc && /[^0-9\s-]/.test(String(data.nrc).trim())) {
+        return res.status(400).json({ message: 'El NRC solo puede contener números y guiones (no letras ni placas).' });
     }
 
     // Normalización de condición fiscal según NRC:
