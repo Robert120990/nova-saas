@@ -32,15 +32,62 @@ function addToBucket(map, key, item) {
     }
 }
 
+async function hydrateLinkedNoteRows(noteRows, docTypeFilter = null) {
+    const ncMap = new Map();
+    const ndMap = new Map();
+    if (!Array.isArray(noteRows) || noteRows.length === 0) {
+        return { activeNcMap: ncMap, activeNdMap: ndMap };
+    }
+
+    const noteIds = noteRows.map(r => r.id);
+    const [linkedRows] = await pool.query(
+        'SELECT sale_id, doc_number FROM sales_linked_documents WHERE sale_id IN (?)',
+        [noteIds]
+    );
+
+    const linkedBySaleId = new Map();
+    for (const lr of linkedRows) {
+        if (!linkedBySaleId.has(lr.sale_id)) linkedBySaleId.set(lr.sale_id, []);
+        linkedBySaleId.get(lr.sale_id).push(lr.doc_number);
+    }
+
+    for (const note of noteRows) {
+        const noteDocType = String(note.tipo_documento || docTypeFilter || '').trim();
+        const targetMap = noteDocType === '06' ? ndMap : ncMap;
+        const noteSummary = {
+            id: note.id,
+            numero_control: note.numero_control || null,
+            codigo_generacion: note.codigo_generacion || null,
+            fecha_emision: note.fecha_emision,
+            hora_emision: note.hora_emision || null,
+            total_pagar: parseFloat(note.total_pagar) || 0,
+            estado: note.estado,
+            dte_status: note.dte_status || null
+        };
+
+        const tableKeys = linkedBySaleId.get(note.id) || [];
+        for (const k of tableKeys) {
+            addToBucket(targetMap, k, noteSummary);
+        }
+
+        const jsonDocs = parseDocRelacionado(note.doc_rel_json);
+        for (const jd of jsonDocs) {
+            addToBucket(targetMap, jd.doc_number, noteSummary);
+        }
+    }
+
+    return { activeNcMap: ncMap, activeNdMap: ndMap };
+}
+
 /**
  * Helper interno para construir un mapa docKey -> Notas válidas (Crédito '05' o Débito '06').
  */
 async function getActiveLinkedNotesMap(companyId, docTypeCode) {
-    const docMap = new Map();
-    if (!companyId) return docMap;
+    if (!companyId) return new Map();
 
     const [noteRows] = await pool.query(
         `SELECT h.id,
+                h.tipo_documento,
                 h.numero_control,
                 h.codigo_generacion,
                 h.fecha_emision,
@@ -56,50 +103,47 @@ async function getActiveLinkedNotesMap(companyId, docTypeCode) {
          LEFT JOIN dtes d_c ON d_c.codigo_generacion = h.codigo_generacion AND d_c.company_id = h.company_id
          LEFT JOIN dtes d_v ON (h.codigo_generacion IS NULL OR h.codigo_generacion = '') AND d_v.venta_id = h.id AND d_v.company_id = h.company_id
          WHERE h.company_id = ?
-           AND (h.tipo_documento = ? OR h.dte_type = ?)
+           AND h.tipo_documento = ?
            AND COALESCE(h.estado, '') NOT IN ('anulado', 'anulada', 'invalidado')
            AND COALESCE(d_c.status, d_v.status, 'ACCEPTED') NOT IN ('INVALIDADO', 'REJECTED', 'RECHAZADO')`,
-        [companyId, docTypeCode, docTypeCode]
+        [companyId, docTypeCode]
     );
 
-    if (noteRows.length === 0) return docMap;
+    const { activeNcMap, activeNdMap } = await hydrateLinkedNoteRows(noteRows, docTypeCode);
+    return docTypeCode === '06' ? activeNdMap : activeNcMap;
+}
 
-    const noteIds = noteRows.map(r => r.id);
-    const [linkedRows] = await pool.query(
-        'SELECT sale_id, doc_number FROM sales_linked_documents WHERE sale_id IN (?)',
-        [noteIds]
+/**
+ * Obtiene en una sola consulta indexada los mapas activos de NC ('05') y ND ('06').
+ */
+async function getActiveCreditAndDebitNotesMaps(companyId) {
+    if (!companyId) return { activeNcMap: new Map(), activeNdMap: new Map() };
+
+    const [noteRows] = await pool.query(
+        `SELECT h.id,
+                h.tipo_documento,
+                h.numero_control,
+                h.codigo_generacion,
+                h.fecha_emision,
+                h.hora_emision,
+                h.total_pagar,
+                h.estado,
+                COALESCE(d_c.status, d_v.status) AS dte_status,
+                COALESCE(
+                    JSON_EXTRACT(d_c.json_original, '$.documentoRelacionado'),
+                    JSON_EXTRACT(d_v.json_original, '$.documentoRelacionado')
+                ) AS doc_rel_json
+         FROM sales_headers h
+         LEFT JOIN dtes d_c ON d_c.codigo_generacion = h.codigo_generacion AND d_c.company_id = h.company_id
+         LEFT JOIN dtes d_v ON (h.codigo_generacion IS NULL OR h.codigo_generacion = '') AND d_v.venta_id = h.id AND d_v.company_id = h.company_id
+         WHERE h.company_id = ?
+           AND h.tipo_documento IN ('05', '06')
+           AND COALESCE(h.estado, '') NOT IN ('anulado', 'anulada', 'invalidado')
+           AND COALESCE(d_c.status, d_v.status, 'ACCEPTED') NOT IN ('INVALIDADO', 'REJECTED', 'RECHAZADO')`,
+        [companyId]
     );
 
-    const linkedBySaleId = new Map();
-    for (const lr of linkedRows) {
-        if (!linkedBySaleId.has(lr.sale_id)) linkedBySaleId.set(lr.sale_id, []);
-        linkedBySaleId.get(lr.sale_id).push(lr.doc_number);
-    }
-
-    for (const note of noteRows) {
-        const noteSummary = {
-            id: note.id,
-            numero_control: note.numero_control || null,
-            codigo_generacion: note.codigo_generacion || null,
-            fecha_emision: note.fecha_emision,
-            hora_emision: note.hora_emision || null,
-            total_pagar: parseFloat(note.total_pagar) || 0,
-            estado: note.estado,
-            dte_status: note.dte_status || null
-        };
-
-        const tableKeys = linkedBySaleId.get(note.id) || [];
-        for (const k of tableKeys) {
-            addToBucket(docMap, k, noteSummary);
-        }
-
-        const jsonDocs = parseDocRelacionado(note.doc_rel_json);
-        for (const jd of jsonDocs) {
-            addToBucket(docMap, jd.doc_number, noteSummary);
-        }
-    }
-
-    return docMap;
+    return hydrateLinkedNoteRows(noteRows);
 }
 
 /**
@@ -297,9 +341,8 @@ function collectLinkedNotesForRow(row, noteMap) {
 async function enrichSalesWithCreditNoteInfo(rows, companyId) {
     if (!Array.isArray(rows) || rows.length === 0 || !companyId) return rows;
 
-    const [activeNcMap, activeNdMap, refsBySaleId] = await Promise.all([
-        getActiveCreditNotesMap(companyId),
-        getActiveDebitNotesMap(companyId),
+    const [{ activeNcMap, activeNdMap }, refsBySaleId] = await Promise.all([
+        getActiveCreditAndDebitNotesMaps(companyId),
         resolveReferencedDocumentsBySale(rows, companyId)
     ]);
 
@@ -337,6 +380,7 @@ async function enrichSalesWithCreditNoteInfo(rows, companyId) {
 module.exports = {
     getActiveCreditNotesMap,
     getActiveDebitNotesMap,
+    getActiveCreditAndDebitNotesMaps,
     getOriginalSaleIdsWithActiveNC,
     enrichSalesWithCreditNoteInfo
 };

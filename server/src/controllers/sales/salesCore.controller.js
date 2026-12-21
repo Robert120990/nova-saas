@@ -1221,7 +1221,16 @@ const getSales = async (req, res) => {
             }
         }
 
+        const trimmedSearch = search && search.trim() ? search.trim() : '';
+        const needsCustomerJoin = Boolean(trimmedSearch);
+        const needsDteJoin = Boolean(
+            has_dte === 'true' ||
+            only_processed === 'true' ||
+            (effectiveStatus && ['ACCEPTED', 'REJECTED', 'INVALIDADO', 'anulado', 'PENDING'].includes(effectiveStatus))
+        );
+
         const safeDir = String(sort_dir || 'desc').toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
+        const normalizedSortBy = String(sort_by || 'fecha').toLowerCase();
         const sortMap = {
             fecha: `h.fecha_emision ${safeDir}, h.hora_emision ${safeDir}, h.id ${safeDir}`,
             sucursal: `COALESCE(b.nombre, '') ${safeDir}, h.id DESC`,
@@ -1231,14 +1240,22 @@ const getSales = async (req, res) => {
             total: `CAST(h.total_pagar AS DECIMAL(15,2)) ${safeDir}, h.id DESC`,
             monto: `CAST(h.total_pagar AS DECIMAL(15,2)) ${safeDir}, h.id DESC`
         };
-        const orderByClause = sortMap[String(sort_by || 'fecha').toLowerCase()] || sortMap.fecha;
+        const orderByClause = sortMap[normalizedSortBy] || sortMap.fecha;
+        const canUseDeferredJoin = !needsCustomerJoin && !needsDteJoin && ['fecha', 'documento', 'total', 'monto'].includes(normalizedSortBy);
 
-        const sql = `
+        const selectFieldsSql = `
             SELECT h.*, s.nombre as seller_name, p.nombre as pos_name, b.nombre as branch_name, c.correo as customer_email,
             c.nit as customer_nit, c.nrc as customer_nrc, c.numero_documento as customer_dui,
             cf.placa as customer_fleet_placa, cf.motorista as customer_fleet_motorista, cf.codigo_interno as customer_fleet_codigo, cf.marca as customer_fleet_marca, cf.modelo as customer_fleet_modelo,
             COALESCE(c.nombre, h.cliente_nombre, 'Consumidor Final') as customer_name,
-            CASE WHEN h.estado IN ('anulado', 'invalidado') THEN 'INVALIDADO' ELSE COALESCE(d_c.status, d_v.status) END as dte_status, COALESCE(d_c.numero_control, d_v.numero_control) as dte_control, COALESCE(d_c.ambiente, d_v.ambiente, '00') as dte_ambiente, COALESCE(d_c.respuesta_hacienda, d_v.respuesta_hacienda) as respuesta_hacienda, COALESCE(d_c.respuesta_hacienda, d_v.respuesta_hacienda) as dte_error,
+            CASE WHEN h.estado IN ('anulado', 'invalidado') THEN 'INVALIDADO' ELSE COALESCE(d_c.status, d_v.status) END as dte_status,
+            COALESCE(d_c.numero_control, d_v.numero_control) as dte_control,
+            COALESCE(d_c.ambiente, d_v.ambiente, '00') as dte_ambiente,
+            CASE
+                WHEN COALESCE(d_c.status, d_v.status) IN ('REJECTED', 'RECHAZADO', 'ERROR')
+                THEN COALESCE(d_c.respuesta_hacienda, d_v.respuesta_hacienda)
+                ELSE NULL
+            END as respuesta_hacienda,
             comp.nit as company_nit,
             CASE h.tipo_documento 
                 WHEN '01' THEN 'Factura'
@@ -1250,7 +1267,9 @@ const getSales = async (req, res) => {
                 WHEN '11' THEN 'Factura de Exportación'
                 ELSE h.tipo_documento 
             END as tipo_documento_name
-            FROM sales_headers h
+        `;
+
+        const detailJoinsSql = `
             LEFT JOIN sellers s ON h.seller_id = s.id
             LEFT JOIN customers c ON h.customer_id = c.id
             LEFT JOIN customer_fleets cf ON h.customer_fleet_id = cf.id
@@ -1259,25 +1278,56 @@ const getSales = async (req, res) => {
             LEFT JOIN companies comp ON h.company_id = comp.id
             LEFT JOIN dtes d_c ON d_c.codigo_generacion = h.codigo_generacion AND d_c.company_id = h.company_id
             LEFT JOIN dtes d_v ON (h.codigo_generacion IS NULL OR h.codigo_generacion = '') AND d_v.venta_id = h.id AND d_v.company_id = h.company_id
-            ${whereClause}
-            ORDER BY ${orderByClause}
-            LIMIT ? OFFSET ?
         `;
-        const params = [...whereParams, parseInt(limit), parseInt(offset)];
 
+        const safeLimit = parseInt(limit, 10) || 15;
+        const safeOffset = Math.max(0, parseInt(offset, 10) || 0);
+
+        const sql = canUseDeferredJoin
+            ? `${selectFieldsSql}
+               FROM (
+                   SELECT h.id
+                   FROM sales_headers h
+                   ${whereClause}
+                   ORDER BY ${orderByClause}
+                   LIMIT ? OFFSET ?
+               ) page_ids
+               INNER JOIN sales_headers h ON h.id = page_ids.id
+               ${detailJoinsSql}
+               ORDER BY ${orderByClause}`
+            : `${selectFieldsSql}
+               FROM sales_headers h
+               ${detailJoinsSql}
+               ${whereClause}
+               ORDER BY ${orderByClause}
+               LIMIT ? OFFSET ?`;
+        const params = [...whereParams, safeLimit, safeOffset];
+
+        const countJoins = [];
+        if (needsCustomerJoin) {
+            countJoins.push('LEFT JOIN customers c ON h.customer_id = c.id');
+            countJoins.push('LEFT JOIN customer_fleets cf ON h.customer_fleet_id = cf.id');
+        }
+        if (needsDteJoin) {
+            countJoins.push('LEFT JOIN dtes d_c ON d_c.codigo_generacion = h.codigo_generacion AND d_c.company_id = h.company_id');
+            countJoins.push("LEFT JOIN dtes d_v ON (h.codigo_generacion IS NULL OR h.codigo_generacion = '') AND d_v.venta_id = h.id AND d_v.company_id = h.company_id");
+        }
         const countSql = `
-            SELECT COUNT(*) as total 
-            FROM sales_headers h 
-            LEFT JOIN customers c ON h.customer_id = c.id
-            LEFT JOIN customer_fleets cf ON h.customer_fleet_id = cf.id
-            LEFT JOIN dtes d_c ON d_c.codigo_generacion = h.codigo_generacion AND d_c.company_id = h.company_id
-            LEFT JOIN dtes d_v ON (h.codigo_generacion IS NULL OR h.codigo_generacion = '') AND d_v.venta_id = h.id AND d_v.company_id = h.company_id
+            SELECT COUNT(*) as total
+            FROM sales_headers h
+            ${countJoins.join('\n            ')}
             ${whereClause}
         `;
         const countParams = [...whereParams];
 
-        const [rows] = await pool.query(sql, params);
-        const [totalRows] = await pool.query(countSql, countParams);
+        const [[rows], [totalRows]] = await Promise.all([
+            pool.query(sql, params),
+            pool.query(countSql, countParams)
+        ]);
+
+        for (const row of rows) {
+            row.dte_error = row.respuesta_hacienda ?? null;
+        }
 
         await salesCreditNoteLinkService.enrichSalesWithCreditNoteInfo(rows, req.company_id);
 
