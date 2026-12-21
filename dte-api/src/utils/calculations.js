@@ -288,7 +288,7 @@ function applyMonthlyVatDriftCompensation({
     totals,
     monthlyVatDrift = 0,
     ivaRate = 13,
-    threshold = 0.25
+    threshold = 0.01
 }) {
     if (
         String(tipoDte) !== '03' ||
