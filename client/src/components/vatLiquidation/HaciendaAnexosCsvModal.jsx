@@ -45,6 +45,7 @@ const HaciendaAnexosCsvModal = ({
     const [showF07Config, setShowF07Config] = useState(false);
     const [incomeType, setIncomeType] = useState('3');
     const [clampFutureDates, setClampFutureDates] = useState(false);
+    const [reconcileRounding, setReconcileRounding] = useState(false);
     const [overrideF07, setOverrideF07] = useState(false);
     const [tipoOperacion, setTipoOperacion] = useState('1');
     const [tipoClasificacion, setTipoClasificacion] = useState('2');
@@ -69,6 +70,14 @@ const HaciendaAnexosCsvModal = ({
     const summary = summaryResponse?.data || {};
     const paddedMonth = String(month).padStart(2, '0');
     const outOfPeriodCount = summary.compras?.out_of_period_count || 0;
+    const taxpayersSummary = summary.contribuyentes || {};
+    const needsRoundingReconciliation = Boolean(taxpayersSummary.needs_rounding_reconciliation);
+    const roundingDiff = taxpayersSummary.diferencia_redondeo || 0;
+    const invalidNrcCount = taxpayersSummary.invalid_nrc_count || 0;
+    const invalidNrcSamples = Array.isArray(taxpayersSummary.invalid_nrc_samples)
+        ? taxpayersSummary.invalid_nrc_samples
+        : [];
+    const dteDriftCount = taxpayersSummary.dte_drift_count || 0;
 
     const allItems = ANNEX_SECTIONS.flatMap((section) => section.items);
     const activeItems = allItems.filter((item) => (summary[item.key]?.count || 0) > 0);
@@ -77,6 +86,9 @@ const HaciendaAnexosCsvModal = ({
         const params = { year, month, branch_id: branchId };
         if (annexKey === 'contribuyentes' || annexKey === 'consumidor') {
             params.tipo_ingreso = incomeType;
+        }
+        if (annexKey === 'contribuyentes' && reconcileRounding) {
+            params.reconcile_rounding = true;
         }
         if (annexKey === 'compras') {
             params.clamp_future_dates = clampFutureDates;
@@ -229,6 +241,52 @@ const HaciendaAnexosCsvModal = ({
                         </button>
                     </div>
                 </div>
+
+                {/* Alerta de redondeo acumulado en Anexo 1 (Contribuyentes) */}
+                {needsRoundingReconciliation && (
+                    <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="flex items-start gap-2 text-xs text-amber-900 font-semibold">
+                            <AlertTriangle size={15} className="text-amber-600 shrink-0 mt-0.5" />
+                            <span>
+                                Anexo 1 (Contribuyentes): Diferencia de redondeo acumulada de{' '}
+                                <Money value={Math.abs(roundingDiff)} /> ({roundingDiff >= 0 ? '+' : '-'}) entre débito declarado (
+                                <Money value={taxpayersSummary.debito_fiscal || 0} />) y 13% teórico (
+                                <Money value={taxpayersSummary.debito_teorico_13 || 0} />).
+                                {dteDriftCount > 0 ? ` (${dteDriftCount} venta${dteDriftCount === 1 ? '' : 's'} con diferencia frente al DTE.)` : ''}
+                            </span>
+                        </div>
+                        <label className="inline-flex items-center gap-2 text-xs font-bold text-amber-900 cursor-pointer select-none shrink-0">
+                            <input
+                                type="checkbox"
+                                checked={reconcileRounding}
+                                onChange={(e) => setReconcileRounding(e.target.checked)}
+                                className="rounded border-amber-300 text-amber-600 focus:ring-amber-500"
+                            />
+                            <span>Cuadrar redondeo de centavos para carga F-07</span>
+                        </label>
+                    </div>
+                )}
+
+                {/* Alerta de NRCs alfanuméricos o faltantes en Anexo 1 */}
+                {invalidNrcCount > 0 && (
+                    <div className="p-3 bg-rose-50 border border-rose-200 rounded-2xl flex items-start gap-2 text-xs text-rose-900 font-semibold">
+                        <AlertTriangle size={15} className="text-rose-600 shrink-0 mt-0.5" />
+                        <div className="space-y-1 min-w-0">
+                            <span className="block">
+                                Anexo 1 (Contribuyentes): {invalidNrcCount} registro{invalidNrcCount === 1 ? '' : 's'} con NRC inválido o vacío (corregir en catálogo de clientes antes de cargar en Hacienda).
+                            </span>
+                            {invalidNrcSamples.length > 0 && (
+                                <span className="block text-[11px] font-medium text-rose-700 break-words">
+                                    Ejemplos:{' '}
+                                    {invalidNrcSamples
+                                        .slice(0, 3)
+                                        .map((s) => `${s.customer_nombre} (NRC: ${s.nrc})`)
+                                        .join(' · ')}
+                                </span>
+                            )}
+                        </div>
+                    </div>
+                )}
 
                 {/* Alerta de fechas fuera de período en compras */}
                 {outOfPeriodCount > 0 && (

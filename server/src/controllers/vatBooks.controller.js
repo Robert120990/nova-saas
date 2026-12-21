@@ -1,6 +1,12 @@
 const pool = require('../config/db');
 const excelService = require('../services/excel.service');
 const reportPdfHelper = require('../utils/reportPdfHelper');
+const {
+    DTE_JOIN_SQL,
+    DTE_VALID_SQL: DTE_VALIDO_SQL,
+    TAXPAYER_DOCS_FILTER_SQL,
+    ACTIVE_SALE_STATUS_SQL
+} = require('../services/vatBooks/vatSalesQuery.service');
 
 /**
  * Extreme defensive parsing: Ensures everything is a string or number as expected
@@ -31,35 +37,6 @@ const getPeriodText = (month, year) => {
 };
 
 /**
- * JOIN deduplicado con dtes: una venta puede tener varios DTEs (reintentos/retransmisiones),
- * se toma solo el DTE más reciente por venta para no duplicar montos en los libros.
- */
-const DTE_JOIN_SQL = `
-    LEFT JOIN (
-        SELECT dd.venta_id, dd.numero_control, dd.status, dd.sello_recepcion, dd.json_original, dd.ambiente
-        FROM dtes dd
-        INNER JOIN (
-            SELECT venta_id, MAX(id) AS max_id
-            FROM dtes
-            WHERE venta_id IS NOT NULL
-            GROUP BY venta_id
-        ) dm ON dm.max_id = dd.id
-    ) d ON sh.id = d.venta_id
-`;
-
-/**
- * Incluye en el libro/anexo solo ventas cuyo DTE más reciente (último intento
- * por MAX(id) del JOIN deduplicado) tiene status válido. Excluye ventas sin DTE
- * (sin código de generación), rechazadas (REJECTED/ERROR) e invalidadas.
- * Requiere el alias \`d\` del DTE_JOIN_SQL.
- */
-const DTE_VALIDO_SQL = `(
-    d.venta_id IS NOT NULL
-    AND d.status NOT IN ('REJECTED', 'ERROR', 'INVALIDADO')
-    AND (d.ambiente IS NULL OR d.ambiente = '01')
-)`;
-
-/**
  * Summary Box with unified accounting style and credit notes support
  */
 const drawPdfSummaryBox = (doc, x, y, totals, title = 'RESUMEN') => {
@@ -68,12 +45,14 @@ const drawPdfSummaryBox = (doc, x, y, totals, title = 'RESUMEN') => {
         const hasAnticipo = totals.anticipo_cuenta && totals.anticipo_cuenta > 0;
         const hasNoSujeta = totals.no_sujeta !== undefined && (totals.no_sujeta > 0 || hasNc);
         const hasFovialCotrans = totals.fovial > 0 || totals.cotrans > 0;
+        const hasRoundingDiff = totals.rounding_diff !== undefined && Math.abs(n(totals.rounding_diff)) >= 0.01;
         const boxWidth = 260;
         let rowsCount = 5;
         if (hasNc) rowsCount += 2;
         if (hasNoSujeta) rowsCount += 1;
         if (hasFovialCotrans) rowsCount += 2;
         if (hasAnticipo) rowsCount += 1;
+        if (hasRoundingDiff) rowsCount += 1;
         const boxHeight = 28 + (rowsCount * 13);
 
         if (y + boxHeight > 510) {
@@ -131,6 +110,9 @@ const drawPdfSummaryBox = (doc, x, y, totals, title = 'RESUMEN') => {
 
         doc.moveTo(x + 8, rowY).lineTo(x + boxWidth - 8, rowY).lineWidth(0.75).strokeColor('#cbd5e1').stroke();
         rowY += 3;
+        if (hasRoundingDiff) {
+            drawRow('Dif. Redondeo vs 13%:', totals.rounding_diff);
+        }
         drawRow(hasNc ? 'TOTAL GENERAL NETO:' : 'TOTAL GENERAL:', totals.total, true);
         doc.restore();
         return y + boxHeight;
@@ -805,23 +787,12 @@ const getVatBookSalesTaxpayersPDF = async (req, res) => {
             branchName = branches[0]?.nombre || '---';
         }
 
-        const ccfFilterSql = `(
-            sh.tipo_documento IN ('03', '06')
-            OR (
-                sh.tipo_documento = '05'
-                AND (
-                    (c.nrc IS NOT NULL AND TRIM(c.nrc) != '')
-                    OR JSON_UNQUOTE(JSON_EXTRACT(d.json_original, '$.documentoRelacionado[0].tipoDocumento')) = '03'
-                )
-            )
-        )`;
-
         let whereClauses = [
             'sh.company_id = ?',
             'YEAR(sh.fecha_emision) = ?',
             'MONTH(sh.fecha_emision) = ?',
-            ccfFilterSql,
-            "sh.estado != 'ANULADO'",
+            TAXPAYER_DOCS_FILTER_SQL,
+            ACTIVE_SALE_STATUS_SQL,
             DTE_VALIDO_SQL
         ];
         let params = [companyId, year, month];
@@ -979,14 +950,15 @@ const getVatBookSalesTaxpayersPDF = async (req, res) => {
             drawPageHeader();
         }
 
-        // --- CÁLCULO DE IVA EN CUADRO RESUMEN ---
-        // Opción A (Original - Sumatoria estricta del IVA de cada DTE individual transmitido a Hacienda):
-        // const ivaOriginalSumatoria = t.iva;
-        // const totalOriginalSumatoria = t.total;
-
-        // Opción B (Solicitada - 13% exacto sobre el total gravado acumulado neto):
-        t.iva = Number((t.grav * 0.13).toFixed(2));
-        t.total = Number((t.grav + t.exe + (t.no_sujeta || 0) + t.iva + t.fovial + t.cotrans - (t.ret || 0)).toFixed(2));
+        // Preserve exact DTE sum so PDF matches detail rows, Excel export, F-07 liquidation, and Anexo 1 CSV
+        t.grav = Number(t.grav.toFixed(2));
+        t.exe = Number(t.exe.toFixed(2));
+        t.iva = Number(t.iva.toFixed(2));
+        t.fovial = Number(t.fovial.toFixed(2));
+        t.cotrans = Number(t.cotrans.toFixed(2));
+        t.ret = Number(t.ret.toFixed(2));
+        t.total = Number(t.total.toFixed(2));
+        t.rounding_diff = Number((t.iva - Number((t.grav * 0.13).toFixed(2))).toFixed(2));
 
         const boxX = startX + totalWidth - 260;
         const boxEndY = drawPdfSummaryBox(doc, boxX, doc.y + 10, t, 'RESUMEN VENTAS CCF');
@@ -1247,14 +1219,14 @@ const getVatBookSalesConsumersPDF = async (req, res) => {
                 drawPageHeader();
             }
 
-            // --- CÁLCULO DE IVA EN CUADRO RESUMEN ---
-            // Opción A (Original - Sumatoria estricta del IVA de cada DTE individual transmitido a Hacienda):
-            // const ivaOriginalSumatoria = t.iva;
-            // const totalOriginalSumatoria = t.total;
-
-            // Opción B (Solicitada - 13% exacto sobre el total gravado acumulado neto):
-            t.iva = Number((t.grav * 0.13).toFixed(2));
-            t.total = Number((t.grav + t.exe + (t.no_sujeta || 0) + t.iva + t.fovial + t.cotrans - (t.ret || 0)).toFixed(2));
+            // Preserve exact DTE sum so FAC PDF matches Excel export and F-07 liquidation
+            t.grav = Number(t.grav.toFixed(2));
+            t.exe = Number(t.exe.toFixed(2));
+            t.iva = Number(t.iva.toFixed(2));
+            t.fovial = Number(t.fovial.toFixed(2));
+            t.cotrans = Number(t.cotrans.toFixed(2));
+            t.total = Number(t.total.toFixed(2));
+            t.rounding_diff = Number((t.iva - Number((t.grav * 0.13).toFixed(2))).toFixed(2));
 
             const boxX = startX + totalWidth - 260;
             const boxEndY = drawPdfSummaryBox(doc, boxX, doc.y + 10, t, 'RESUMEN VENTAS FAC');
@@ -1347,14 +1319,14 @@ const getVatBookSalesConsumersPDF = async (req, res) => {
                 drawPageHeader();
             }
 
-            // --- CÁLCULO DE IVA EN CUADRO RESUMEN ---
-            // Opción A (Original - Sumatoria estricta del IVA de cada DTE individual transmitido a Hacienda):
-            // const ivaOriginalSumatoria = t.iva;
-            // const totalOriginalSumatoria = t.total;
-
-            // Opción B (Solicitada - 13% exacto sobre el total gravado acumulado neto):
-            t.iva = Number((t.grav * 0.13).toFixed(2));
-            t.total = Number((t.grav + t.exe + (t.no_sujeta || 0) + t.iva + t.fovial + t.cotrans - (t.ret || 0)).toFixed(2));
+            // Preserve exact DTE sum so FAC PDF matches Excel export and F-07 liquidation
+            t.grav = Number(t.grav.toFixed(2));
+            t.exe = Number(t.exe.toFixed(2));
+            t.iva = Number(t.iva.toFixed(2));
+            t.fovial = Number(t.fovial.toFixed(2));
+            t.cotrans = Number(t.cotrans.toFixed(2));
+            t.total = Number(t.total.toFixed(2));
+            t.rounding_diff = Number((t.iva - Number((t.grav * 0.13).toFixed(2))).toFixed(2));
 
             const boxX = startX + totalWidth - 260;
             const boxEndY = drawPdfSummaryBox(doc, boxX, doc.y + 10, t, 'RESUMEN VENTAS FAC');

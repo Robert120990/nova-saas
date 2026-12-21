@@ -1,5 +1,6 @@
 const pool = require('../../config/db');
 const reportPdfHelper = require('../../utils/reportPdfHelper');
+const { DTE_JOIN_SQL, DTE_VALID_SQL } = require('../vatBooks/vatSalesQuery.service');
 
 const ALLOWED_TAXPAYER_INCOME_TYPES = ['1', '2', '3', '4', '5', '6', '7', '8', '12'];
 
@@ -20,26 +21,6 @@ const PURCHASE_ALLOWED_MH_DOCS = new Set(['03', '05', '06', '09', '11', '12', '1
 // Central America country codes (CAT-020 / ISO) for FEX Anexo 2 routing
 const CA_COUNTRY_CODES = new Set(['9483', '9501', '9504', '9505', '9506', '9507', 'GT', 'HN', 'NI', 'CR', 'PA', 'BZ']);
 
-// Deduplicated latest DTE join per venta_id
-const DTE_JOIN_SQL = `
-    LEFT JOIN (
-        SELECT dd.venta_id, dd.codigo_generacion, dd.numero_control, dd.status, dd.sello_recepcion, dd.json_original, dd.ambiente
-        FROM dtes dd
-        INNER JOIN (
-            SELECT venta_id, MAX(id) AS max_id
-            FROM dtes
-            WHERE venta_id IS NOT NULL
-            GROUP BY venta_id
-        ) dm ON dm.max_id = dd.id
-    ) d ON sh.id = d.venta_id
-`;
-
-const DTE_VALID_SQL = `(
-    d.venta_id IS NOT NULL
-    AND d.status NOT IN ('REJECTED', 'ERROR', 'INVALIDADO')
-    AND (d.ambiente IS NULL OR d.ambiente = '01')
-)`;
-
 const toNum = (val) => {
     const parsed = parseFloat(val);
     return Number.isNaN(parsed) ? 0 : parsed;
@@ -52,6 +33,14 @@ const fmtAmount = (val) => Math.abs(toNum(val)).toFixed(2);
 const stripHyphens = (val) => String(val || '').replace(/[\s-]+/g, '').trim().toUpperCase();
 
 const cleanDocId = (val) => String(val || '').replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+
+const cleanNumericId = (val) => String(val || '').replace(/\D/g, '');
+
+const hasInvalidAlphanumericNrc = (rawNrc) => {
+    const trimmed = String(rawNrc || '').trim();
+    if (!trimmed) return false;
+    return /[^0-9\s-]/.test(trimmed);
+};
 
 const cleanCsvText = (val) => {
     if (!val) return '';
@@ -189,6 +178,8 @@ module.exports = {
     fmtAmount,
     stripHyphens,
     cleanDocId,
+    cleanNumericId,
+    hasInvalidAlphanumericNrc,
     cleanCsvText,
     formatMhDate,
     extractUuid32,

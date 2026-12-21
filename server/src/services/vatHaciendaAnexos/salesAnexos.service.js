@@ -1,5 +1,9 @@
 const pool = require('../../config/db');
 const {
+    TAXPAYER_DOCS_FILTER_SQL,
+    ACTIVE_SALE_STATUS_SQL
+} = require('../vatBooks/vatSalesQuery.service');
+const {
     ALLOWED_TAXPAYER_INCOME_TYPES,
     CA_COUNTRY_CODES,
     DTE_JOIN_SQL,
@@ -8,33 +12,25 @@ const {
     round2,
     stripHyphens,
     cleanDocId,
+    cleanNumericId,
+    hasInvalidAlphanumericNrc,
     cleanCsvText,
     formatMhDate,
     extractUuid32,
-    extractDuiIfNoNit
+    extractDuiIfNoNit,
+    safeJsonParse
 } = require('./anexosHelpers');
 
 /**
  * Fetch taxpayer sales rows (Anexo 1) for a given company, period, and optional branch.
  */
 async function fetchTaxpayersSalesRows({ companyId, branchId, year, month }) {
-    const ccfFilterSql = `(
-        sh.tipo_documento IN ('03', '06')
-        OR (
-            sh.tipo_documento = '05'
-            AND (
-                (c.nrc IS NOT NULL AND TRIM(c.nrc) != '')
-                OR JSON_UNQUOTE(JSON_EXTRACT(d.json_original, '$.documentoRelacionado[0].tipoDocumento')) = '03'
-            )
-        )
-    )`;
-
     const whereClauses = [
         'sh.company_id = ?',
         'YEAR(sh.fecha_emision) = ?',
         'MONTH(sh.fecha_emision) = ?',
-        ccfFilterSql,
-        "sh.estado NOT IN ('ANULADO', 'invalidado')",
+        TAXPAYER_DOCS_FILTER_SQL,
+        ACTIVE_SALE_STATUS_SQL,
         DTE_VALID_SQL
     ];
     const params = [companyId, year, month];
@@ -55,6 +51,7 @@ async function fetchTaxpayersSalesRows({ companyId, branchId, year, month }) {
             d.codigo_generacion AS dte_codigo_generacion,
             d.numero_control AS dte_numero_control,
             d.sello_recepcion AS dte_sello_recepcion,
+            JSON_EXTRACT(d.json_original, '$.resumen.tributos') AS dte_tributos,
             sh.total_exento,
             sh.total_nosujetas,
             sh.total_gravado,
@@ -77,75 +74,196 @@ async function fetchTaxpayersSalesRows({ companyId, branchId, year, month }) {
 }
 
 /**
+ * Resolves the sanitized numeric NRC/NIT for Anexo 1 column H.
+ * If customer_nrc is alphanumeric/corrupt (e.g., a vehicle plate), falls back to numeric NIT.
+ */
+function resolveTaxpayerIdForAnnex(row) {
+    const rawNrc = String(row.customer_nrc || '').trim();
+    const numericNrc = rawNrc && !hasInvalidAlphanumericNrc(rawNrc) ? cleanNumericId(rawNrc) : '';
+    if (numericNrc) return numericNrc;
+
+    const numericNit = cleanNumericId(row.customer_nit);
+    if (numericNit) return numericNit;
+
+    return cleanDocId(row.customer_nrc) || cleanDocId(row.customer_nit);
+}
+
+/**
+ * Extracts VAT (tributo code '20') from DTE resumen.tributos JSON if available.
+ */
+function extractDteVatFromRow(row) {
+    if (!row.dte_tributos) return null;
+    const tribs = safeJsonParse(row.dte_tributos);
+    if (!Array.isArray(tribs)) return null;
+    const vatEntry = tribs.find((t) => t && String(t.codigo) === '20');
+    return vatEntry ? round2(toNum(vatEntry.valor)) : 0;
+}
+
+/**
+ * Deterministically reconciles global VAT rounding drift across Anexo 1 taxpayer entries
+ * by adjusting at most $0.01 per row on debit fiscal and total, keeping gravadas untouched
+ * and every row within +/-$0.01 of round2(gravadas * 0.13).
+ */
+function reconcileTaxpayersRoundingEntries(entries) {
+    let sumGravCents = 0;
+    let sumDebCents = 0;
+
+    for (const e of entries) {
+        const sign = e.docType === '05' ? -1 : 1;
+        sumGravCents += sign * e.gravCents;
+        sumDebCents += sign * e.debCents;
+    }
+
+    const targetDebCents = Math.round(sumGravCents * 0.13);
+    let remainingDeltaCents = targetDebCents - sumDebCents; // negative => reduce VAT on positive docs
+    if (remainingDeltaCents === 0) {
+        return { adjustedCount: 0, deltaCents: 0 };
+    }
+
+    const stepDir = remainingDeltaCents < 0 ? -1 : 1;
+    let adjustedCount = 0;
+
+    // Pass 1: adjust positive (non-NC) rows that currently differ from round2(grav * 0.13) in the opposite direction
+    for (const e of entries) {
+        if (remainingDeltaCents === 0) break;
+        if (e.docType === '05' || e.gravCents <= 0) continue;
+        const expRowCents = Math.round(e.gravCents * 0.13);
+        const rowDiff = e.debCents - expRowCents;
+        if ((stepDir < 0 && rowDiff > 0 && e.debCents > 0) || (stepDir > 0 && rowDiff < 0)) {
+            e.debCents += stepDir;
+            e.totalCents += stepDir;
+            remainingDeltaCents -= stepDir;
+            adjustedCount++;
+        }
+    }
+
+    // Pass 2: adjust positive rows closest to the rounding midpoint (.xx5) keeping |deb - round2(grav*0.13)| <= 1 cent
+    if (remainingDeltaCents !== 0) {
+        const candidates = entries
+            .filter((e) => {
+                if (e.docType === '05' || e.gravCents <= 0) return false;
+                const expRowCents = Math.round(e.gravCents * 0.13);
+                if (stepDir < 0 && e.debCents <= 0) return false;
+                const newDiff = (e.debCents + stepDir) - expRowCents;
+                if (Math.abs(newDiff) > 1) return false;
+                const exactError = e.debCents - (e.gravCents * 0.13);
+                return stepDir < 0 ? exactError > 0 : exactError < 0;
+            })
+            .sort((a, b) => {
+                const errA = Math.abs(a.debCents - (a.gravCents * 0.13));
+                const errB = Math.abs(b.debCents - (b.gravCents * 0.13));
+                return errB - errA;
+            });
+
+        for (const e of candidates) {
+            if (remainingDeltaCents === 0) break;
+            e.debCents += stepDir;
+            e.totalCents += stepDir;
+            remainingDeltaCents -= stepDir;
+            adjustedCount++;
+        }
+    }
+
+    return { adjustedCount, deltaCents: targetDebCents - sumDebCents - remainingDeltaCents };
+}
+
+/**
  * Generate MH Anexo 1 (Ventas a Contribuyentes) CSV content (20 columns, semicolon-delimited, no header, no BOM, CRLF).
  */
-async function generateTaxpayersAnnexCsv({ companyId, branchId, year, month, tipoIngreso = '3' }) {
+async function generateTaxpayersAnnexCsv({ companyId, branchId, year, month, tipoIngreso = '3', reconcileRounding = false }) {
     const safeIncomeType = ALLOWED_TAXPAYER_INCOME_TYPES.includes(String(tipoIngreso))
         ? String(tipoIngreso)
         : '3';
 
     const rows = await fetchTaxpayersSalesRows({ companyId, branchId, year, month });
 
-    const lines = rows.map((row) => {
+    const entries = rows.map((row) => {
         const codGen = extractUuid32(row.dte_codigo_generacion, row.codigo_generacion);
         const sello = stripHyphens(row.dte_sello_recepcion || row.sello_recepcion);
         const numCtrl = stripHyphens(row.dte_numero_control || row.numero_control);
         const docClass = codGen ? '4' : '1';
         const docType = String(row.tipo_documento || '03').trim().padStart(2, '0');
 
-        const nrcOrNit = cleanDocId(row.customer_nrc) || cleanDocId(row.customer_nit);
+        const nrcOrNit = resolveTaxpayerIdForAnnex(row);
         const dui = nrcOrNit
             ? ''
             : extractDuiIfNoNit(nrcOrNit, row.customer_tipo_documento, row.customer_numero_documento);
 
-        const exentas = Math.abs(toNum(row.total_exento));
-        const noSujetas = Math.abs(toNum(row.total_nosujetas));
-        const gravadas = Math.abs(toNum(row.total_gravado));
-        const debitoFiscal = Math.abs(toNum(row.total_iva));
-        const totalVentas = exentas + noSujetas + gravadas + debitoFiscal;
+        const exentasCents = Math.round(Math.abs(toNum(row.total_exento)) * 100);
+        const noSujetasCents = Math.round(Math.abs(toNum(row.total_nosujetas)) * 100);
+        const gravCents = Math.round(Math.abs(toNum(row.total_gravado)) * 100);
+        const debCents = Math.round(Math.abs(toNum(row.total_iva)) * 100);
+        const totalCents = exentasCents + noSujetasCents + gravCents + debCents;
 
         let tipoOperacion = '1';
-        if (gravadas > 0 && (exentas > 0 || noSujetas > 0)) {
+        if (gravCents > 0 && (exentasCents > 0 || noSujetasCents > 0)) {
             tipoOperacion = '4';
-        } else if (gravadas > 0) {
+        } else if (gravCents > 0) {
             tipoOperacion = '1';
-        } else if (exentas > 0 || noSujetas > 0) {
+        } else if (exentasCents > 0 || noSujetasCents > 0) {
             tipoOperacion = '2';
         }
 
-        return [
-            formatMhDate(row.fecha_emision),
+        return {
+            fecha: formatMhDate(row.fecha_emision),
             docClass,
             docType,
             codGen,
             sello,
             numCtrl,
-            numCtrl,
             nrcOrNit,
-            cleanCsvText(row.customer_nombre || 'CLIENTE VARIOS'),
-            exentas.toFixed(2),
-            noSujetas.toFixed(2),
-            gravadas.toFixed(2),
-            debitoFiscal.toFixed(2),
-            '0.00',
-            '0.00',
-            totalVentas.toFixed(2),
+            nombre: cleanCsvText(row.customer_nombre || 'CLIENTE VARIOS'),
+            exentasCents,
+            noSujetasCents,
+            gravCents,
+            debCents,
+            totalCents,
             dui,
-            tipoOperacion,
-            safeIncomeType,
-            '1'
-        ].join(';');
+            tipoOperacion
+        };
     });
+
+    const reconciliation = reconcileRounding
+        ? reconcileTaxpayersRoundingEntries(entries)
+        : { adjustedCount: 0, deltaCents: 0 };
+
+    const lines = entries.map((e) => [
+        e.fecha,
+        e.docClass,
+        e.docType,
+        e.codGen,
+        e.sello,
+        e.numCtrl,
+        e.numCtrl,
+        e.nrcOrNit,
+        e.nombre,
+        (e.exentasCents / 100).toFixed(2),
+        (e.noSujetasCents / 100).toFixed(2),
+        (e.gravCents / 100).toFixed(2),
+        (e.debCents / 100).toFixed(2),
+        '0.00',
+        '0.00',
+        (e.totalCents / 100).toFixed(2),
+        e.dui,
+        e.tipoOperacion,
+        safeIncomeType,
+        '1'
+    ].join(';'));
 
     const paddedMonth = String(month).padStart(2, '0');
     return {
         csv: lines.join('\r\n'),
         count: rows.length,
+        reconciliation,
         filename: `ANEXO_CONTRIBUYENTES_${year}_${paddedMonth}.csv`
     };
 }
 
 function summarizeTaxpayers(rows) {
+    let invalidNrcCount = 0;
+    const invalidNrcSamples = [];
+    let dteDriftCount = 0;
+
     const totals = rows.reduce((acc, row) => {
         const sign = String(row.tipo_documento || '').trim() === '05' ? -1 : 1;
         const grav = sign * Math.abs(toNum(row.total_gravado));
@@ -158,15 +276,45 @@ function summarizeTaxpayers(rows) {
         acc.no_sujetas += ns;
         acc.debito_fiscal += iva;
         acc.total += grav + exe + ns + iva;
+
+        const rawNrc = String(row.customer_nrc || '').trim();
+        const resolvedId = resolveTaxpayerIdForAnnex(row);
+        if (hasInvalidAlphanumericNrc(rawNrc) || (!resolvedId && !extractDuiIfNoNit(resolvedId, row.customer_tipo_documento, row.customer_numero_documento))) {
+            invalidNrcCount += 1;
+            if (invalidNrcSamples.length < 5) {
+                invalidNrcSamples.push({
+                    numero_control: row.dte_numero_control || row.numero_control || '',
+                    customer_nombre: cleanCsvText(row.customer_nombre || 'CLIENTE VARIOS'),
+                    nrc: rawNrc || 'VACÍO'
+                });
+            }
+        }
+
+        const dteVat = extractDteVatFromRow(row);
+        if (dteVat !== null && Math.abs(Math.abs(toNum(row.total_iva)) - dteVat) > 0.001) {
+            dteDriftCount += 1;
+        }
+
         return acc;
     }, { count: 0, gravadas: 0, exentas: 0, no_sujetas: 0, debito_fiscal: 0, total: 0 });
 
+    const gravadas = round2(totals.gravadas);
+    const debitoFiscal = round2(totals.debito_fiscal);
+    const debitoTeorico13 = round2(gravadas * 0.13);
+    const diferenciaRedondeo = round2(debitoFiscal - debitoTeorico13);
+
     return {
         count: totals.count,
-        gravadas: round2(totals.gravadas),
+        gravadas,
         exentas: round2(totals.exentas),
         no_sujetas: round2(totals.no_sujetas),
-        debito_fiscal: round2(totals.debito_fiscal),
+        debito_fiscal: debitoFiscal,
+        debito_teorico_13: debitoTeorico13,
+        diferencia_redondeo: diferenciaRedondeo,
+        needs_rounding_reconciliation: Math.abs(diferenciaRedondeo) > 0.50,
+        invalid_nrc_count: invalidNrcCount,
+        invalid_nrc_samples: invalidNrcSamples,
+        dte_drift_count: dteDriftCount,
         total: round2(totals.total)
     };
 }

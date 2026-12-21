@@ -22,6 +22,7 @@ const buildAnnexOptions = (req, periodParams) => ({
     ...periodParams,
     tipoIngreso: req.query.tipo_ingreso || '3',
     clampFutureDates: req.query.clamp_future_dates === 'true' || req.query.clamp_future_dates === '1',
+    reconcileRounding: req.query.reconcile_rounding === 'true' || req.query.reconcile_rounding === '1',
     overrideF07: req.query.override_f07 === 'true' || req.query.override_f07 === '1',
     tipoOperacion: req.query.tipo_operacion,
     tipoClasificacion: req.query.tipo_clasificacion,
