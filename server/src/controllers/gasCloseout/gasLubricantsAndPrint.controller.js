@@ -626,11 +626,12 @@ exports.generarComplementaria = async (req, res) => {
                 const [existingDte] = await pool.query(`
                     SELECT sh.id, sh.codigo_generacion, sh.numero_control
                     FROM sales_headers sh
-                    JOIN dtes d ON (d.venta_id = sh.id OR (sh.codigo_generacion IS NOT NULL AND d.codigo_generacion = sh.codigo_generacion))
+                    LEFT JOIN dtes d_v ON d_v.venta_id = sh.id AND d_v.company_id = sh.company_id
+                    LEFT JOIN dtes d_c ON sh.codigo_generacion IS NOT NULL AND sh.codigo_generacion != '' AND d_c.codigo_generacion = sh.codigo_generacion AND d_c.company_id = sh.company_id
                     WHERE sh.company_id = ?
                       AND sh.branch_id = ?
                       AND sh.observaciones = ?
-                      AND d.status = 'ACCEPTED'
+                      AND COALESCE(d_c.status, d_v.status) = 'ACCEPTED'
                     LIMIT 1
                 `, [company_id, branch_id, obsComplementaria]);
 

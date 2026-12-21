@@ -38,26 +38,32 @@ const getTiendaStats = async (req, res) => {
                 cRowsRes,
                 chRowsRes
             ] = await Promise.all([
-                // 1. Active Store Shifts
-                pool.query(`
-                    SELECT 
-                        s.id, 
-                        s.shift_number, 
-                        sel.nombre as seller_name, 
-                        p.nombre as pos_name, 
-                        s.branch_id, 
-                        b.nombre as branch_name, 
-                        s.opening_balance, 
-                        s.start_time, 
-                        COALESCE(sales.total_sales, 0) as total_sales, 
-                        COALESCE(sales.cash_sales, 0) as cash_sales, 
-                        COALESCE(sales.card_sales, 0) as card_sales, 
-                        (s.opening_balance + COALESCE(sales.cash_sales, 0)) as cash_in_drawer
-                    FROM pos_shifts s
-                    JOIN sellers sel ON s.seller_id = sel.id
-                    JOIN points_of_sale p ON s.pos_id = p.id
-                    JOIN branches b ON s.branch_id = b.id
-                    LEFT JOIN (
+                // 1. Active Store Shifts (filter sales strictly to open shifts)
+                (async () => {
+                    const [openShifts] = await pool.query(`
+                        SELECT 
+                            s.id, 
+                            s.shift_number, 
+                            sel.nombre as seller_name, 
+                            p.nombre as pos_name, 
+                            s.branch_id, 
+                            b.nombre as branch_name, 
+                            s.opening_balance, 
+                            s.start_time
+                        FROM pos_shifts s
+                        JOIN sellers sel ON s.seller_id = sel.id
+                        JOIN points_of_sale p ON s.pos_id = p.id
+                        JOIN branches b ON s.branch_id = b.id
+                        WHERE s.company_id = ? AND s.status = 'open'
+                          AND (p.nombre LIKE '%TIENDA%' OR p.nombre LIKE '%SUPER%' OR p.nombre LIKE '%CONVENIENCIA%' OR p.nombre LIKE '%CAJA%')
+                          ${branchId ? 'AND s.branch_id = ?' : ''}
+                        ORDER BY s.start_time DESC
+                    `, branchId ? [companyId, branchId] : [companyId]);
+
+                    if (openShifts.length === 0) return [[]];
+
+                    const shiftIds = openShifts.map((s) => s.id);
+                    const [salesAgg] = await pool.query(`
                         SELECT 
                             h.shift_id,
                             SUM(h.total_pagar) as total_sales,
@@ -65,15 +71,32 @@ const getTiendaStats = async (req, res) => {
                             COALESCE(SUM(CASE WHEN sp.metodo_pago != '01' THEN sp.monto ELSE 0 END), 0) as card_sales
                         FROM sales_headers h
                         LEFT JOIN sales_payments sp ON sp.sale_id = h.id
-                        WHERE (h.estado != 'anulado' AND h.estado != 'ANULADO')
-                          AND NOT EXISTS (SELECT 1 FROM dtes WHERE venta_id = h.id AND status = 'INVALIDADO')
+                        LEFT JOIN dtes d_v ON d_v.venta_id = h.id AND d_v.company_id = h.company_id AND d_v.status = 'INVALIDADO'
+                        WHERE h.company_id = ?
+                          AND h.shift_id IN (?)
+                          AND h.estado NOT IN ('anulado', 'ANULADO')
+                          AND d_v.id IS NULL
                         GROUP BY h.shift_id
-                    ) sales ON sales.shift_id = s.id
-                    WHERE s.company_id = ? AND s.status = 'open'
-                      AND (p.nombre LIKE '%TIENDA%' OR p.nombre LIKE '%SUPER%' OR p.nombre LIKE '%CONVENIENCIA%' OR p.nombre LIKE '%CAJA%')
-                      ${branchId ? 'AND s.branch_id = ?' : ''}
-                    ORDER BY s.start_time DESC
-                `, branchId ? [companyId, branchId] : [companyId]).catch(e => { console.error('TIENDA SHIFTS ERR:', e); return [[]]; }),
+                    `, [companyId, shiftIds]);
+
+                    const salesByShift = new Map();
+                    for (const r of salesAgg) salesByShift.set(r.shift_id, r);
+
+                    return [openShifts.map((s) => {
+                        const agg = salesByShift.get(s.id);
+                        const totalSales = parseFloat(agg?.total_sales) || 0;
+                        const cashSales = parseFloat(agg?.cash_sales) || 0;
+                        const cardSales = parseFloat(agg?.card_sales) || 0;
+                        const openingBalance = parseFloat(s.opening_balance) || 0;
+                        return {
+                            ...s,
+                            total_sales: totalSales,
+                            cash_sales: cashSales,
+                            card_sales: cardSales,
+                            cash_in_drawer: openingBalance + cashSales
+                        };
+                    })];
+                })().catch(e => { console.error('TIENDA SHIFTS ERR:', e); return [[]]; }),
 
                 // 2. Top Selling Products (excluding fuels & lubricants)
                 pool.query(`

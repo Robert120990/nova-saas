@@ -59,37 +59,56 @@ const getPistaStats = async (req, res) => {
                     ORDER BY t.branch_id, t.codigo
                 `, branchId ? [companyId, branchId] : [companyId]).catch(e => { console.error('TANKS ERR:', e); return [[]]; }),
 
-                // 2. Active Pista Shifts
-                pool.query(`
-                    SELECT 
-                        s.id, 
-                        s.shift_number, 
-                        sel.nombre as seller_name, 
-                        p.nombre as pos_name, 
-                        s.branch_id, 
-                        b.nombre as branch_name, 
-                        s.start_time, 
-                        COALESCE(sales.total_sales, 0) as total_sales, 
-                        COALESCE(sales.sales_count, 0) as sales_count
-                    FROM pos_shifts s
-                    JOIN sellers sel ON s.seller_id = sel.id
-                    JOIN points_of_sale p ON s.pos_id = p.id
-                    JOIN branches b ON s.branch_id = b.id
-                    LEFT JOIN (
+                // 2. Active Pista Shifts (filter sales strictly to open shifts)
+                (async () => {
+                    const [openShifts] = await pool.query(`
                         SELECT 
-                            shift_id,
-                            SUM(total_pagar) as total_sales,
-                            COUNT(id) as sales_count
-                        FROM sales_headers
-                        WHERE (estado != 'anulado' AND estado != 'ANULADO')
-                          AND NOT EXISTS (SELECT 1 FROM dtes WHERE venta_id = sales_headers.id AND status = 'INVALIDADO')
-                        GROUP BY shift_id
-                    ) sales ON sales.shift_id = s.id
-                    WHERE s.company_id = ? AND s.status = 'open'
-                      AND (p.nombre LIKE '%PISTA%' OR p.nombre LIKE '%BOMBA%' OR b.nombre LIKE '%ESTACION%' OR b.nombre LIKE '%GAS%')
-                      ${branchId ? 'AND s.branch_id = ?' : ''}
-                    ORDER BY s.start_time DESC
-                `, branchId ? [companyId, branchId] : [companyId]).catch(e => { console.error('PISTA SHIFTS ERR:', e); return [[]]; }),
+                            s.id, 
+                            s.shift_number, 
+                            sel.nombre as seller_name, 
+                            p.nombre as pos_name, 
+                            s.branch_id, 
+                            b.nombre as branch_name, 
+                            s.start_time
+                        FROM pos_shifts s
+                        JOIN sellers sel ON s.seller_id = sel.id
+                        JOIN points_of_sale p ON s.pos_id = p.id
+                        JOIN branches b ON s.branch_id = b.id
+                        WHERE s.company_id = ? AND s.status = 'open'
+                          AND (p.nombre LIKE '%PISTA%' OR p.nombre LIKE '%BOMBA%' OR b.nombre LIKE '%ESTACION%' OR b.nombre LIKE '%GAS%')
+                          ${branchId ? 'AND s.branch_id = ?' : ''}
+                        ORDER BY s.start_time DESC
+                    `, branchId ? [companyId, branchId] : [companyId]);
+
+                    if (openShifts.length === 0) return [[]];
+
+                    const shiftIds = openShifts.map((s) => s.id);
+                    const [salesAgg] = await pool.query(`
+                        SELECT 
+                            h.shift_id,
+                            SUM(h.total_pagar) as total_sales,
+                            COUNT(h.id) as sales_count
+                        FROM sales_headers h
+                        LEFT JOIN dtes d_v ON d_v.venta_id = h.id AND d_v.company_id = h.company_id AND d_v.status = 'INVALIDADO'
+                        WHERE h.company_id = ?
+                          AND h.shift_id IN (?)
+                          AND h.estado NOT IN ('anulado', 'ANULADO')
+                          AND d_v.id IS NULL
+                        GROUP BY h.shift_id
+                    `, [companyId, shiftIds]);
+
+                    const salesByShift = new Map();
+                    for (const r of salesAgg) salesByShift.set(r.shift_id, r);
+
+                    return [openShifts.map((s) => {
+                        const agg = salesByShift.get(s.id);
+                        return {
+                            ...s,
+                            total_sales: agg?.total_sales ?? 0,
+                            sales_count: agg?.sales_count ?? 0
+                        };
+                    })];
+                })().catch(e => { console.error('PISTA SHIFTS ERR:', e); return [[]]; }),
 
                 // 3. Rejected DTEs today / active shifts (range condition instead of DATE())
                 pool.query(`

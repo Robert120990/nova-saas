@@ -4,11 +4,7 @@ const getPOS = async (req, res) => {
     const { branch_id, status, include_inactive } = req.query;
     try {
         let sql = `
-            SELECT p.*, b.nombre AS branch_name,
-                (
-                    (SELECT COUNT(*) FROM sales_headers sh WHERE sh.pos_id = p.id) +
-                    (SELECT COUNT(*) FROM pos_shifts ps WHERE ps.pos_id = p.id)
-                ) AS records_count
+            SELECT p.*, b.nombre AS branch_name
             FROM points_of_sale p 
             LEFT JOIN branches b ON p.branch_id = b.id 
             WHERE p.company_id = ?
@@ -29,6 +25,19 @@ const getPOS = async (req, res) => {
         sql += ` ORDER BY p.branch_id ASC, p.codigo ASC`;
 
         const [rows] = await pool.query(sql, params);
+        if (rows.length > 0) {
+            const posIds = rows.map(r => r.id);
+            const [[salesCounts], [shiftCounts]] = await Promise.all([
+                pool.query('SELECT pos_id, COUNT(*) AS cnt FROM sales_headers WHERE pos_id IN (?) GROUP BY pos_id', [posIds]),
+                pool.query('SELECT pos_id, COUNT(*) AS cnt FROM pos_shifts WHERE pos_id IN (?) GROUP BY pos_id', [posIds])
+            ]);
+            const countMap = new Map();
+            for (const r of salesCounts) countMap.set(r.pos_id, (countMap.get(r.pos_id) || 0) + Number(r.cnt || 0));
+            for (const r of shiftCounts) countMap.set(r.pos_id, (countMap.get(r.pos_id) || 0) + Number(r.cnt || 0));
+            for (const row of rows) {
+                row.records_count = countMap.get(row.id) || 0;
+            }
+        }
         res.json(rows);
     } catch (error) {
         console.error('Error getPOS:', error);

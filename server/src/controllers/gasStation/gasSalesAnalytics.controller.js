@@ -469,8 +469,8 @@ async function fetchComplementariasData(companyId, { start_date, end_date, branc
             sh.cotrans,
             sh.total_pagar,
             sh.observaciones,
-            d.sello_recepcion,
-            d.status AS dte_status,
+            COALESCE(d_c.sello_recepcion, d_v.sello_recepcion) AS sello_recepcion,
+            COALESCE(d_c.status, d_v.status) AS dte_status,
             si.id AS item_id,
             si.product_id,
             COALESCE(si.descripcion, 'Combustible') AS producto,
@@ -480,17 +480,19 @@ async function fetchComplementariasData(companyId, { start_date, end_date, branc
         FROM sales_headers sh
         JOIN pos_shifts ps ON sh.shift_id = ps.id
         LEFT JOIN branches b ON sh.branch_id = b.id
-        LEFT JOIN dtes d ON (d.venta_id = sh.id OR (sh.codigo_generacion IS NOT NULL AND d.codigo_generacion = sh.codigo_generacion))
+        LEFT JOIN dtes d_v ON d_v.venta_id = sh.id AND d_v.company_id = sh.company_id
+        LEFT JOIN dtes d_c ON sh.codigo_generacion IS NOT NULL AND sh.codigo_generacion != '' AND d_c.codigo_generacion = sh.codigo_generacion AND d_c.company_id = sh.company_id
         LEFT JOIN sales_items si ON si.sale_id = sh.id
         WHERE sh.company_id = ?
+          AND sh.fecha_emision BETWEEN DATE_SUB(?, INTERVAL 3 DAY) AND DATE_ADD(?, INTERVAL 3 DAY)
           AND sh.observaciones LIKE '%Complementaria%'
           AND sh.estado != 'anulado'
-          AND d.status = 'ACCEPTED'
-          AND COALESCE(ps.shift_date, DATE(sh.fecha_emision)) BETWEEN ? AND ?
+          AND COALESCE(d_c.status, d_v.status) = 'ACCEPTED'
+          AND COALESCE(ps.shift_date, sh.fecha_emision) BETWEEN ? AND ?
           ${branchFilter}
           ${shiftFilter}
         ORDER BY fecha_turno ASC, numero_turno ASC, sh.numero_control ASC, si.id ASC
-    `, [companyId, start_date, end_date, ...branchParams, ...shiftParams]);
+    `, [companyId, start_date, end_date, start_date, end_date, ...branchParams, ...shiftParams]);
 
     const daysMap = {};
     const productSummaryMap = {};

@@ -273,33 +273,37 @@ async function sendContingencyReport(contingencyId) {
 }
 
 async function getContingencyStatus(companyId) {
-    const [rows] = await pool.query(
-        'SELECT id, company_id, branch_id, ' +
-        'DATE_FORMAT(fecha_inicio, "%Y-%m-%d %H:%i:%s") as fecha_inicio, ' +
-        'DATE_FORMAT(fecha_fin, "%Y-%m-%d %H:%i:%s") as fecha_fin, ' +
-        'motivo, tipo_contingencia, estado, codigo_generacion, sello_recepcion, respuesta_hacienda, created_at, updated_at ' +
-        'FROM dte_contingencies WHERE company_id = ? ORDER BY id DESC LIMIT 10',
-        [companyId]
-    );
-
-    const [pendingCount] = await pool.query(
-        'SELECT COUNT(*) as count FROM dte_contingency_documents cd JOIN dte_contingencies c ON cd.contingency_id = c.id WHERE cd.estado_envio = ? AND c.company_id = ?',
-        ['PENDING', companyId]
-    );
-    const [sentCount] = await pool.query(
-        'SELECT COUNT(*) as count FROM dte_contingency_documents cd JOIN dte_contingencies c ON cd.contingency_id = c.id WHERE cd.estado_envio = ? AND c.company_id = ?',
-        ['SENT', companyId]
-    );
-
     const { isSimulatedOutage } = require('../config/haciendaConfig');
-    const [flagRows] = await pool.query('SELECT flag_value FROM system_runtime_flags WHERE flag_key = "simulated_outage" LIMIT 1');
+
+    const [[rows], [countsRows], [flagRows]] = await Promise.all([
+        pool.query(
+            'SELECT id, company_id, branch_id, ' +
+            'DATE_FORMAT(fecha_inicio, "%Y-%m-%d %H:%i:%s") as fecha_inicio, ' +
+            'DATE_FORMAT(fecha_fin, "%Y-%m-%d %H:%i:%s") as fecha_fin, ' +
+            'motivo, tipo_contingencia, estado, codigo_generacion, sello_recepcion, respuesta_hacienda, created_at, updated_at ' +
+            'FROM dte_contingencies WHERE company_id = ? ORDER BY id DESC LIMIT 10',
+            [companyId]
+        ),
+        pool.query(
+            `SELECT
+                COALESCE(SUM(cd.estado_envio = 'PENDING'), 0) AS pending_count,
+                COALESCE(SUM(cd.estado_envio = 'SENT'), 0) AS sent_count
+             FROM dte_contingencies c
+             INNER JOIN dte_contingency_documents cd ON cd.contingency_id = c.id
+             WHERE c.company_id = ?
+               AND cd.estado_envio IN ('PENDING', 'SENT')`,
+            [companyId]
+        ),
+        pool.query('SELECT flag_value FROM system_runtime_flags WHERE flag_key = "simulated_outage" LIMIT 1')
+    ]);
+
     const dbOutage = flagRows.length > 0 && (flagRows[0].flag_value === 'true' || flagRows[0].flag_value === '1');
 
     return {
         success: true,
         history: rows,
-        pendingDocs: pendingCount[0].count,
-        sentDocs: sentCount[0].count,
+        pendingDocs: Number(countsRows[0]?.pending_count || 0),
+        sentDocs: Number(countsRows[0]?.sent_count || 0),
         simulatedOutage: isSimulatedOutage() || dbOutage
     };
 }

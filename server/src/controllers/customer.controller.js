@@ -53,29 +53,56 @@ const getCustomers = async (req, res) => {
 
         let total = 0;
         const shouldSkipCount = skip_count === '1' || skip_count === 'true';
+        const idQuery = `SELECT c.id FROM customers c ${whereClause} ${orderByClause} LIMIT ? OFFSET ?`;
+        const idParams = [...whereParams, ...orderParams, parsedLimit, offset];
+
+        const [countResultWrap, [idRows]] = await Promise.all([
+            shouldSkipCount
+                ? Promise.resolve(null)
+                : pool.query(`SELECT COUNT(*) as total FROM customers c ${whereClause}`, whereParams),
+            pool.query(idQuery, idParams)
+        ]);
         if (!shouldSkipCount) {
-            const countQuery = `SELECT COUNT(*) as total FROM customers c ${whereClause}`;
-            const [countResult] = await pool.query(countQuery, whereParams);
-            total = countResult[0]?.total || 0;
+            total = countResultWrap[0][0]?.total || 0;
         }
 
-        const [rows] = await pool.query(`
-            SELECT c.*,
-                   d.description AS departamento_nombre,
-                   m.description AS municipio_nombre,
-                   dist.description AS distrito_nombre,
-                   a.description AS actividad_nombre,
-                   tp.description AS tipo_persona_nombre,
-                   (SELECT COUNT(*) FROM customer_fleets cf WHERE cf.customer_id = c.id AND cf.company_id = c.company_id AND cf.activo = 1) AS fleet_count
-            FROM customers c
-            LEFT JOIN cat_012_departamento d ON c.departamento = d.code
-            LEFT JOIN cat_013_municipio m ON c.municipio = m.code AND c.departamento = m.dep_code
-            LEFT JOIN cat_008_distrito dist ON c.distrito = dist.code AND c.departamento = dist.dep_code
-            LEFT JOIN cat_019_actividad_economica a ON c.codigo_actividad = a.code
-            LEFT JOIN cat_029_tipo_persona tp ON c.tipo_persona = tp.code
-            ${whereClause}
-            ${orderByClause} LIMIT ? OFFSET ?
-        `, [...whereParams, ...orderParams, parsedLimit, offset]);
+        let rows = [];
+        if (idRows.length > 0) {
+            const pageIds = idRows.map(r => r.id);
+            const [[detailRows], [fleetRows]] = await Promise.all([
+                pool.query(`
+                    SELECT c.*,
+                           d.description AS departamento_nombre,
+                           m.description AS municipio_nombre,
+                           dist.description AS distrito_nombre,
+                           a.description AS actividad_nombre,
+                           tp.description AS tipo_persona_nombre
+                    FROM customers c
+                    LEFT JOIN cat_012_departamento d ON c.departamento = d.code
+                    LEFT JOIN cat_013_municipio m ON c.municipio = m.code AND c.departamento = m.dep_code
+                    LEFT JOIN cat_008_distrito dist ON c.distrito = dist.code AND c.departamento = dist.dep_code
+                    LEFT JOIN cat_019_actividad_economica a ON c.codigo_actividad = a.code
+                    LEFT JOIN cat_029_tipo_persona tp ON c.tipo_persona = tp.code
+                    WHERE c.id IN (?)
+                `, [pageIds]),
+                pool.query(`
+                    SELECT customer_id, COUNT(*) AS cnt
+                    FROM customer_fleets
+                    WHERE company_id = ? AND activo = 1 AND customer_id IN (?)
+                    GROUP BY customer_id
+                `, [req.company_id, pageIds])
+            ]);
+
+            const fleetMap = new Map();
+            for (const f of fleetRows) fleetMap.set(f.customer_id, Number(f.cnt) || 0);
+
+            const detailMap = new Map();
+            for (const r of detailRows) {
+                r.fleet_count = fleetMap.get(r.id) || 0;
+                detailMap.set(r.id, r);
+            }
+            rows = pageIds.map(id => detailMap.get(id)).filter(Boolean);
+        }
 
         if (shouldSkipCount) {
             total = rows.length;

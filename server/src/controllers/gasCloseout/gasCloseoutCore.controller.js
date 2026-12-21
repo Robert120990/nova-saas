@@ -410,50 +410,101 @@ exports.getCloseouts = async (req, res) => {
             params.push(`%${search}%`, `%${search}%`);
         }
 
-        const [countResult] = await pool.query(
-            `SELECT COUNT(*) as total FROM gas_station_closeouts c ${where}`, params
-        );
+        const [[countResult], [baseRows]] = await Promise.all([
+            pool.query(`SELECT COUNT(*) as total FROM gas_station_closeouts c ${where}`, params),
+            pool.query(`
+                SELECT c.*, b.nombre as branch_name
+                FROM gas_station_closeouts c
+                LEFT JOIN branches b ON b.id = c.branch_id
+                ${where}
+                ORDER BY c.created_at DESC, c.id DESC
+                LIMIT ? OFFSET ?
+            `, [...params, parseInt(limit), parseInt(offset)])
+        ]);
         const total = countResult[0].total;
 
-        const [rows] = await pool.query(`
-            SELECT
-              c.*,
-              b.nombre as branch_name,
-              (SELECT COUNT(*) FROM gas_station_closeout_changes ch WHERE ch.closeout_id = c.id) as cambios_count,
-              COALESCE(rd.total_lecturas, 0) as total_lecturas,
-              ROUND(COALESCE(rd.total_monto, 0) + COALESCE(lb.total_lubricantes, 0), 2) as total_monto,
-              COALESCE(rd.total_monto, 0) as total_combustible,
-              COALESCE(lb.total_lubricantes, 0) as total_lubricantes,
-              COALESCE(rd.total_diferencia, 0) as total_diferencia,
-              ROUND(
-                (COALESCE(eg.total_gastos, 0) + COALESCE(re.total_remesas, 0) +
-                 COALESCE(cu.total_cupones, 0) + COALESCE(dc.total_descuentos, 0) +
-                 COALESCE(ad.total_adelantos, 0) + COALESCE(tj.total_tarjetas, 0) +
-                 COALESCE(ch.total_cheques, 0) +
-                 COALESCE(cr.total_creditos, 0) + COALESCE(vl.total_vales, 0) +
-                 COALESCE(ad2.total_anticipos_desp, 0) + COALESCE(tp.total_trupput_desp, 0)) -
-                (COALESCE(rd.total_monto, 0) + COALESCE(lb.total_lubricantes, 0)),
-                2
-              ) as total_diferencia_efectivo
-            FROM gas_station_closeouts c
-            LEFT JOIN branches b ON b.id = c.branch_id
-            LEFT JOIN (SELECT closeout_id, SUM(monto) as total_monto, SUM(diferencia) as total_diferencia, COUNT(*) as total_lecturas FROM gas_station_closeout_readings GROUP BY closeout_id) rd ON rd.closeout_id = c.id
-            LEFT JOIN (SELECT closeout_id, COALESCE(SUM(valor), 0) as total_gastos FROM gas_station_closeout_expenses GROUP BY closeout_id) eg ON eg.closeout_id = c.id
-            LEFT JOIN (SELECT closeout_id, COALESCE(SUM(monto), 0) as total_remesas FROM gas_station_closeout_remesas GROUP BY closeout_id) re ON re.closeout_id = c.id
-            LEFT JOIN (SELECT closeout_id, COALESCE(SUM(monto), 0) as total_cupones FROM gas_station_closeout_cupones GROUP BY closeout_id) cu ON cu.closeout_id = c.id
-            LEFT JOIN (SELECT closeout_id, COALESCE(SUM(total), 0) as total_descuentos FROM gas_station_closeout_descuentos GROUP BY closeout_id) dc ON dc.closeout_id = c.id
-            LEFT JOIN (SELECT closeout_id, COALESCE(SUM(monto), 0) as total_adelantos FROM gas_station_closeout_adelantos GROUP BY closeout_id) ad ON ad.closeout_id = c.id
-            LEFT JOIN (SELECT closeout_id, COALESCE(SUM(monto), 0) as total_tarjetas FROM gas_station_closeout_tarjetas GROUP BY closeout_id) tj ON tj.closeout_id = c.id
-            LEFT JOIN (SELECT closeout_id, COALESCE(SUM(monto), 0) as total_cheques FROM gas_station_closeout_cheques GROUP BY closeout_id) ch ON ch.closeout_id = c.id
-            LEFT JOIN (SELECT closeout_id, COALESCE(SUM(monto), 0) as total_creditos FROM gas_station_closeout_creditos GROUP BY closeout_id) cr ON cr.closeout_id = c.id
-            LEFT JOIN (SELECT closeout_id, COALESCE(SUM(monto), 0) as total_vales FROM gas_station_closeout_vales GROUP BY closeout_id) vl ON vl.closeout_id = c.id
-            LEFT JOIN (SELECT closeout_id, COALESCE(SUM(monto), 0) as total_anticipos_desp FROM gas_station_closeout_anticipos_despachados GROUP BY closeout_id) ad2 ON ad2.closeout_id = c.id
-            LEFT JOIN (SELECT closeout_id, COALESCE(SUM(monto), 0) as total_trupput_desp FROM gas_station_closeout_trupput_despachos GROUP BY closeout_id) tp ON tp.closeout_id = c.id
-            LEFT JOIN (SELECT closeout_id, COALESCE(SUM(total), 0) as total_lubricantes FROM gas_station_closeout_lubricant_readings GROUP BY closeout_id) lb ON lb.closeout_id = c.id
-            ${where}
-            ORDER BY c.created_at DESC
-            LIMIT ? OFFSET ?
-        `, [...params, parseInt(limit), parseInt(offset)]);
+        if (baseRows.length === 0) {
+            return res.json({ data: [], total, page: parseInt(page), totalPages: Math.ceil(total / limit) });
+        }
+
+        const pageIds = baseRows.map((r) => r.id);
+        const querySumMap = async (table, valueExpr) => {
+            const [aggRows] = await pool.query(
+                `SELECT closeout_id, COALESCE(SUM(${valueExpr}), 0) AS total_val FROM ${table} WHERE closeout_id IN (?) GROUP BY closeout_id`,
+                [pageIds]
+            );
+            const map = new Map();
+            for (const row of aggRows) map.set(row.closeout_id, parseFloat(row.total_val) || 0);
+            return map;
+        };
+
+        const [
+            [cambiosRows],
+            [readingsRows],
+            egMap,
+            reMap,
+            cuMap,
+            dcMap,
+            adMap,
+            tjMap,
+            chMap,
+            crMap,
+            vlMap,
+            ad2Map,
+            tpMap,
+            lbMap
+        ] = await Promise.all([
+            pool.query('SELECT closeout_id, COUNT(*) AS cnt FROM gas_station_closeout_changes WHERE closeout_id IN (?) GROUP BY closeout_id', [pageIds]),
+            pool.query('SELECT closeout_id, COALESCE(SUM(monto), 0) AS total_monto, COALESCE(SUM(diferencia), 0) AS total_diferencia, COUNT(*) AS total_lecturas FROM gas_station_closeout_readings WHERE closeout_id IN (?) GROUP BY closeout_id', [pageIds]),
+            querySumMap('gas_station_closeout_expenses', 'valor'),
+            querySumMap('gas_station_closeout_remesas', 'monto'),
+            querySumMap('gas_station_closeout_cupones', 'monto'),
+            querySumMap('gas_station_closeout_descuentos', 'total'),
+            querySumMap('gas_station_closeout_adelantos', 'monto'),
+            querySumMap('gas_station_closeout_tarjetas', 'monto'),
+            querySumMap('gas_station_closeout_cheques', 'monto'),
+            querySumMap('gas_station_closeout_creditos', 'monto'),
+            querySumMap('gas_station_closeout_vales', 'monto'),
+            querySumMap('gas_station_closeout_anticipos_despachados', 'monto'),
+            querySumMap('gas_station_closeout_trupput_despachos', 'monto'),
+            querySumMap('gas_station_closeout_lubricant_readings', 'total')
+        ]);
+
+        const cambiosMap = new Map();
+        for (const r of cambiosRows) cambiosMap.set(r.closeout_id, Number(r.cnt) || 0);
+
+        const readingsMap = new Map();
+        for (const r of readingsRows) {
+            readingsMap.set(r.closeout_id, {
+                total_monto: parseFloat(r.total_monto) || 0,
+                total_diferencia: parseFloat(r.total_diferencia) || 0,
+                total_lecturas: Number(r.total_lecturas) || 0
+            });
+        }
+
+        const round2 = (v) => Math.round((v + Number.EPSILON) * 100) / 100;
+        const rows = baseRows.map((c) => {
+            const rd = readingsMap.get(c.id) || { total_monto: 0, total_diferencia: 0, total_lecturas: 0 };
+            const totalLubricantes = lbMap.get(c.id) || 0;
+            const totalEntregado = (egMap.get(c.id) || 0) + (reMap.get(c.id) || 0)
+                + (cuMap.get(c.id) || 0) + (dcMap.get(c.id) || 0)
+                + (adMap.get(c.id) || 0) + (tjMap.get(c.id) || 0)
+                + (chMap.get(c.id) || 0) + (crMap.get(c.id) || 0)
+                + (vlMap.get(c.id) || 0) + (ad2Map.get(c.id) || 0)
+                + (tpMap.get(c.id) || 0);
+            const totalVenta = rd.total_monto + totalLubricantes;
+
+            return {
+                ...c,
+                cambios_count: cambiosMap.get(c.id) || 0,
+                total_lecturas: rd.total_lecturas,
+                total_monto: round2(totalVenta),
+                total_combustible: rd.total_monto,
+                total_lubricantes: totalLubricantes,
+                total_diferencia: rd.total_diferencia,
+                total_diferencia_efectivo: round2(totalEntregado - totalVenta)
+            };
+        });
 
         res.json({ data: rows, total, page: parseInt(page), totalPages: Math.ceil(total / limit) });
     } catch (error) {

@@ -490,7 +490,7 @@ const heartbeat = async (req, res) => {
         if (!sessionId) return res.json({ ok: true, forceLogout: false });
 
         const [sessions] = await pool.query(
-            'SELECT id, is_active, terminated_reason FROM user_sessions WHERE id = ?',
+            'SELECT id, is_active, terminated_reason, last_heartbeat FROM user_sessions WHERE id = ?',
             [sessionId]
         );
 
@@ -504,10 +504,16 @@ const heartbeat = async (req, res) => {
             });
         }
 
-        await pool.query(
-            'UPDATE user_sessions SET last_heartbeat = NOW() WHERE id = ?',
-            [sessionId]
-        );
+        const lastHb = sessions[0].last_heartbeat ? new Date(sessions[0].last_heartbeat).getTime() : 0;
+        if (!lastHb || (Date.now() - lastHb) >= 60000) {
+            await pool.query(
+                `UPDATE user_sessions
+                 SET last_heartbeat = NOW()
+                 WHERE id = ?
+                   AND (last_heartbeat IS NULL OR last_heartbeat < NOW() - INTERVAL 60 SECOND)`,
+                [sessionId]
+            );
+        }
 
         // Cleanup stale sessions every 30s
         if (!global._lastSessionCleanup || Date.now() - global._lastSessionCleanup > 30000) {
