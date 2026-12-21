@@ -4,6 +4,7 @@ const fs = require('fs');
 const notificationService = require('../services/notification.service');
 const { syncCertToFirmador } = require('../utils/certSync');
 const { parseFeIdLimitInput, ensureCompanyFeIdLimitColumn } = require('../utils/dteFeLimit');
+const { invalidateTenantAccessCache } = require('../middlewares/tenant');
 
 const SENSITIVE_COMPANY_FIELDS = [
     'api_password',
@@ -186,6 +187,9 @@ const createCompany = async (req, res) => {
         }
 
         await connection.commit();
+        if (req.user && req.user.id) {
+            invalidateTenantAccessCache(req.user.id, companyId);
+        }
         notificationService.notify('company_created', companyId, null, {
             empresa_id: companyId,
             razon_social: data.razon_social || '',

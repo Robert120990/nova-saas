@@ -1,4 +1,5 @@
 const pool = require('../config/db');
+const { invalidateTenantAccessCache } = require('../middlewares/tenant');
 
 const VALID_DASHBOARDS = ['general', 'pista', 'tienda', 'andelsa', 'server', 'energy'];
 const VALID_UPDATE_POLICIES = ['prompt', 'auto', 'manual'];
@@ -122,6 +123,7 @@ const updateRole = async (req, res) => {
             'UPDATE roles SET name = ?, permissions = ?, default_dashboard = ?, update_policy = ? WHERE id = ?',
             [name, JSON.stringify(perms), dash, policy, id]
         );
+        invalidateTenantAccessCache();
         res.json({ message: 'Rol actualizado', update_policy: policy });
     } catch (error) {
         res.status(500).json({ message: 'Error al actualizar rol' });
@@ -143,6 +145,7 @@ const deleteRole = async (req, res) => {
             'DELETE FROM roles WHERE id = ?',
             [id]
         );
+        invalidateTenantAccessCache();
         res.json({ message: 'Rol eliminado' });
     } catch (error) {
         res.status(500).json({ message: 'Error al eliminar rol' });

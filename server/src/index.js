@@ -226,6 +226,8 @@ const { startDailyBriefingCron } = require('./services/telegramDailyBriefing.ser
 const { startSuspiciousSalesDetector } = require('./services/suspiciousSalesDetector');
 const { startRrsAutoSyncCron } = require('./services/rrsVentasTiendaAutoSync.service');
 const { startEnergyAutoSyncCron } = require('./services/energySystem.service');
+const { startRetentionCleanupCron, stopRetentionCleanupCron } = require('./services/dbRetentionCleanup.service');
+const { flushAuditBuffer } = require('./services/audit.service');
 const { preloadHaciendaCatalogs } = require('./services/catalogCache.service');
 const { mailQueue } = require('./queue');
 
@@ -288,6 +290,7 @@ const gracefulShutdown = async (signal) => {
     forceExitTimer.unref();
 
     clearInterval(versionWatcherInterval);
+    try { stopRetentionCleanupCron(); } catch { /* ignore */ }
     try { stopTelegramBot(); } catch { /* ignore */ }
 
     // 1. Dejar de aceptar nuevas conexiones HTTP pero drenar las activas
@@ -311,7 +314,12 @@ const gracefulShutdown = async (signal) => {
         logger.error({ err: e.message }, 'Error cerrando mailQueue');
     }
 
-    // 3. Cerrar pool de base de datos
+    // 3. Flush pending audit logs and close database pool
+    try {
+        await flushAuditBuffer();
+    } catch (e) {
+        logger.error({ err: e.message }, 'Error drenando buffer de auditoría');
+    }
     try {
         const pool = require('./config/db');
         await pool.end();
@@ -346,6 +354,7 @@ server.listen(PORT, () => {
     startSuspiciousSalesDetector();
     startRrsAutoSyncCron();
     startEnergyAutoSyncCron();
+    startRetentionCleanupCron();
     preloadHaciendaCatalogs();
     syncAllCrtCertificates();
     if (typeof process.send === 'function') {

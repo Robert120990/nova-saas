@@ -76,7 +76,6 @@ const clearSessionCache = () => {
 };
 
 const verifyToken = async (req, res, next) => {
-    console.log('[DEBUG] verifyToken hit for:', req.method, req.path);
     const authHeader = req.headers['authorization'];
     const headerToken = authHeader && authHeader.split(' ')[1];
     const queryToken = req.method === 'GET' ? req.query?.token : undefined;

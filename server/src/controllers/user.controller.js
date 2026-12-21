@@ -3,6 +3,7 @@ const bcrypt = require('bcryptjs');
 const notificationService = require('../services/notification.service');
 const sessionService = require('../services/session.service');
 const { invalidateSessionCache } = require('../middlewares/auth');
+const { invalidateTenantAccessCache } = require('../middlewares/tenant');
 
 const isSuperAdmin = (req) => req.user?.role === 'SuperAdmin';
 
@@ -239,6 +240,7 @@ const updateUser = async (req, res) => {
         }
 
         await connection.commit();
+        invalidateTenantAccessCache(id);
         res.json({ message: 'Usuario actualizado' });
     } catch (error) {
         await connection.rollback();
@@ -313,6 +315,7 @@ const assignCompanyAccess = async (req, res) => {
         }
 
         await connection.commit();
+        invalidateTenantAccessCache(userId, companyId);
         res.json({ message: 'Acceso asignado correctamente' });
     } catch (error) {
         await connection.rollback();
@@ -445,6 +448,7 @@ const deleteCompanyAccess = async (req, res) => {
         );
 
         await connection.commit();
+        invalidateTenantAccessCache(userId, companyId);
         res.json({ message: 'Acceso eliminado correctamente' });
     } catch (error) {
         if (connection) await connection.rollback();
@@ -560,6 +564,7 @@ const assignBulkAccess = async (req, res) => {
         }
 
         await connection.commit();
+        for (const uid of userIds) invalidateTenantAccessCache(uid);
         res.json({
             message: `Accesos asignados exitosamente a ${userIds.length} usuario(s) en ${assignments.length} empresa(s)`
         });
@@ -666,6 +671,9 @@ const cloneUserAccess = async (req, res) => {
         }
 
         await connection.commit();
+        for (const targetId of targetUserIds) {
+            if (parseInt(targetId) !== parseInt(sourceUserId)) invalidateTenantAccessCache(targetId);
+        }
         res.json({ message: `Accesos clonados exitosamente a ${targetUserIds.length} usuario(s)` });
     } catch (error) {
         if (connection) await connection.rollback();
@@ -712,6 +720,9 @@ const bulkUpdateRole = async (req, res) => {
         }
 
         await connection.commit();
+        for (const item of items) {
+            if (item?.userId && item?.companyId) invalidateTenantAccessCache(item.userId, item.companyId);
+        }
         res.json({ message: `Rol actualizado en ${items.length} acceso(s)` });
     } catch (error) {
         if (connection) await connection.rollback();
@@ -760,6 +771,9 @@ const bulkDeleteAccess = async (req, res) => {
         }
 
         await connection.commit();
+        for (const item of items) {
+            if (item?.userId && item?.companyId) invalidateTenantAccessCache(item.userId, item.companyId);
+        }
         res.json({ message: `${items.length} acceso(s) eliminado(s) correctamente` });
     } catch (error) {
         if (connection) await connection.rollback();
@@ -814,6 +828,7 @@ const deleteUser = async (req, res) => {
         }
 
         await connection.commit();
+        invalidateTenantAccessCache(id);
         res.json({ message: 'Usuario eliminado correctamente' });
     } catch (error) {
         await connection.rollback();

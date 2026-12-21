@@ -35,11 +35,16 @@ async function detectForSettings(s) {
         [company_id, branch_id, lastId]
     );
 
-    const [branchRows] = await pool.query(
-        'SELECT nombre FROM branches WHERE id = ? AND company_id = ?',
-        [branch_id, company_id]
-    );
-    const sucursal = branchRows[0]?.nombre || `Sucursal ${branch_id}`;
+    let branchNameCache = null;
+    const getBranchName = async () => {
+        if (branchNameCache !== null) return branchNameCache;
+        const [branchRows] = await pool.query(
+            'SELECT nombre FROM branches WHERE id = ? AND company_id = ?',
+            [branch_id, company_id]
+        );
+        branchNameCache = branchRows[0]?.nombre || `Sucursal ${branch_id}`;
+        return branchNameCache;
+    };
 
     let maxId = lastId;
 
@@ -69,6 +74,7 @@ async function detectForSettings(s) {
         }
 
         if (motivos.length > 0) {
+            const sucursal = await getBranchName();
             await notify('sale_suspicious', company_id, branch_id, {
                 documento: sale.numero_control || `#${sale.id}`,
                 cliente: sale.cliente_nombre || 'Consumidor final',
@@ -84,38 +90,46 @@ async function detectForSettings(s) {
         }
     }
 
-    // Anulaciones frecuentes (dedup por ventana desde el último escaneo)
+    // Anulaciones frecuentes (dedup por ventana acotada desde el último escaneo)
+    let hasAnulacionAlert = false;
     if (parseInt(s.anulaciones_maximas || 0, 10) > 0) {
+        const windowMinutes = parseInt(s.ventana_anulaciones_min || 10, 10);
         const [anulaciones] = await pool.query(
             `SELECT seller_id, COUNT(*) as n
              FROM sales_headers
              WHERE company_id = ? AND branch_id = ?
                AND estado = 'ANULADO'
-               AND created_at >= COALESCE(?, NOW() - INTERVAL ? MINUTE)
+               AND created_at >= GREATEST(COALESCE(?, NOW() - INTERVAL ? MINUTE), NOW() - INTERVAL ? MINUTE)
              GROUP BY seller_id
              HAVING n >= ?`,
-            [company_id, branch_id, s.last_scan_at, parseInt(s.ventana_anulaciones_min || 10, 10), parseInt(s.anulaciones_maximas, 10)]
+            [company_id, branch_id, s.last_scan_at, windowMinutes, windowMinutes, parseInt(s.anulaciones_maximas, 10)]
         );
-        for (const a of anulaciones) {
-            await notify('sale_suspicious', company_id, branch_id, {
-                documento: `Vendedor #${a.seller_id}`,
-                cliente: '—',
-                monto: '0.00',
-                descuento: '0.00',
-                porcentaje_descuento: '0.0',
-                hora: '—',
-                usuario: `Vendedor #${a.seller_id}`,
-                sucursal,
-                motivo: `${a.n} anulaciones en ${s.ventana_anulaciones_min} minutos`,
-                anulaciones: a.n
-            });
+        if (anulaciones.length > 0) {
+            hasAnulacionAlert = true;
+            const sucursal = await getBranchName();
+            for (const a of anulaciones) {
+                await notify('sale_suspicious', company_id, branch_id, {
+                    documento: `Vendedor #${a.seller_id}`,
+                    cliente: '—',
+                    monto: '0.00',
+                    descuento: '0.00',
+                    porcentaje_descuento: '0.0',
+                    hora: '—',
+                    usuario: `Vendedor #${a.seller_id}`,
+                    sucursal,
+                    motivo: `${a.n} anulaciones en ${s.ventana_anulaciones_min} minutos`,
+                    anulaciones: a.n
+                });
+            }
         }
     }
 
-    await pool.query(
-        'UPDATE sale_suspicious_settings SET last_scan_sale_id = ?, last_scan_at = NOW() WHERE id = ?',
-        [maxId, settingsId]
-    );
+    if (maxId > lastId || hasAnulacionAlert) {
+        await pool.query(
+            'UPDATE sale_suspicious_settings SET last_scan_sale_id = ?, last_scan_at = NOW() WHERE id = ?',
+            [maxId, settingsId]
+        );
+    }
 }
 
 async function runDetection() {
