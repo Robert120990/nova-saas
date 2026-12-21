@@ -76,7 +76,7 @@ export default function Dashboard() {
             id: 'server',
             label: 'Servidor',
             icon: Server,
-            allowed: isSuperAdmin || permissions.includes('view_dashboard_server') || permissions.includes('view_server_metrics'),
+            allowed: isSuperAdmin || permissions.includes('view_dashboard_server') || permissions.includes('view_server_metrics') || permissions.includes('manage_server_terminal'),
             component: DashboardServer
         },
         {

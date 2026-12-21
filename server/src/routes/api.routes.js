@@ -396,8 +396,11 @@ router.post('/users/sessions/:id/terminate', checkPermission('manage_connected_u
 // Changelog (global, no tenant scope)
 router.get('/changelog', changelogController.getChangelog);
 
-// System Metrics (Monitor del Servidor - global, no tenant scope, protegido por permiso manage_server_terminal)
-router.get('/system/metrics', verifyToken, checkPermission('manage_server_terminal'), systemMetricsController.getSystemMetrics);
+// System Metrics (Monitor del Servidor - global, no tenant scope)
+const serverReadPermissions = ['manage_server_terminal', 'view_dashboard_server', 'view_server_metrics'];
+router.get('/system/metrics', verifyToken, checkPermission(serverReadPermissions), systemMetricsController.getSystemMetrics);
+router.get('/system/slow-queries', verifyToken, checkPermission(serverReadPermissions), systemMetricsController.getSlowQueries);
+router.post('/system/slow-queries/reset', verifyToken, checkPermission('manage_server_terminal'), systemMetricsController.resetSlowQueries);
 router.post('/system/trigger-deploy', verifyToken, checkPermission('manage_server_terminal'), systemMetricsController.triggerDeploy);
 
 // Terminal & SSH (global server maintenance, protected by verifyToken & manage_server_terminal)
