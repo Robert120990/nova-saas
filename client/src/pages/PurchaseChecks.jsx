@@ -567,6 +567,8 @@ const PurchaseChecks = () => {
             {/* Tabla y Tarjetas Móviles */}
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                 <Table
+                    compact={true}
+                    className="border-0 shadow-none rounded-none"
                     headers={['Fecha', 'Proveedor', 'Monto', 'Destino', 'Estado', 'N. Cheque', 'F. Entrega', 'Documento', 'Acciones']}
                     data={checks}
                     isLoading={listLoading}
@@ -681,44 +683,44 @@ const PurchaseChecks = () => {
                     renderRow={(c) => {
                         const hasNumCheque = Boolean(rrsNumChequeMap[c.id] || c.rrs_num_cheque);
                         return (
-                            <tr key={c.id} className="hover:bg-slate-50 transition-colors border-b border-slate-50 last:border-0">
-                                <td className="px-5 py-3 text-[9px] font-bold text-slate-400">
+                            <tr key={c.id} className="hover:bg-slate-50 transition-colors border-b border-slate-100 last:border-0 leading-tight">
+                                <td className="px-2.5 py-1 text-[9px] font-bold text-slate-400">
                                     {formatDate(c.fecha)}
                                 </td>
-                                <td className="px-5 py-3 text-[10px] font-bold text-slate-600 uppercase max-w-[200px] truncate">
+                                <td className="px-2.5 py-1 text-[10px] font-bold text-slate-600 uppercase max-w-[200px] truncate">
                                     {c.provider_nombre}
                                 </td>
-                                <td className="px-5 py-3 font-black text-slate-900 text-[10px]">
+                                <td className="px-2.5 py-1 font-black text-slate-900 text-[10px]">
                                     <Money value={c.monto} />
                                 </td>
-                                <td className="px-5 py-3">
+                                <td className="px-2.5 py-1">
                                     <span className={`px-2 py-0.5 rounded text-[8px] font-black uppercase tracking-widest ${c.destino === 'P' ? 'bg-blue-50 text-blue-600' : 'bg-emerald-50 text-emerald-600'}`}>
                                         {c.destino === 'P' ? 'PISTA' : 'TIENDA'}
                                     </span>
                                 </td>
-                                <td className="px-5 py-3">
+                                <td className="px-2.5 py-1">
                                     <span className={`px-2 py-0.5 rounded-full text-[8px] font-black uppercase tracking-widest ${c.status === 'ENTREGADO' ? 'bg-emerald-50 text-emerald-600' : c.status === 'SOLICITADO' ? 'bg-violet-50 text-violet-600' : 'bg-amber-50 text-amber-600'}`}>
                                         {c.status}
                                     </span>
                                 </td>
-                                <td className="px-5 py-3">
+                                <td className="px-2.5 py-1">
                                     <span className="text-[9px] font-black text-indigo-600 font-mono tracking-tight">
                                         {rrsNumChequeMap[c.id] || c.rrs_num_cheque || '—'}
                                     </span>
                                 </td>
-                                <td className="px-5 py-3 text-[9px] font-bold text-slate-400">
+                                <td className="px-2.5 py-1 text-[9px] font-bold text-slate-400">
                                     {formatDate(c.fecha_entrega)}
                                 </td>
-                                <td className="px-5 py-3 text-[9px] font-bold text-slate-500 max-w-[120px] truncate">
+                                <td className="px-2.5 py-1 text-[9px] font-bold text-slate-500 max-w-[120px] truncate">
                                     {c.documento || '—'}
                                 </td>
-                                <td className="px-5 py-3">
+                                <td className="px-2.5 py-1">
                                     <div className="flex justify-end gap-1">
                                         {c.status === 'PENDIENTE' && (
                                             <>
                                                 <button
                                                     onClick={() => openEditForm(c.id)}
-                                                    className="p-1.5 text-slate-600 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-all"
+                                                    className="p-1 text-slate-600 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-all"
                                                     title="Editar"
                                                 >
                                                     <Edit size={14} />
@@ -726,14 +728,14 @@ const PurchaseChecks = () => {
                                                 <button
                                                     onClick={() => handleRequest(c.id)}
                                                     disabled={requestMutation.isPending}
-                                                    className="p-1.5 text-slate-600 hover:text-violet-600 hover:bg-violet-50 rounded-lg transition-all disabled:opacity-40"
+                                                    className="p-1 text-slate-600 hover:text-violet-600 hover:bg-violet-50 rounded-lg transition-all disabled:opacity-40"
                                                     title="Solicitar a RRS"
                                                 >
                                                     <Send size={14} />
                                                 </button>
                                                 <button
                                                     onClick={() => handleDelete(c.id)}
-                                                    className="p-1.5 text-slate-600 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-all"
+                                                    className="p-1 text-slate-600 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-all"
                                                     title="Eliminar"
                                                 >
                                                     <Trash2 size={14} />
@@ -745,7 +747,7 @@ const PurchaseChecks = () => {
                                                 <button
                                                     onClick={() => openDeliverModal(c.id)}
                                                     disabled={!hasNumCheque}
-                                                    className="p-1.5 text-slate-600 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                                                    className="p-1 text-slate-600 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-all disabled:opacity-40 disabled:cursor-not-allowed"
                                                     title={hasNumCheque ? 'Entregar' : 'Esperando generación de cheque en RRS'}
                                                 >
                                                     <Handshake size={14} />
@@ -753,7 +755,7 @@ const PurchaseChecks = () => {
                                                 <button
                                                     onClick={() => handleRevert(c.id)}
                                                     disabled={revertMutation.isPending}
-                                                    className="p-1.5 text-slate-600 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-all disabled:opacity-40"
+                                                    className="p-1 text-slate-600 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-all disabled:opacity-40"
                                                     title="Revertir"
                                                 >
                                                     <Undo2 size={14} />
