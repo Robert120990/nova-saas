@@ -8,6 +8,12 @@ function clampHours(val) {
     return parseFloat(Math.max(-24, Math.min(24, num)).toFixed(2));
 }
 
+function normalizeTimeOrNull(val) {
+    if (typeof val !== 'string') return null;
+    const s = val.trim();
+    return /^\d{2}:\d{2}(:\d{2})?$/.test(s) ? s : null;
+}
+
 /**
  * Actualizar o registrar ajuste individual de horas extra (acepta valores negativos ej. -4h sábado o déficit)
  */
@@ -27,8 +33,8 @@ async function updateOvertimeEntry(companyId, userId, data) {
     const avicolaNum = horas_extra_avicola !== null && horas_extra_avicola !== undefined
         ? Math.max(0, clampHours(horas_extra_avicola))
         : 0;
-    const cleanEntrada = entrada && entrada !== '---' ? entrada : null;
-    const cleanSalida = salida && salida !== '---' ? salida : null;
+    const cleanEntrada = normalizeTimeOrNull(entrada);
+    const cleanSalida = normalizeTimeOrNull(salida);
 
     const conn = await pool.getConnection();
     try {
@@ -447,6 +453,7 @@ async function batchUpdateOvertimeEntries(companyId, userId, { entries = [], act
 }
 
 module.exports = {
+    normalizeTimeOrNull,
     updateOvertimeEntry,
     batchUpdateOvertimeEntries,
     freezePeriod,

@@ -3,6 +3,8 @@ const reportPdfHelper = require('../utils/reportPdfHelper');
 const excelService = require('./excel.service');
 const { getSettings, getHolidays } = require('./rhBiometricConfig.service');
 const { enrichReportWithAbsences } = require('./rhBiometricReportAbsences.helper');
+const { getDeviceSyncStatus, expandReportCalendarDays } = require('./rhBiometricReportCalendar.helper');
+const { getExcusedAbsenceSet, resolveAreaAndCategory } = require('./rhBiometricCortesSaldos.helper');
 const {
     extractDateOnly,
     extractTime,
@@ -15,7 +17,20 @@ async function getAttendanceReportData(companyId, filters = {}) {
     const rawStart = filters.startDate || filters.start_date;
     const rawEnd = filters.endDate || filters.end_date;
     const { branchId, departamentoId, search } = filters;
+    const includeAllDays = filters.includeAllDays === true
+        || filters.includeAllDays === 1
+        || filters.includeAllDays === '1'
+        || filters.includeAllDays === 'true';
     const settings = await getSettings(companyId);
+    const rules = {
+        modoCalculoJornada: settings.modo_calculo_jornada || 'neto_sin_almuerzo',
+        redondeoMinutos: parseInt(settings.redondeo_horas_extra_minutos, 10) || 0,
+        umbralRedondeoMinutos: parseInt(settings.umbral_redondeo_minutos, 10) || 15,
+        compensarSabado: !!settings.compensar_sabado,
+        horasJornadaSabado: parseFloat(settings.horas_jornada_sabado ?? 4.0),
+        permitirSaldoNegativo: !!settings.permitir_saldo_negativo,
+        horasJornadaDiaria: parseFloat(settings.horas_jornada_diaria ?? 8.0)
+    };
     const conditions = ['l.company_id = ?', '(e.id IS NULL OR COALESCE(e.omitir_marcador_digital, 0) = 0)'];
     const params = [companyId];
 
@@ -60,14 +75,19 @@ async function getAttendanceReportData(companyId, filters = {}) {
     if (startDate && endDate) {
         const [adjustments] = await pool.query(
             `SELECT empleado_id, device_uid, DATE_FORMAT(fecha, '%Y-%m-%d') as fecha_str,
-                    horas_extra_aprobadas, es_editado, observacion, congelado
+                    horas_extra_aprobadas, es_editado, es_dia_compensacion, observacion, congelado
              FROM rh_biometric_daily_overtime
              WHERE company_id = ? AND fecha >= ? AND fecha <= ?`,
             [companyId, startDate, endDate]
         );
         adjustments.forEach(a => {
             const fKey = a.fecha_str;
-            if (a.device_uid) adjMap.set(`${a.device_uid}_${fKey}`, a);
+            if (a.device_uid) {
+                const rawUid = String(a.device_uid).trim();
+                adjMap.set(`${rawUid}_${fKey}`, a);
+                const cleanUid = rawUid.replace(/^0+/, '');
+                if (cleanUid) adjMap.set(`uid_${cleanUid}_${fKey}`, a);
+            }
             if (a.empleado_id) adjMap.set(`emp_${a.empleado_id}_${fKey}`, a);
         });
     }
@@ -79,6 +99,10 @@ async function getAttendanceReportData(companyId, filters = {}) {
         if (!dateKey) continue;
         const key = `${p.empleado_id || `uid_${p.device_uid}`}_${dateKey}`;
         if (!grouped.has(key)) {
+            const areaInfo = resolveAreaAndCategory(p);
+            const defaultBase = rules.modoCalculoJornada === 'bruto_con_almuerzo'
+                ? (areaInfo.categoria === 'transporte' ? 8.0 : rules.horasJornadaDiaria)
+                : rules.horasJornadaDiaria;
             grouped.set(key, {
                 empleado_id: p.empleado_id,
                 device_uid: p.device_uid,
@@ -91,12 +115,16 @@ async function getAttendanceReportData(companyId, filters = {}) {
                 turno_nombre: p.turno_nombre || 'General',
                 hora_entrada_esperada: p.turno_hora_entrada || settings.hora_entrada || '08:00:00',
                 tolerancia_minutos: parseInt(p.turno_tolerancia ?? settings.tolerancia_entrada_minutos ?? 15, 10),
-                jornada_horas: parseFloat(p.turno_jornada_horas ?? settings.horas_jornada_diaria ?? 8.00),
+                jornada_horas: parseFloat(p.turno_jornada_horas ?? defaultBase),
                 punches: []
             });
         }
         grouped.get(key).punches.push(ptStr);
     }
+
+    const excusedSet = startDate && endDate
+        ? await getExcusedAbsenceSet(companyId, startDate, endDate)
+        : new Set();
 
     const reportRows = [];
     let totalMinutosTrabajados = 0;
@@ -109,13 +137,21 @@ async function getAttendanceReportData(companyId, filters = {}) {
     for (const item of grouped.values()) {
         const [, m, d] = item.fecha.split('-');
         const esFestivo = holidayMap.has(`${m}-${d}`);
+        const isExcusedDay = !!(item.empleado_id && excusedSet.has(`${item.empleado_id}_${item.fecha}`));
         const calc = evaluateDayAttendance(item.punches, {
             fecha: item.fecha,
             horaEntradaEsperada: item.hora_entrada_esperada,
             toleranciaMinutos: item.tolerancia_minutos,
             jornadaHoras: item.jornada_horas,
             exentoHorasExtras: item.exento_horas_extras,
-            esFestivo
+            esFestivo,
+            esAusenciaJustificada: isExcusedDay,
+            modoCalculoJornada: rules.modoCalculoJornada,
+            redondeoMinutos: rules.redondeoMinutos,
+            umbralRedondeoMinutos: rules.umbralRedondeoMinutos,
+            compensarSabado: rules.compensarSabado,
+            horasJornadaSabado: rules.horasJornadaSabado,
+            permitirSaldoNegativo: rules.permitirSaldoNegativo
         });
 
         totalMinutosTrabajados += calc.minutosTrabajados;
@@ -126,9 +162,15 @@ async function getAttendanceReportData(companyId, filters = {}) {
         let heDiurnas = calc.horasExtraDiurnas;
         let heNocturnas = calc.horasExtraNocturnas;
 
-        const adj = adjMap.get(`${item.device_uid}_${item.fecha}`)
+        const uidRaw = String(item.device_uid || '').trim();
+        const uidClean = uidRaw.replace(/^0+/, '');
+        const codRaw = String(item.codigo || '').trim();
+        const codClean = codRaw.replace(/^0+/, '');
+        const adj = adjMap.get(`${uidRaw}_${item.fecha}`)
+            || (uidClean ? adjMap.get(`uid_${uidClean}_${item.fecha}`) : null)
             || (item.empleado_id ? adjMap.get(`emp_${item.empleado_id}_${item.fecha}`) : null)
-            || adjMap.get(`${item.codigo}_${item.fecha}`);
+            || adjMap.get(`${codRaw}_${item.fecha}`)
+            || (codClean ? adjMap.get(`uid_${codClean}_${item.fecha}`) : null);
         if (adj && adj.horas_extra_aprobadas !== null) {
             horasExtra = parseFloat(Number(adj.horas_extra_aprobadas).toFixed(2));
             if (horasExtra <= 0) {
@@ -163,11 +205,15 @@ async function getAttendanceReportData(companyId, filters = {}) {
             horas_trabajadas: calc.horasTrabajadas,
             minutos_tardanza: calc.minutosTardanza,
             es_llegada_tarde: calc.esLlegadaTarde,
+            horas_extra_calculadas: calc.horasExtraCalculadas,
             horas_extra: horasExtra,
             horas_extra_diurnas: heDiurnas,
             horas_extra_nocturnas: heNocturnas,
+            es_sabado: calc.esSabado,
             es_domingo: calc.esDomingo,
             es_festivo: calc.esFestivo,
+            es_dia_compensacion: false,
+            es_sin_marcacion: false,
             es_marcacion_incompleta: calc.esMarcacionIncompleta,
             alerta_marcacion: calc.alertaMarcacion,
             es_editado: adj ? !!adj.es_editado : false,
@@ -179,6 +225,7 @@ async function getAttendanceReportData(companyId, filters = {}) {
 
     const summary = {
         total_registros: reportRows.length,
+        total_dias_trabajados: reportRows.filter(r => Number(r.horas_trabajadas || 0) > 0).length,
         total_horas_trabajadas: parseFloat((totalMinutosTrabajados / 60).toFixed(2)),
         total_llegadas_tarde: totalLlegadasTarde,
         total_horas_extra: parseFloat(totalHorasExtra.toFixed(2)),
@@ -187,8 +234,30 @@ async function getAttendanceReportData(companyId, filters = {}) {
         total_incompletas: totalIncompletas
     };
     await enrichReportWithAbsences(companyId, { ...filters, startDate, endDate }, reportRows, summary, holidayMap, settings);
+    const syncStatus = await getDeviceSyncStatus(companyId, endDate);
+    await expandReportCalendarDays(companyId, {
+        startDate,
+        endDate,
+        branchId,
+        departamentoId,
+        search,
+        includeAllDays,
+        rules,
+        holidayMap,
+        excusedSet,
+        adjMap,
+        syncStatus,
+        reportRows
+    });
 
-    return { rows: reportRows, summary };
+    reportRows.sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)) || String(a.nombre).localeCompare(String(b.nombre), 'es'));
+    summary.total_registros = reportRows.length;
+    summary.total_dias_trabajados = reportRows.filter(r => Number(r.horas_trabajadas || 0) > 0).length;
+    summary.total_horas_extra = parseFloat(reportRows.reduce((s, r) => s + Number(r.horas_extra || 0), 0).toFixed(2));
+    summary.total_horas_extra_diurnas = parseFloat(reportRows.reduce((s, r) => s + Number(r.horas_extra_diurnas || 0), 0).toFixed(2));
+    summary.total_horas_extra_nocturnas = parseFloat(reportRows.reduce((s, r) => s + Number(r.horas_extra_nocturnas || 0), 0).toFixed(2));
+
+    return { rows: reportRows, summary, sync_status: syncStatus };
 }
 
 async function generateAttendancePdf(companyId, filters = {}) {
@@ -231,13 +300,17 @@ async function generateAttendancePdf(companyId, filters = {}) {
         doc.fontSize(6).font('Helvetica').fillColor('#334155');
         doc.text(reportPdfHelper.formatDate(r.fecha), cols[0].x, y, { width: cols[0].w, align: 'left', lineBreak: false });
         doc.text(r.codigo || '---', cols[1].x, y, { width: cols[1].w, align: 'left', lineBreak: false });
-        doc.font('Helvetica-Bold').text(r.nombre, cols[2].x, y, { width: cols[2].w, align: 'left', lineBreak: false });
-        doc.font('Helvetica').text(r.turno || 'General', cols[3].x, y, { width: cols[3].w, align: 'left', lineBreak: false });
-        doc.text(r.departamento, cols[4].x, y, { width: cols[4].w, align: 'left', lineBreak: false });
+        doc.font('Helvetica-Bold').text(r.nombre, cols[2].x, y, { width: cols[2].w, align: 'left', lineBreak: false, ellipsis: true });
+        doc.font('Helvetica').text(r.turno || 'General', cols[3].x, y, { width: cols[3].w, align: 'left', lineBreak: false, ellipsis: true });
+        doc.text(r.departamento, cols[4].x, y, { width: cols[4].w, align: 'left', lineBreak: false, ellipsis: true });
 
         if (r.es_ausencia) {
             const absColor = r.ausencia_estado === 'pendiente' ? '#b45309' : (r.ausencia_goce ? '#0369a1' : '#b91c1c');
-            doc.font('Helvetica-Bold').fillColor(absColor).text(r.observacion || r.entrada, cols[5].x, y, { width: 166, align: 'left', lineBreak: false });
+            doc.font('Helvetica-Bold').fillColor(absColor).text(r.observacion || r.entrada, cols[5].x, y, { width: 166, align: 'left', lineBreak: false, ellipsis: true });
+            doc.font('Helvetica').fillColor('#334155');
+        } else if (r.es_sin_marcacion) {
+            const mutColor = r.es_dia_compensacion ? '#b91c1c' : '#64748b';
+            doc.font('Helvetica-Bold').fillColor(mutColor).text(r.observacion || r.entrada, cols[5].x, y, { width: 166, align: 'left', lineBreak: false, ellipsis: true });
             doc.font('Helvetica').fillColor('#334155');
         } else {
             doc.text(r.entrada, cols[5].x, y, { width: cols[5].w, align: 'center', lineBreak: false });
@@ -258,6 +331,10 @@ async function generateAttendancePdf(companyId, filters = {}) {
         if (r.horas_extra > 0) {
             const heLabel = `${formatDecimalHoursText(r.horas_extra, true)} (${r.horas_extra.toFixed(2)}h)`;
             doc.font('Helvetica-Bold').fillColor('#15803d').text(heLabel, cols[11].x, y, { width: cols[11].w, align: 'right', lineBreak: false });
+            doc.font('Helvetica').fillColor('#334155');
+        } else if (r.horas_extra < 0) {
+            const heLabel = `${formatDecimalHoursText(r.horas_extra, true)} (${Number(r.horas_extra).toFixed(2)}h)`;
+            doc.font('Helvetica-Bold').fillColor('#b91c1c').text(heLabel, cols[11].x, y, { width: cols[11].w, align: 'right', lineBreak: false });
             doc.font('Helvetica').fillColor('#334155');
         } else if (r.es_marcacion_incompleta) {
             doc.font('Helvetica-Bold').fillColor('#b45309').text('Incompleta', cols[11].x, y, { width: cols[11].w, align: 'right', lineBreak: false });
@@ -303,7 +380,7 @@ async function generateAttendanceExcel(companyId, filters = {}) {
         horas_trabajadas_fmt: formatDecimalHoursText(r.horas_trabajadas, true),
         horas_trabajadas: r.horas_trabajadas || 0,
         minutos_tardanza: r.minutos_tardanza || 0,
-        horas_extra_fmt: r.horas_extra > 0 ? formatDecimalHoursText(r.horas_extra, true) : '0m',
+        horas_extra_fmt: r.horas_extra !== 0 ? formatDecimalHoursText(r.horas_extra, true) : '0m',
         horas_extra: r.horas_extra || 0,
         horas_extra_diurnas: r.horas_extra_diurnas || 0,
         horas_extra_nocturnas: r.horas_extra_nocturnas || 0,

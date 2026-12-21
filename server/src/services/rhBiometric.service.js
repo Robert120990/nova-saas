@@ -30,6 +30,30 @@ const VERIFY_TYPE_MAP = {
 };
 
 /**
+ * Clasifica el tipo de marcación según la hora local y el turno del colaborador.
+ * Evita huecos entre 14:30 y 15:00 y soporta turnos tempranos/de ruta (ej. 04:00-12:00).
+ */
+function classifyPunchType(timePart, shiftInfo = null) {
+    if (!timePart || typeof timePart !== 'string') return 'entrada';
+    const horaEntrada = shiftInfo?.hora_entrada ? String(shiftInfo.hora_entrada).slice(0, 8) : '';
+    const horaSalida = shiftInfo?.hora_salida ? String(shiftInfo.hora_salida).slice(0, 8) : '';
+
+    if (horaEntrada && horaSalida && horaEntrada <= '05:30:00' && horaSalida <= '14:30:00') {
+        const toMins = (hhmmss) => {
+            const [h, m] = hhmmss.split(':').map(Number);
+            return (h || 0) * 60 + (m || 0);
+        };
+        const cutoffMins = Math.min(toMins(horaSalida), toMins(horaEntrada) + 270);
+        return toMins(timePart) >= cutoffMins ? 'salida' : 'entrada';
+    }
+
+    if (timePart >= '14:30:00') return 'salida';
+    if (timePart >= '11:30:00' && timePart < '13:00:00') return 'salida_almuerzo';
+    if (timePart >= '13:00:00' && timePart < '14:30:00') return 'entrada_almuerzo';
+    return 'entrada';
+}
+
+/**
  * Procesa un lote de marcaciones enviadas por el conector LAN.
  * Vinculación ESTRICTA por `codigo_biometrico` (nunca cruza por `codigo` de planilla ni `emp.id`).
  */
@@ -39,19 +63,25 @@ async function processBatchPunches(companyId, deviceId, punches = []) {
     }
 
     const [employees] = await pool.query(
-        `SELECT id, codigo_biometrico
-         FROM rh_empleados
-         WHERE company_id = ? AND codigo_biometrico IS NOT NULL AND codigo_biometrico != ''`,
+        `SELECT e.id, e.codigo_biometrico, t.hora_entrada, t.hora_salida
+         FROM rh_empleados e
+         LEFT JOIN rh_turnos t ON t.id = e.turno_id
+         WHERE e.company_id = ? AND e.codigo_biometrico IS NOT NULL AND e.codigo_biometrico != ''`,
         [companyId]
     );
 
     const empMap = new Map();
+    const empShiftMap = new Map();
     for (const emp of employees) {
         const bio = String(emp.codigo_biometrico).trim().toLowerCase();
         if (!bio) continue;
         empMap.set(bio, emp.id);
         const bioNoZero = bio.replace(/^0+/, '');
         if (bioNoZero) empMap.set(bioNoZero, emp.id);
+        empShiftMap.set(emp.id, {
+            hora_entrada: emp.hora_entrada || null,
+            hora_salida: emp.hora_salida || null
+        });
     }
 
     let insertedCount = 0;
@@ -81,10 +111,8 @@ async function processBatchPunches(companyId, deviceId, punches = []) {
         let punchType = p.punch_type || (p.punch_code !== undefined && p.punch_code > 0 ? PUNCH_TYPE_MAP[punchCode] : null);
         const timePart = normalizedTime.slice(11, 19);
         if (!punchType) {
-            if (timePart >= '15:00:00') punchType = 'salida';
-            else if (timePart >= '11:30:00' && timePart < '13:00:00') punchType = 'salida_almuerzo';
-            else if (timePart >= '13:00:00' && timePart < '14:30:00') punchType = 'entrada_almuerzo';
-            else punchType = 'entrada';
+            const shiftInfo = empleadoId ? empShiftMap.get(empleadoId) : null;
+            punchType = classifyPunchType(timePart, shiftInfo);
         }
 
         const verifyType = typeof p.verify_type === 'number' ? p.verify_type : (typeof p.verifyType === 'number' ? p.verifyType : 1);
@@ -296,6 +324,7 @@ async function getAttendanceLogs(companyId, query = {}) {
 
 module.exports = {
     ...deviceService,
+    classifyPunchType,
     processBatchPunches,
     createManualPunch,
     updateManualPunch,
