@@ -57,13 +57,13 @@ const writeVersionManifest = () => {
   };
 };
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   define: {
     __APP_VERSION__: JSON.stringify(commitHash),
     __APP_SEMANTIC_VERSION__: JSON.stringify(semanticVersion)
   },
   plugins: [
-    basicSsl(),
+    command === 'serve' ? basicSsl() : null,
     react(),
     writeVersionManifest(),
     VitePWA({
@@ -77,8 +77,10 @@ export default defineConfig({
         navigateFallbackDenylist: [/^\/api/, /^\/uploads/, /^\/ws/, /^\/health/],
       }
     })
-  ],
+  ].filter(Boolean),
   build: {
+    reportCompressedSize: false,
+    sourcemap: false,
     chunkSizeWarningLimit: 1000,
     rollupOptions: {
       output: {
@@ -106,4 +108,4 @@ export default defineConfig({
       '/health': { target: 'http://127.0.0.1:4000', xfwd: true }
     }
   }
-})
+}))

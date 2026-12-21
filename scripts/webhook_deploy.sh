@@ -99,22 +99,50 @@ fi
 if [ -f "$APP_DIR/scripts/release-gate.js" ]; then
     node "$APP_DIR/scripts/release-gate.js" stage building_client >> "$LOG_FILE" 2>&1 || true
 fi
-echo "[$(date '+%Y-%m-%d %H:%M:%S')] [BUILD] Compilando frontend cliente Vite en dist-staging..." >> "$LOG_FILE"
-cd "$APP_DIR/client"
-npm install --prefer-offline >> "$LOG_FILE" 2>&1 || true
-rm -rf dist-staging dist-old
-npx vite build --outDir dist-staging >> "$LOG_FILE" 2>&1
-
-if [ ! -f "$APP_DIR/client/dist-staging/index.html" ] || [ ! -f "$APP_DIR/client/dist-staging/version.json" ]; then
-    echo "[$(date '+%Y-%m-%d %H:%M:%S')] [ERROR] Compilación incompleta en dist-staging." >> "$LOG_FILE"
-    exit 1
+REUSE_CLIENT_DIST=0
+if [ -n "$TARGET_COMMIT" ] && [ -f "$APP_DIR/client/dist/index.html" ] && [ -f "$APP_DIR/client/dist/version.json" ]; then
+    DIST_COMMIT=$(node -e "try{const v=require('$APP_DIR/client/dist/version.json');console.log(v.commit||'');}catch{console.log('');}" 2>/dev/null || echo "")
+    if [ -n "$DIST_COMMIT" ] && [ "$DIST_COMMIT" != "unknown" ] && git -C "$APP_DIR" cat-file -e "${DIST_COMMIT}^{commit}" 2>/dev/null; then
+        CLIENT_DIFF=$(git -C "$APP_DIR" diff --name-only "$DIST_COMMIT" "$TARGET_COMMIT" -- client/ 2>/dev/null || echo "__DIFF_ERR__")
+        if [ -z "$CLIENT_DIFF" ]; then
+            REUSE_CLIENT_DIST=1
+        fi
+    fi
 fi
 
-if [ -d "$APP_DIR/client/dist" ]; then
-    mv "$APP_DIR/client/dist" "$APP_DIR/client/dist-old"
+if [ "$REUSE_CLIENT_DIST" -eq 1 ]; then
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] [BUILD] Sin cambios en client/ desde $DIST_COMMIT; reutilizando client/dist y actualizando version.json..." >> "$LOG_FILE"
+    COMMIT_COUNT=$(git -C "$APP_DIR" rev-list --count HEAD 2>/dev/null || echo "0")
+    node -e "
+const fs = require('fs');
+const vp = '$APP_DIR/client/dist/version.json';
+let prev = {};
+try { prev = JSON.parse(fs.readFileSync(vp, 'utf8')); } catch {}
+const count = parseInt('$COMMIT_COUNT', 10);
+const version = (!Number.isNaN(count) && count >= 1000) ? 'v2.08.' + String(count - 999).padStart(2, '0') : 'v2.07.' + String(count || 0).padStart(2, '0');
+const next = { commit: '$TARGET_COMMIT', version, builtAt: prev.builtAt || new Date().toISOString(), reusedFrom: '$DIST_COMMIT' };
+fs.writeFileSync(vp + '.tmp', JSON.stringify(next, null, 2) + '\n', 'utf8');
+fs.renameSync(vp + '.tmp', vp);
+" >> "$LOG_FILE" 2>&1
+else
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] [BUILD] Compilando frontend cliente Vite en dist-staging..." >> "$LOG_FILE"
+    cd "$APP_DIR/client"
+    npm install --prefer-offline >> "$LOG_FILE" 2>&1 || true
+    rm -rf dist-staging dist-old
+    export NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=2048}"
+    npx vite build --outDir dist-staging >> "$LOG_FILE" 2>&1
+
+    if [ ! -f "$APP_DIR/client/dist-staging/index.html" ] || [ ! -f "$APP_DIR/client/dist-staging/version.json" ]; then
+        echo "[$(date '+%Y-%m-%d %H:%M:%S')] [ERROR] Compilación incompleta en dist-staging." >> "$LOG_FILE"
+        exit 1
+    fi
+
+    if [ -d "$APP_DIR/client/dist" ]; then
+        mv "$APP_DIR/client/dist" "$APP_DIR/client/dist-old"
+    fi
+    mv "$APP_DIR/client/dist-staging" "$APP_DIR/client/dist"
+    rm -rf "$APP_DIR/client/dist-old"
 fi
-mv "$APP_DIR/client/dist-staging" "$APP_DIR/client/dist"
-rm -rf "$APP_DIR/client/dist-old"
 
 cd "$APP_DIR"
 if [ -f "$APP_DIR/scripts/release-gate.js" ]; then

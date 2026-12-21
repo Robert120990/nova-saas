@@ -75,6 +75,41 @@ function runReleaseGate(args) {
   }
 }
 
+function formatSemanticVersion(commitCount) {
+  const count = parseInt(commitCount, 10);
+  if (!Number.isNaN(count) && count >= 1000) {
+    return `v2.08.${String(count - 999).padStart(2, '0')}`;
+  }
+  return `v2.07.${String(count || 0).padStart(2, '0')}`;
+}
+
+function canReuseClientDist(clientDir, targetCommit, env) {
+  const indexPath = path.join(clientDir, 'dist', 'index.html');
+  const versionPath = path.join(clientDir, 'dist', 'version.json');
+  if (!targetCommit || !fs.existsSync(indexPath) || !fs.existsSync(versionPath)) {
+    return { reuse: false };
+  }
+  try {
+    const versionJson = JSON.parse(fs.readFileSync(versionPath, 'utf8'));
+    const distCommit = String(versionJson?.commit || '').trim();
+    if (!distCommit || distCommit === 'unknown') {
+      return { reuse: false };
+    }
+    execSync(`git cat-file -e ${distCommit}^{commit}`, { cwd: PROJECT_DIR, stdio: 'ignore', env });
+    const clientDiff = execSync(`git diff --name-only ${distCommit} ${targetCommit} -- client/`, {
+      cwd: PROJECT_DIR,
+      encoding: 'utf8',
+      env,
+    }).trim();
+    if (clientDiff) {
+      return { reuse: false };
+    }
+    return { reuse: true, distCommit, versionJson };
+  } catch {
+    return { reuse: false };
+  }
+}
+
 function pnpmInstall(dir, prodOnly = false) {
   const cmd = prodOnly ? 'pnpm install --prod --prefer-offline' : 'pnpm install --prefer-offline';
   run(cmd, dir);
@@ -164,43 +199,70 @@ function deploy(force = false, releaseNote = '') {
     runReleaseGate(['wait-mysql', '--timeout', '30']);
 
     runReleaseGate(['stage', 'building_client']);
-    console.log('[webhook] Installing & building client into dist-staging...');
     const envWithoutProd = { ...getEnv() };
     delete envWithoutProd.NODE_ENV;
     const clientDir = path.join(PROJECT_DIR, 'client');
-    execSync('pnpm install --prefer-offline', {
-      cwd: clientDir,
-      timeout: 180000,
-      encoding: 'utf8',
-      env: envWithoutProd,
-    });
-
-    const VITE_API_URL = process.env.VITE_API_URL || '';
-    const buildEnv = { ...envWithoutProd, VITE_API_URL };
     const distStaging = path.join(clientDir, 'dist-staging');
     const distLive = path.join(clientDir, 'dist');
     const distOld = path.join(clientDir, 'dist-old');
 
-    fs.rmSync(distStaging, { recursive: true, force: true });
-    fs.rmSync(distOld, { recursive: true, force: true });
+    const reuseInfo = canReuseClientDist(clientDir, targetCommit, getEnv());
+    if (reuseInfo.reuse) {
+      console.log(`[webhook] No changes in client/ since ${reuseInfo.distCommit}; reusing client/dist and updating version.json.`);
+      let semanticVersion = reuseInfo.versionJson?.version || 'v2.08.00';
+      try {
+        const count = execSync('git rev-list --count HEAD', { cwd: PROJECT_DIR, encoding: 'utf8', env: getEnv() }).trim();
+        semanticVersion = formatSemanticVersion(count);
+      } catch {
+        // Keep existing version string if git rev-list fails
+      }
+      const versionPath = path.join(distLive, 'version.json');
+      const tmpVersionPath = `${versionPath}.tmp`;
+      const updatedVersion = {
+        commit: targetCommit,
+        version: semanticVersion,
+        builtAt: reuseInfo.versionJson?.builtAt || new Date().toISOString(),
+        reusedFrom: reuseInfo.distCommit,
+      };
+      fs.writeFileSync(tmpVersionPath, JSON.stringify(updatedVersion, null, 2) + '\n', 'utf8');
+      fs.renameSync(tmpVersionPath, versionPath);
+    } else {
+      console.log('[webhook] Installing & building client into dist-staging...');
+      execSync('pnpm install --prefer-offline', {
+        cwd: clientDir,
+        timeout: 300000,
+        encoding: 'utf8',
+        env: envWithoutProd,
+      });
 
-    console.log(`[webhook] Building client with VITE_API_URL=${VITE_API_URL || '(same origin)'}...`);
-    execSync('pnpm exec vite build --outDir dist-staging', {
-      cwd: clientDir,
-      timeout: 180000,
-      encoding: 'utf8',
-      env: buildEnv,
-    });
+      const VITE_API_URL = process.env.VITE_API_URL || '';
+      const buildEnv = {
+        ...envWithoutProd,
+        VITE_API_URL,
+        NODE_OPTIONS: envWithoutProd.NODE_OPTIONS || '--max-old-space-size=2048',
+      };
 
-    if (!fs.existsSync(path.join(distStaging, 'index.html')) || !fs.existsSync(path.join(distStaging, 'version.json'))) {
-      throw new Error('Build incompleto en client/dist-staging');
+      fs.rmSync(distStaging, { recursive: true, force: true });
+      fs.rmSync(distOld, { recursive: true, force: true });
+
+      console.log(`[webhook] Building client with VITE_API_URL=${VITE_API_URL || '(same origin)'}...`);
+      execSync('pnpm exec vite build --outDir dist-staging', {
+        cwd: clientDir,
+        timeout: 420000,
+        encoding: 'utf8',
+        env: buildEnv,
+      });
+
+      if (!fs.existsSync(path.join(distStaging, 'index.html')) || !fs.existsSync(path.join(distStaging, 'version.json'))) {
+        throw new Error('Build incompleto en client/dist-staging');
+      }
+
+      if (fs.existsSync(distLive)) {
+        fs.renameSync(distLive, distOld);
+      }
+      fs.renameSync(distStaging, distLive);
+      fs.rmSync(distOld, { recursive: true, force: true });
     }
-
-    if (fs.existsSync(distLive)) {
-      fs.renameSync(distLive, distOld);
-    }
-    fs.renameSync(distStaging, distLive);
-    fs.rmSync(distOld, { recursive: true, force: true });
 
     runReleaseGate(['stage', 'restarting_apis']);
     console.log('[webhook] Restarting PM2 processes...');
