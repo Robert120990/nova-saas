@@ -24,6 +24,7 @@ const {
 const eggReturnableService = require('../../services/eggReturnableService');
 const { formatDeliveryDteJson } = require('../../utils/dteDeliveryHelper');
 const salesCreditNoteLinkService = require('../../services/salesCreditNoteLink.service');
+const { validateCcfAdjustmentEligibility } = require('../../utils/ccfAdjustmentPolicy');
 const { resolveFeIdLimit, formatFeIdLimit } = require('../../utils/dteFeLimit');
 const { calculateIvaRetention } = require('../../utils/fiscalTaxHelper');
 const { validateSaleItems } = require('../../utils/saleItemValidator');
@@ -183,9 +184,26 @@ const createSale = async (req, res) => {
                 });
             }
 
-            const activeNcMap = isCreditNote
-                ? await salesCreditNoteLinkService.getActiveCreditNotesMap(req.company_id)
-                : null;
+            const [activeNcMap, activeNdMap] = await Promise.all([
+                salesCreditNoteLinkService.getActiveCreditNotesMap(req.company_id),
+                salesCreditNoteLinkService.getActiveDebitNotesMap(req.company_id)
+            ]);
+
+            const collectActiveNotes = (noteMap, keys) => {
+                const seen = new Set();
+                const collected = [];
+                if (!noteMap || noteMap.size === 0) return collected;
+                for (const key of keys) {
+                    const bucket = noteMap.get(key) || [];
+                    for (const note of bucket) {
+                        if (!seen.has(note.id)) {
+                            seen.add(note.id);
+                            collected.push(note);
+                        }
+                    }
+                }
+                return collected;
+            };
 
             for (const doc of linkedDocuments) {
                 const rawType = String(doc.doc_type || doc.tipoDte || doc.tipoDocumento || '').trim();
@@ -203,6 +221,7 @@ const createSale = async (req, res) => {
                 if (rawNum) {
                     const [origRows] = await connection.query(
                         `SELECT h.id, h.tipo_documento, h.estado, h.total_pagar, h.numero_control, h.codigo_generacion,
+                                h.fecha_emision, DATE_FORMAT(h.fecha_emision, '%Y-%m-%d') AS fecha_emision_ymd,
                                 COALESCE(d_c.status, d_v.status) AS dte_status
                          FROM sales_headers h
                          LEFT JOIN dtes d_c ON d_c.codigo_generacion = h.codigo_generacion AND d_c.company_id = h.company_id
@@ -230,36 +249,54 @@ const createSale = async (req, res) => {
                                 success: false
                             });
                         }
+                    }
+                }
 
-                        if (isCreditNote && linkedDocuments.length === 1) {
-                            const seenNcIds = new Set();
-                            let alreadyCredited = 0;
-                            const lookupKeys = [
-                                origSale.codigo_generacion,
-                                origSale.numero_control,
-                                origSale.id != null ? String(origSale.id) : null
-                            ].map(k => String(k || '').trim().toUpperCase()).filter(Boolean);
+                const lookupKeys = [
+                    origSale?.codigo_generacion,
+                    origSale?.numero_control,
+                    origSale?.id != null ? String(origSale.id) : null,
+                    rawNum
+                ].map(k => String(k || '').trim().toUpperCase()).filter(Boolean);
 
-                            for (const key of lookupKeys) {
-                                const bucket = activeNcMap.get(key) || [];
-                                for (const nc of bucket) {
-                                    if (!seenNcIds.has(nc.id)) {
-                                        seenNcIds.add(nc.id);
-                                        alreadyCredited += parseFloat(nc.total_pagar) || 0;
-                                    }
-                                }
-                            }
-                            const origTotal = parseFloat(origSale.total_pagar) || 0;
-                            const remaining = Math.max(0, Math.round((origTotal - alreadyCredited) * 100) / 100);
-                            const requestedTotal = parseFloat(header.total_pagar || 0);
-                            if (origTotal > 0 && requestedTotal > (remaining + 0.02)) {
-                                await connection.rollback();
-                                return res.status(400).json({
-                                    message: `El monto de la Nota de Crédito ($${requestedTotal.toFixed(2)}) excede el saldo acreditable disponible ($${remaining.toFixed(2)}) del documento original (Total: $${origTotal.toFixed(2)}, Acreditado previo: $${alreadyCredited.toFixed(2)}).`,
-                                    success: false
-                                });
-                            }
-                        }
+                const existingCreditNotes = collectActiveNotes(activeNcMap, lookupKeys);
+                const existingDebitNotes = collectActiveNotes(activeNdMap, lookupKeys);
+                const effectiveDocType = String(origSale?.tipo_documento || rawType || '').trim();
+                const effectiveEmissionDate = origSale?.fecha_emision_ymd || origSale?.fecha_emision || doc.emission_date || null;
+
+                if (effectiveDocType === '03') {
+                    const eligibility = validateCcfAdjustmentEligibility({
+                        docType: effectiveDocType,
+                        estado: origSale?.estado || null,
+                        dteStatus: origSale?.dte_status || null,
+                        emissionDate: effectiveEmissionDate,
+                        activeCreditNotes: existingCreditNotes,
+                        activeDebitNotes: existingDebitNotes
+                    });
+                    if (!eligibility.eligible) {
+                        await connection.rollback();
+                        return res.status(400).json({
+                            message: eligibility.reason,
+                            code: eligibility.code,
+                            success: false
+                        });
+                    }
+                }
+
+                if (origSale && isCreditNote && linkedDocuments.length === 1) {
+                    const alreadyCredited = existingCreditNotes.reduce(
+                        (sum, nc) => sum + (parseFloat(nc.total_pagar) || 0),
+                        0
+                    );
+                    const origTotal = parseFloat(origSale.total_pagar) || 0;
+                    const remaining = Math.max(0, Math.round((origTotal - alreadyCredited) * 100) / 100);
+                    const requestedTotal = parseFloat(header.total_pagar || 0);
+                    if (origTotal > 0 && requestedTotal > (remaining + 0.02)) {
+                        await connection.rollback();
+                        return res.status(400).json({
+                            message: `El monto de la Nota de Crédito ($${requestedTotal.toFixed(2)}) excede el saldo acreditable disponible ($${remaining.toFixed(2)}) del documento original (Total: $${origTotal.toFixed(2)}, Acreditado previo: $${alreadyCredited.toFixed(2)}).`,
+                            success: false
+                        });
                     }
                 }
 

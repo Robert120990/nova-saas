@@ -12,5 +12,6 @@ export { default as GenerateCreditNoteModal } from './GenerateCreditNoteModal';
 export { default as DteResultSummaryModal } from './DteResultSummaryModal';
 export { default as SaleCreditNoteRelationsCard } from './SaleCreditNoteRelationsCard';
 export { SaleCreditNoteDocIndicator, SaleCreditNoteStatusTag } from './SaleCreditNoteBadges';
+export { evaluateCcfModificationEligibility, validateManualCcfEmissionDate } from './ccfAdjustmentEligibility';
 export * from './correction';
 export * from './audit';

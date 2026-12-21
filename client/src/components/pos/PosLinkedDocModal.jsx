@@ -10,6 +10,10 @@ import Money from '../ui/Money';
 import Pagination from '../ui/Pagination';
 import { formatDate, getTodayString } from '../../utils/dateUtils';
 import { useTabActive } from '../../context/TabActivityContext';
+import {
+    evaluateCcfModificationEligibility,
+    validateManualCcfEmissionDate
+} from '../sales/ccfAdjustmentEligibility';
 
 /**
  * PosLinkedDocModal Component
@@ -127,13 +131,27 @@ const PosLinkedDocModal = ({
     const handleSelectSale = async (sale) => {
         if (loadingSaleId) return;
         const selectedDocType = String(sale.tipo_documento || sale.dte_type || '').trim();
-        if (tipoDte === '05' && !['03', '07'].includes(selectedDocType)) {
+        if (['05', '06'].includes(tipoDte) && !['03', '07'].includes(selectedDocType)) {
             toast.error('Normativa MH: Una Nota de Crédito (05) no puede referenciar una Factura (01). Solo aplica sobre Crédito Fiscal (03) o Comprobante de Retención (07).');
             return;
+        }
+        if (['05', '06'].includes(tipoDte) && selectedDocType === '03') {
+            const ccfEligibility = evaluateCcfModificationEligibility(sale);
+            if (!ccfEligibility.eligible) {
+                toast.error(ccfEligibility.reason || 'Este Crédito Fiscal no es elegible para emitir Nota de Crédito ni Nota de Débito.');
+                return;
+            }
         }
         setLoadingSaleId(sale.id);
         try {
             const { data: fullSale } = await axios.get(`/api/sales/${sale.id}`);
+            if (['05', '06'].includes(tipoDte) && selectedDocType === '03') {
+                const freshEligibility = evaluateCcfModificationEligibility(fullSale);
+                if (!freshEligibility.eligible) {
+                    toast.error(freshEligibility.reason || 'Este Crédito Fiscal no es elegible para emitir Nota de Crédito ni Nota de Débito.');
+                    return;
+                }
+            }
             setReferencingSale(fullSale);
             const refDoc = fullSale.codigo_generacion || sale.codigo_generacion || fullSale.numero_control || sale.numero_control || sale.dte_control || sale.id.toString();
             const isElectronic = !!(fullSale.codigo_generacion || sale.codigo_generacion);
@@ -236,12 +254,18 @@ const PosLinkedDocModal = ({
         if (!num) return toast.error('El número es obligatorio');
         if (!emissionDate) return toast.error('La fecha del documento es obligatoria');
 
-        if (tipoDte === '05') {
+        if (['05', '06'].includes(tipoDte)) {
             if (!['03', '07'].includes(String(docType))) {
                 return toast.error('Normativa MH: Una Nota de Crédito (05) solo puede referenciar un Crédito Fiscal (03) o Comprobante de Retención (07), nunca una Factura (01).');
             }
             if (num.startsWith('DTE-01-')) {
                 return toast.error('El número de control ingresado corresponde a una Factura (DTE-01). Las Notas de Crédito solo aplican sobre Crédito Fiscal (03) o Retención (07).');
+            }
+            if (String(docType) === '03') {
+                const dateCheck = validateManualCcfEmissionDate(emissionDate);
+                if (!dateCheck.valid) {
+                    return toast.error(dateCheck.reason);
+                }
             }
         }
 
@@ -499,29 +523,51 @@ const PosLinkedDocModal = ({
                                     ) : (
                                         <>
                                             <div className="max-h-60 sm:max-h-64 overflow-y-auto custom-scrollbar border border-slate-100 rounded-2xl divide-y divide-slate-100">
-                                                {customerSales.map((sale) => (
-                                                    <button
-                                                        key={sale.id}
-                                                        type="button"
-                                                        disabled={!!loadingSaleId}
-                                                        onClick={() => handleSelectSale(sale)}
-                                                        className="w-full p-3.5 sm:p-4 flex items-center justify-between hover:bg-indigo-50/70 transition-colors text-left group disabled:opacity-50"
-                                                    >
-                                                        <div className="min-w-0 pr-3">
-                                                            <div className="font-black text-slate-900 text-xs tracking-tight group-hover:text-indigo-600 transition-colors truncate">
-                                                                {sale.tipo_documento_name} - {sale.numero_control || sale.dte_control || sale.codigo_generacion || `ID: ${sale.id}`}
+                                                {customerSales.map((sale) => {
+                                                    const ccfEligibility = String(sale.tipo_documento || sale.dte_type || '').trim() === '03'
+                                                        ? evaluateCcfModificationEligibility(sale)
+                                                        : null;
+                                                    const isRowBlocked = Boolean(ccfEligibility && !ccfEligibility.eligible);
+                                                    return (
+                                                        <button
+                                                            key={sale.id}
+                                                            type="button"
+                                                            disabled={!!loadingSaleId || isRowBlocked}
+                                                            onClick={() => handleSelectSale(sale)}
+                                                            title={isRowBlocked ? ccfEligibility.reason : 'Seleccionar documento'}
+                                                            className={`w-full p-3.5 sm:p-4 flex items-center justify-between transition-colors text-left group ${
+                                                                isRowBlocked
+                                                                    ? 'opacity-50 cursor-not-allowed bg-slate-50/70'
+                                                                    : 'hover:bg-indigo-50/70 disabled:opacity-50'
+                                                            }`}
+                                                        >
+                                                            <div className="min-w-0 pr-3">
+                                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                                    <span className="font-black text-slate-900 text-xs tracking-tight group-hover:text-indigo-600 transition-colors truncate">
+                                                                        {sale.tipo_documento_name} - {sale.numero_control || sale.dte_control || sale.codigo_generacion || `ID: ${sale.id}`}
+                                                                    </span>
+                                                                    {isRowBlocked && ccfEligibility?.badge && (
+                                                                        <span className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold shrink-0 ${
+                                                                            ccfEligibility.code === 'PERIOD_EXPIRED'
+                                                                                ? 'bg-rose-50 text-rose-600 border border-rose-200'
+                                                                                : 'bg-amber-50 text-amber-700 border border-amber-200'
+                                                                        }`}>
+                                                                            {ccfEligibility.badge}
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                                <div className="text-[10px] font-bold text-slate-400 uppercase mt-0.5">
+                                                                    {formatDate(sale.fecha_emision)} • TOTAL: <Money value={sale.total_pagar} />
+                                                                </div>
                                                             </div>
-                                                            <div className="text-[10px] font-bold text-slate-400 uppercase mt-0.5">
-                                                                {formatDate(sale.fecha_emision)} • TOTAL: <Money value={sale.total_pagar} />
-                                                            </div>
-                                                        </div>
-                                                        {loadingSaleId === sale.id ? (
-                                                            <Loader2 size={16} className="text-indigo-600 animate-spin shrink-0" />
-                                                        ) : (
-                                                            <ChevronRight size={16} className="text-slate-300 group-hover:text-indigo-500 group-hover:translate-x-0.5 transition-all shrink-0" />
-                                                        )}
-                                                    </button>
-                                                ))}
+                                                            {loadingSaleId === sale.id ? (
+                                                                <Loader2 size={16} className="text-indigo-600 animate-spin shrink-0" />
+                                                            ) : (
+                                                                <ChevronRight size={16} className="text-slate-300 group-hover:text-indigo-500 group-hover:translate-x-0.5 transition-all shrink-0" />
+                                                            )}
+                                                        </button>
+                                                    );
+                                                })}
                                             </div>
 
                                             {/* Pagination */}

@@ -8,10 +8,12 @@ import {
     FileMinus2,
     Wrench,
     RefreshCcw,
+    SlidersHorizontal,
     User,
     Printer,
     Ban
 } from 'lucide-react';
+import { evaluateCcfModificationEligibility } from './ccfAdjustmentEligibility';
 
 /**
  * Portal-rendered floating action menu for SalesHistory rows.
@@ -33,6 +35,7 @@ const SaleActionsMenu = ({
     onEditCustomer,
     onRegenerateDTE,
     onGenerateCreditNote,
+    onModifyCcf,
     onPrintTicket,
     onVoid
 }) => {
@@ -128,7 +131,11 @@ const SaleActionsMenu = ({
     const isAlreadyVoided = sale.estado === 'anulado' || sale.estado === 'invalidado' || sale.dte_status === 'INVALIDADO';
     const voidDisabled = isAlreadyVoided || !isVoidable;
     const docType = String(sale.tipo_documento || sale.dte_type || '').trim();
-    const canGenerateCreditNote = sale.dte_status === 'ACCEPTED' && !isInvalidated && ['03', '07'].includes(docType);
+    const isCcf = docType === '03';
+    const isRetention = docType === '07';
+    const canShowCcfModify = sale.dte_status === 'ACCEPTED' && !isInvalidated && isCcf;
+    const canGenerateCreditNote = sale.dte_status === 'ACCEPTED' && !isInvalidated && isRetention;
+    const ccfEligibility = canShowCcfModify ? evaluateCcfModificationEligibility(sale) : null;
     const isFullyCredited = Boolean(sale.is_fully_credited);
     const isPartiallyCredited = Boolean(sale.has_credit_note && !isFullyCredited);
 
@@ -250,15 +257,62 @@ const SaleActionsMenu = ({
                         </button>
                     )}
 
+                    {canShowCcfModify && (onModifyCcf || onGenerateCreditNote) && (
+                        <button
+                            type="button"
+                            disabled={!ccfEligibility?.eligible}
+                            onClick={() => {
+                                if (!ccfEligibility?.eligible) return;
+                                if (onModifyCcf) {
+                                    onModifyCcf(sale);
+                                } else {
+                                    onGenerateCreditNote(sale, 'modify');
+                                }
+                                onClose();
+                            }}
+                            title={
+                                ccfEligibility?.eligible
+                                    ? 'Modificar Crédito Fiscal: detecta automáticamente si emitir Nota de Crédito (DTE-05) o Nota de Débito (DTE-06)'
+                                    : (ccfEligibility?.reason || 'Este Crédito Fiscal no es elegible para modificación')
+                            }
+                            className={`flex items-center gap-2 w-full px-2 py-1.5 text-left rounded-lg transition-all group ${
+                                ccfEligibility?.eligible
+                                    ? 'hover:bg-indigo-50 text-indigo-700'
+                                    : 'opacity-45 cursor-not-allowed text-slate-500'
+                            }`}
+                        >
+                            <div className={`p-1 rounded-md shrink-0 transition-transform ${
+                                ccfEligibility?.eligible
+                                    ? 'bg-indigo-50 text-indigo-600 group-hover:scale-105'
+                                    : 'bg-slate-100 text-slate-400'
+                            }`}>
+                                <SlidersHorizontal size={12} />
+                            </div>
+                            <span className="text-[11.5px] font-semibold flex-1 truncate">
+                                Modificar Crédito Fiscal
+                            </span>
+                            {!ccfEligibility?.eligible && ccfEligibility?.badge && (
+                                <span className={`px-1 py-0.5 rounded text-[8.5px] font-extrabold shrink-0 ${
+                                    ccfEligibility.code === 'PERIOD_EXPIRED'
+                                        ? 'bg-rose-50 text-rose-600 border border-rose-200/80'
+                                        : 'bg-amber-50 text-amber-700 border border-amber-200/80'
+                                }`}>
+                                    {ccfEligibility.badge}
+                                </span>
+                            )}
+                            {ccfEligibility?.eligible && (
+                                <span className="px-1 py-0.5 bg-indigo-50 text-indigo-600 border border-indigo-200/80 rounded text-[8px] font-extrabold shrink-0">
+                                    NC/ND
+                                </span>
+                            )}
+                        </button>
+                    )}
+
                     {canGenerateCreditNote && onGenerateCreditNote && (
                         <button
                             type="button"
-                            onClick={() => { onGenerateCreditNote(sale); onClose(); }}
-                            title={
-                                isFullyCredited
-                                    ? 'Documento acreditado al 100%; abra para modificar monto y emitir Nota de Débito (DTE-06)'
-                                    : 'Generar Nota de Crédito (DTE-05) o modificar monto (Auto NC / Nota de Débito DTE-06)'
-                            }
+                            onClick={() => { onGenerateCreditNote(sale, 'credit_note'); onClose(); }}
+                            title="Generar Nota de Crédito (DTE-05) sobre Comprobante de Retención (DTE-07)"
                             className="flex items-center gap-2 w-full px-2 py-1.5 text-left rounded-lg transition-all group hover:bg-violet-50 text-violet-700"
                         >
                             <div className="p-1 rounded-md group-hover:scale-105 transition-transform shrink-0 bg-violet-50 text-violet-600">

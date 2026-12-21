@@ -129,6 +129,7 @@ const SalesHistory = () => {
     const [regenerateSale, setRegenerateSale] = useState(null);
     const [isCreditNoteModalOpen, setIsCreditNoteModalOpen] = useState(false);
     const [creditNoteSale, setCreditNoteSale] = useState(null);
+    const [creditNoteInitialMode, setCreditNoteInitialMode] = useState('credit_note');
     const [dteResultSummary, setDteResultSummary] = useState(null);
     const [retransmitForm, setRetransmitForm] = useState({
         nombre: '',
@@ -551,8 +552,9 @@ const SalesHistory = () => {
         setIsRegenerateModalOpen(true);
     };
 
-    const handleOpenCreditNote = (sale) => {
+    const handleOpenCreditNote = (sale, initialMode = 'credit_note') => {
         setCreditNoteSale(sale);
+        setCreditNoteInitialMode(initialMode === 'modify' ? 'modify' : 'credit_note');
         setIsCreditNoteModalOpen(true);
     };
 
@@ -1283,6 +1285,7 @@ const SalesHistory = () => {
                 }}
                 onRegenerateDTE={handleRegenerateDTE}
                 onGenerateCreditNote={handleOpenCreditNote}
+                onModifyCcf={(sale) => handleOpenCreditNote(sale, 'modify')}
                 onPrintTicket={handlePrintTicket}
                 onVoid={handleOpenVoidModal}
             />
@@ -1329,14 +1332,16 @@ const SalesHistory = () => {
                 }}
             />
 
-            {/* Modal para Generar Nota de Crédito (DTE-05) */}
+            {/* Modal para Modificar Crédito Fiscal (Auto NC/ND) o Generar Nota de Crédito (DTE-05) */}
             <GenerateCreditNoteModal
                 isOpen={isCreditNoteModalOpen}
                 onClose={() => {
                     setIsCreditNoteModalOpen(false);
                     setCreditNoteSale(null);
+                    setCreditNoteInitialMode('credit_note');
                 }}
                 sale={creditNoteSale}
+                initialMode={creditNoteInitialMode}
                 onSuccess={handleDteOperationSuccess}
             />
 

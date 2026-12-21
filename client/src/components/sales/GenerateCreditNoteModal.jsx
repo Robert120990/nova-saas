@@ -12,10 +12,11 @@ import {
     normalizeItemQtyBlur, applyItemPriceInput, normalizeItemPriceBlur
 } from './creditNoteUtils';
 import { computeModificationAdjustment } from './creditNoteModifyUtils';
+import { evaluateCcfModificationEligibility } from './ccfAdjustmentEligibility';
 
 const round2 = (v) => Math.round((parseFloat(v) || 0) * 100) / 100;
 
-const GenerateCreditNoteModal = ({ isOpen, onClose, sale, onSuccess }) => {
+const GenerateCreditNoteModal = ({ isOpen, onClose, sale, initialMode = 'credit_note', onSuccess }) => {
     const [loading, setLoading] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [fullSale, setFullSale] = useState(null);
@@ -41,7 +42,7 @@ const GenerateCreditNoteModal = ({ isOpen, onClose, sale, onSuccess }) => {
             setItems([]);
             setOpenShifts([]);
             setTargetShiftId('');
-            setMode('credit_note');
+            setMode(initialMode === 'modify' ? 'modify' : 'credit_note');
             setReturnToInventory(false);
             setDeductFromInventory(false);
             setObservaciones('');
@@ -85,7 +86,11 @@ const GenerateCreditNoteModal = ({ isOpen, onClose, sale, onSuccess }) => {
                 const origTot = Math.max(parseFloat(detail.total_pagar) || 0, parseFloat(detail.dte_total_pagar) || 0);
                 const credited = parseFloat(detail.credit_note_total) || 0;
                 const rem = Math.max(0, round2(origTot - credited));
-                setMode(rem <= 0 && origTot > 0 ? 'modify' : 'credit_note');
+                if (initialMode === 'modify') {
+                    setMode('modify');
+                } else {
+                    setMode(rem <= 0 && origTot > 0 ? 'modify' : 'credit_note');
+                }
 
                 setItems(buildCreditNoteItemsFromSale(detail));
                 setCondicionOperacion(String(detail.condicion_operacion || detail.payment_condition || '1'));
@@ -104,7 +109,7 @@ const GenerateCreditNoteModal = ({ isOpen, onClose, sale, onSuccess }) => {
 
         loadAll();
         return () => { active = false; };
-    }, [isOpen, sale?.id, sale?.branch_id]);
+    }, [isOpen, sale?.id, sale?.branch_id, initialMode]);
 
     const customerObj = useMemo(() => (fullSale ? {
         id: fullSale.customer_id, nombre: fullSale.customer_name, nit: fullSale.customer_nit,
@@ -136,6 +141,12 @@ const GenerateCreditNoteModal = ({ isOpen, onClose, sale, onSuccess }) => {
         const refLabel = fullSale.numero_control || fullSale.codigo_generacion || `#${fullSale.id}`;
         setObservaciones(`${isDebit ? 'Nota de Débito' : 'Nota de Crédito'} sobre documento ${refLabel}`);
     }, [isDebit, fullSale, customObs]);
+
+    const ccfEligibility = useMemo(() => (
+        fullSale && String(fullSale.tipo_documento || fullSale.dte_type || '').trim() === '03'
+            ? evaluateCcfModificationEligibility(fullSale)
+            : null
+    ), [fullSale]);
 
     const creditSummary = useMemo(() => {
         const origTotal = Math.max(parseFloat(fullSale?.total_pagar) || 0, parseFloat(fullSale?.dte_total_pagar) || 0);
@@ -181,6 +192,9 @@ const GenerateCreditNoteModal = ({ isOpen, onClose, sale, onSuccess }) => {
 
     const handleSubmit = async () => {
         if (!fullSale || submitting) return;
+        if (ccfEligibility && !ccfEligibility.eligible) {
+            return toast.error(ccfEligibility.reason || 'Este Crédito Fiscal no es elegible para emitir Nota de Crédito ni Nota de Débito.');
+        }
         if (mode === 'modify') {
             if (modifyAnalysis?.status === 'mixed') return toast.error('No puede mezclar aumentos y disminuciones entre distintos ítems en el mismo DTE.');
             if (!effectiveDocType || modifyAnalysis?.status === 'unchanged') return toast.error('Modifique al menos un ítem para emitir Nota de Crédito o Nota de Débito.');
@@ -231,8 +245,9 @@ const GenerateCreditNoteModal = ({ isOpen, onClose, sale, onSuccess }) => {
         }
     };
 
+    const ccfBlocked = Boolean(ccfEligibility && !ccfEligibility.eligible);
     const exceedsRemaining = effectiveDocType !== '06' && creditSummary.origTotal > 0 && effectiveTotals.total > (creditSummary.remaining + 0.02);
-    const submitBlocked = submitting || exceedsRemaining
+    const submitBlocked = submitting || ccfBlocked || exceedsRemaining
         || (mode === 'modify' ? (!effectiveDocType || modifyAnalysis?.hasMixedDirections) : creditSummary.remaining <= 0);
 
     return (
@@ -271,6 +286,7 @@ const GenerateCreditNoteModal = ({ isOpen, onClose, sale, onSuccess }) => {
                         mode={mode}
                         onSwitchMode={handleSwitchMode}
                         fiscalWarnings={fiscalWarnings}
+                        ccfEligibility={ccfEligibility}
                     />
 
                     <CreditNoteItemsSection

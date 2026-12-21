@@ -1,4 +1,4 @@
-import { FileMinus2, SlidersHorizontal, AlertCircle, AlertTriangle } from 'lucide-react';
+import { FileMinus2, SlidersHorizontal, AlertCircle, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import Money from '../ui/Money';
 import { formatDate } from '../../utils/dateUtils';
 
@@ -7,7 +7,8 @@ const CreditNoteHeaderCards = ({
     creditSummary,
     mode,
     onSwitchMode,
-    fiscalWarnings
+    fiscalWarnings,
+    ccfEligibility = null
 }) => (
     <>
         <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200/80 grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -59,7 +60,29 @@ const CreditNoteHeaderCards = ({
             </button>
         </div>
 
-        {fullSale.has_credit_note && (
+        {ccfEligibility && !ccfEligibility.eligible && (
+            <div className="flex items-start gap-2.5 p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-950">
+                <AlertTriangle size={16} className="text-rose-600 shrink-0 mt-0.5" />
+                <div className="min-w-0 space-y-0.5 text-[11px] leading-snug break-words">
+                    <p className="font-black uppercase tracking-wide text-rose-800">
+                        Modificación bloqueada ({ccfEligibility.badge || 'No elegible'})
+                    </p>
+                    <p className="font-semibold text-rose-900">{ccfEligibility.reason}</p>
+                </div>
+            </div>
+        )}
+
+        {ccfEligibility && ccfEligibility.eligible && ccfEligibility.deadlineYmd && (
+            <div className="flex items-start gap-2.5 p-2.5 bg-emerald-50 border border-emerald-200/90 rounded-xl text-emerald-950">
+                <CheckCircle2 size={15} className="text-emerald-600 shrink-0 mt-0.5" />
+                <p className="text-[11px] font-semibold leading-snug break-words">
+                    CCF dentro de período válido para modificación (auto NC / ND). Plazo legal de 3 meses vigente hasta el{' '}
+                    <span className="font-black">{formatDate(ccfEligibility.deadlineYmd)}</span>.
+                </p>
+            </div>
+        )}
+
+        {!ccfEligibility && fullSale.has_credit_note && (
             <div className="flex items-start gap-2.5 p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-900">
                 <AlertCircle size={15} className="text-amber-600 shrink-0 mt-0.5" />
                 <p className="text-[11px] font-semibold break-words">
