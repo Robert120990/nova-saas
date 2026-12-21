@@ -2,11 +2,26 @@ const pool = require('../config/db');
 const excelService = require('../services/excel.service');
 const reportPdfHelper = require('../utils/reportPdfHelper');
 const {
-    DTE_JOIN_SQL,
+    DTE_LATEST_INDEXED_JOIN_SQL,
     DTE_VALID_SQL: DTE_VALIDO_SQL,
     TAXPAYER_DOCS_FILTER_SQL,
-    ACTIVE_SALE_STATUS_SQL
+    ACTIVE_SALE_STATUS_SQL,
+    resolveAnexoIvaRowAmounts
 } = require('../services/vatBooks/vatSalesQuery.service');
+
+/**
+ * Returns a sargable inclusive-start / exclusive-end DATE range for a calendar month
+ * so MySQL can use indexes on DATE columns like sales_headers.fecha_emision.
+ */
+const getMonthDateRange = (year, month) => {
+    const y = Number(year);
+    const m = Number(month);
+    const startDate = `${y}-${String(m).padStart(2, '0')}-01`;
+    const nextYear = m === 12 ? y + 1 : y;
+    const nextMonth = m === 12 ? 1 : m + 1;
+    const endDateExclusive = `${nextYear}-${String(nextMonth).padStart(2, '0')}-01`;
+    return { startDate, endDateExclusive };
+};
 
 /**
  * Extreme defensive parsing: Ensures everything is a string or number as expected
@@ -787,22 +802,23 @@ const getVatBookSalesTaxpayersPDF = async (req, res) => {
             branchName = branches[0]?.nombre || '---';
         }
 
+        const { startDate, endDateExclusive } = getMonthDateRange(year, month);
         let whereClauses = [
             'sh.company_id = ?',
-            'YEAR(sh.fecha_emision) = ?',
-            'MONTH(sh.fecha_emision) = ?',
+            'sh.fecha_emision >= ?',
+            'sh.fecha_emision < ?',
             TAXPAYER_DOCS_FILTER_SQL,
             ACTIVE_SALE_STATUS_SQL,
             DTE_VALIDO_SQL
         ];
-        let params = [companyId, year, month];
+        let params = [companyId, startDate, endDateExclusive];
         if (branch_id && branch_id !== 'all') { whereClauses.push('sh.branch_id = ?'); params.push(branch_id); }
 
         const query = `
             SELECT sh.*, c.nombre AS customer_nombre, c.nrc AS customer_nrc, c.nit AS customer_nit, COALESCE(d.numero_control, sh.numero_control) AS numero_control
             FROM sales_headers sh
             LEFT JOIN customers c ON sh.customer_id = c.id
-            ${DTE_JOIN_SQL}
+            ${DTE_LATEST_INDEXED_JOIN_SQL}
             WHERE ${whereClauses.join(' AND ')}
             ORDER BY sh.fecha_emision ASC, COALESCE(d.numero_control, sh.numero_control) ASC
         `;
@@ -1009,21 +1025,22 @@ const getVatBookSalesConsumersPDF = async (req, res) => {
             )
         )`;
 
+        const { startDate: facStartDate, endDateExclusive: facEndDateExclusive } = getMonthDateRange(year, month);
         let whereClauses = [
             'sh.company_id = ?',
-            'YEAR(sh.fecha_emision) = ?',
-            'MONTH(sh.fecha_emision) = ?',
+            'sh.fecha_emision >= ?',
+            'sh.fecha_emision < ?',
             facFilterSql,
             "sh.estado != 'ANULADO'",
             DTE_VALIDO_SQL
         ];
-        let params = [companyId, year, month];
+        let params = [companyId, facStartDate, facEndDateExclusive];
         if (branch_id && branch_id !== 'all') { whereClauses.push('sh.branch_id = ?'); params.push(branch_id); }
 
         let rows;
         if (isResumen) {
             const query = `
-                SELECT DATE(sh.fecha_emision) as fecha,
+                SELECT sh.fecha_emision as fecha,
                        COALESCE(MIN(CASE WHEN sh.tipo_documento = '01' THEN d.numero_control END), MIN(d.numero_control)) as num_desde,
                        COALESCE(MAX(CASE WHEN sh.tipo_documento = '01' THEN d.numero_control END), MAX(d.numero_control)) as num_hasta,
                        SUM(CASE WHEN sh.tipo_documento = '05' THEN -sh.total_gravado ELSE sh.total_gravado END) as t_grav,
@@ -1036,10 +1053,10 @@ const getVatBookSalesConsumersPDF = async (req, res) => {
                        SUM(CASE WHEN sh.tipo_documento = '05' THEN sh.total_gravado ELSE 0 END) as nc_grav,
                        SUM(CASE WHEN sh.tipo_documento != '05' THEN sh.total_pagar ELSE 0 END) as bruto_total
                 FROM sales_headers sh
-                ${DTE_JOIN_SQL}
+                ${DTE_LATEST_INDEXED_JOIN_SQL}
                 LEFT JOIN customers c ON sh.customer_id = c.id
                 WHERE ${whereClauses.join(' AND ')}
-                GROUP BY DATE(sh.fecha_emision)
+                GROUP BY sh.fecha_emision
                 ORDER BY fecha ASC
             `;
             [rows] = await pool.query(query, params);
@@ -1051,7 +1068,7 @@ const getVatBookSalesConsumersPDF = async (req, res) => {
                        sh.total_gravado, sh.total_exento, sh.total_iva,
                        sh.fovial, sh.cotrans, sh.total_pagar
                 FROM sales_headers sh
-                ${DTE_JOIN_SQL}
+                ${DTE_LATEST_INDEXED_JOIN_SQL}
                 LEFT JOIN customers c ON sh.customer_id = c.id
                 WHERE ${whereClauses.join(' AND ')}
                 ORDER BY sh.fecha_emision ASC, d.numero_control ASC
@@ -1355,19 +1372,19 @@ const getVatBookSalesConsumersPDF = async (req, res) => {
 const buildAnexosIVAQuery = ({ companyId, branchId, fecha_inicio, fecha_fin, tipo_dte, search, limit, offset }) => {
     const whereClauses = [
         'sh.company_id = ?',
-        "sh.estado != 'ANULADO'",
+        ACTIVE_SALE_STATUS_SQL,
         DTE_VALIDO_SQL
     ];
-    const params = [companyId];
+    const whereParams = [companyId];
 
     if (branchId && branchId !== 'all') {
         whereClauses.push('sh.branch_id = ?');
-        params.push(branchId);
+        whereParams.push(branchId);
     }
 
-    if (fecha_inicio) { whereClauses.push('DATE(sh.fecha_emision) >= ?'); params.push(fecha_inicio); }
-    if (fecha_fin) { whereClauses.push('DATE(sh.fecha_emision) <= ?'); params.push(fecha_fin); }
-    if (tipo_dte) { whereClauses.push('sh.tipo_documento = ?'); params.push(tipo_dte); }
+    if (fecha_inicio) { whereClauses.push('sh.fecha_emision >= ?'); whereParams.push(fecha_inicio); }
+    if (fecha_fin) { whereClauses.push('sh.fecha_emision <= ?'); whereParams.push(fecha_fin); }
+    if (tipo_dte) { whereClauses.push('sh.tipo_documento = ?'); whereParams.push(tipo_dte); }
     if (search) {
         whereClauses.push(`(
             COALESCE(sh.numero_control, '') LIKE ?
@@ -1378,7 +1395,7 @@ const buildAnexosIVAQuery = ({ companyId, branchId, fecha_inicio, fecha_fin, tip
             OR COALESCE(c.nrc, '') LIKE ?
         )`);
         const like = `%${search}%`;
-        params.push(like, like, like, like, like, like);
+        whereParams.push(like, like, like, like, like, like);
     }
 
     const where = whereClauses.join(' AND ');
@@ -1386,8 +1403,8 @@ const buildAnexosIVAQuery = ({ companyId, branchId, fecha_inicio, fecha_fin, tip
     const selectCols = `
         sh.id,
         sh.fecha_emision,
-        sh.codigo_generacion,
-        sh.numero_control,
+        COALESCE(d.codigo_generacion, sh.codigo_generacion) AS codigo_generacion,
+        COALESCE(d.numero_control, sh.numero_control) AS numero_control,
         COALESCE(sh.sello_recepcion, d.sello_recepcion) AS sello_recepcion,
         d.status AS estado,
         sh.tipo_documento,
@@ -1402,15 +1419,15 @@ const buildAnexosIVAQuery = ({ companyId, branchId, fecha_inicio, fecha_fin, tip
         sh.cotrans,
         sh.iva_retenido,
         sh.iva_percibido,
-        sh.total_pagar
+        sh.total_pagar,
+        JSON_EXTRACT(d.json_original, '$.resumen') AS dte_resumen
     `;
 
     const countQuery = `
         SELECT COUNT(*) AS total
         FROM sales_headers sh
-        LEFT JOIN customers c ON sh.customer_id = c.id
-        ${DTE_JOIN_SQL}
-        LEFT JOIN cat_002_tipo_dte cat ON sh.tipo_documento = cat.code
+        ${search ? 'LEFT JOIN customers c ON sh.customer_id = c.id' : ''}
+        ${DTE_LATEST_INDEXED_JOIN_SQL}
         WHERE ${where}
     `;
 
@@ -1418,13 +1435,18 @@ const buildAnexosIVAQuery = ({ companyId, branchId, fecha_inicio, fecha_fin, tip
         SELECT ${selectCols}
         FROM sales_headers sh
         LEFT JOIN customers c ON sh.customer_id = c.id
-        ${DTE_JOIN_SQL}
+        ${DTE_LATEST_INDEXED_JOIN_SQL}
         LEFT JOIN cat_002_tipo_dte cat ON sh.tipo_documento = cat.code
         WHERE ${where}
         ORDER BY sh.fecha_emision ASC, COALESCE(d.numero_control, sh.numero_control) ASC
     ` + (limit ? ' LIMIT ? OFFSET ?' : '');
 
-    return { countQuery, dataQuery, params: limit ? [...params, limit, offset] : params };
+    return {
+        countQuery,
+        dataQuery,
+        countParams: whereParams,
+        dataParams: limit ? [...whereParams, limit, offset] : whereParams
+    };
 };
 
 const getVatBookAnexosIVA = async (req, res) => {
@@ -1439,34 +1461,40 @@ const getVatBookAnexosIVA = async (req, res) => {
         const currentLimit = Math.max(1, Math.min(100, parseInt(limit) || 15));
         const offset = (currentPage - 1) * currentLimit;
 
-        const { countQuery, dataQuery, params } = buildAnexosIVAQuery({
+        const { countQuery, dataQuery, countParams, dataParams } = buildAnexosIVAQuery({
             companyId, branchId, fecha_inicio, fecha_fin, tipo_dte, search,
             limit: currentLimit, offset
         });
 
-        const [countRows] = await pool.query(countQuery, params);
+        const [[countRows], [rows]] = await Promise.all([
+            pool.query(countQuery, countParams),
+            pool.query(dataQuery, dataParams)
+        ]);
         const total = countRows[0]?.total || 0;
-        const [rows] = await pool.query(dataQuery, params);
 
-        const data = rows.map((r, idx) => ({
-            corr: offset + idx + 1,
-            fecha: safeFormatDate(r.fecha_emision),
-            codigo_generacion: cleanStr(r.codigo_generacion),
-            numero_control: cleanStr(r.numero_control),
-            sello_recepcion: cleanStr(r.sello_recepcion),
-            estado: cleanStr(r.estado) || 'PENDIENTE',
-            cliente: cleanStr(r.cliente).toUpperCase(),
-            nit: cleanStr(r.nit),
-            nrc: cleanStr(r.nrc),
-            tipo_dte: cleanStr(r.tipo_dte || r.tipo_documento),
-            exentas: n(r.total_exento),
-            gravadas: n(r.total_gravado),
-            iva: n(r.total_iva),
-            retencion: n(r.iva_retenido) + n(r.iva_percibido),
-            fovial: n(r.fovial),
-            cotrans: n(r.cotrans),
-            total: n(r.total_pagar)
-        }));
+        const data = rows.map((r, idx) => {
+            const sign = r.tipo_documento === '05' ? -1 : 1;
+            const amounts = resolveAnexoIvaRowAmounts(r);
+            return {
+                corr: offset + idx + 1,
+                fecha: safeFormatDate(r.fecha_emision),
+                codigo_generacion: cleanStr(r.codigo_generacion),
+                numero_control: cleanStr(r.numero_control),
+                sello_recepcion: cleanStr(r.sello_recepcion),
+                estado: cleanStr(r.estado) || 'PENDIENTE',
+                cliente: cleanStr(r.cliente).toUpperCase(),
+                nit: cleanStr(r.nit),
+                nrc: cleanStr(r.nrc),
+                tipo_dte: cleanStr(r.tipo_dte || r.tipo_documento),
+                exentas: Number((sign * amounts.exentas).toFixed(2)),
+                gravadas: Number((sign * amounts.gravadas).toFixed(2)),
+                iva: Number((sign * amounts.iva).toFixed(2)),
+                retencion: Number((sign * amounts.retencion).toFixed(2)),
+                fovial: Number((sign * amounts.fovial).toFixed(2)),
+                cotrans: Number((sign * amounts.cotrans).toFixed(2)),
+                total: Number((sign * amounts.total).toFixed(2))
+            };
+        });
 
         res.json({
             data,
@@ -1502,10 +1530,10 @@ const getVatBookAnexosIVAPDF = async (req, res) => {
             branchName = branches[0]?.nombre || '---';
         }
 
-        const { dataQuery, params } = buildAnexosIVAQuery({
+        const { dataQuery, dataParams } = buildAnexosIVAQuery({
             companyId, branchId, fecha_inicio, fecha_fin, tipo_dte, search
         });
-        const [rows] = await pool.query(dataQuery, params);
+        const [rows] = await pool.query(dataQuery, dataParams);
 
         const { doc, getBuffer } = reportPdfHelper.createPdfDocument('landscape');
 
@@ -1563,7 +1591,7 @@ const getVatBookAnexosIVAPDF = async (req, res) => {
         drawPageHeader();
         drawTableHeader();
 
-        let t = { grav: 0, exe: 0, iva: 0, fovial: 0, cotrans: 0, ret: 0, total: 0 };
+        let t = { grav: 0, exe: 0, iva: 0, fovial: 0, cotrans: 0, ret: 0, total: 0, nc_total: 0, nc_grav: 0, nc_iva: 0, bruto_total: 0 };
 
         rows.forEach((r, idx) => {
             if (doc.y > 510) {
@@ -1572,8 +1600,11 @@ const getVatBookAnexosIVAPDF = async (req, res) => {
                 drawTableHeader();
             }
 
-            const g = n(r.total_gravado), e = n(r.total_exento), i = n(r.total_iva);
-            const f = n(r.fovial), c = n(r.cotrans), re = n(r.iva_retenido) + n(r.iva_percibido), to = n(r.total_pagar);
+            const esNC = r.tipo_documento === '05';
+            const sign = esNC ? -1 : 1;
+            const amounts = resolveAnexoIvaRowAmounts(r);
+            const g = amounts.gravadas, e = amounts.exentas, i = amounts.iva;
+            const f = amounts.fovial, c = amounts.cotrans, re = amounts.retencion, to = amounts.total;
 
             const rowY = doc.y;
             if (idx % 2 === 1) {
@@ -1591,14 +1622,32 @@ const getVatBookAnexosIVAPDF = async (req, res) => {
             doc.text(reportPdfHelper.fitText(doc, String(r.cliente || 'CONSUMIDOR FINAL').toUpperCase(), cols.cliente - 4), x + 2, rowY, { lineBreak: false }); x += cols.cliente;
             doc.text(reportPdfHelper.fitText(doc, cleanStr(r.tipo_dte || r.tipo_documento), cols.tipo_dte - 4), x + 2, rowY, { lineBreak: false }); x += cols.tipo_dte;
 
-            doc.text(reportPdfHelper.fmt(g), x, rowY, { width: cols.gravada - 2, align: 'right' }); x += cols.gravada;
-            doc.text(reportPdfHelper.fmt(i), x, rowY, { width: cols.iva - 2, align: 'right' }); x += cols.iva;
-            doc.text(reportPdfHelper.fmt(re), x, rowY, { width: cols.ret - 2, align: 'right' }); x += cols.ret;
-            doc.text(reportPdfHelper.fmt(to), x, rowY, { width: cols.total - 2, align: 'right' });
+            doc.text(reportPdfHelper.fmt(sign * g), x, rowY, { width: cols.gravada - 2, align: 'right' }); x += cols.gravada;
+            doc.text(reportPdfHelper.fmt(sign * i), x, rowY, { width: cols.iva - 2, align: 'right' }); x += cols.iva;
+            doc.text(reportPdfHelper.fmt(sign * re), x, rowY, { width: cols.ret - 2, align: 'right' }); x += cols.ret;
+            doc.text(reportPdfHelper.fmt(sign * to), x, rowY, { width: cols.total - 2, align: 'right' });
 
-            t.grav += g; t.exe += e; t.iva += i; t.fovial += f; t.cotrans += c; t.ret += re; t.total += to;
+            if (esNC) {
+                t.grav -= g; t.exe -= e; t.iva -= i; t.fovial -= f; t.cotrans -= c; t.ret -= re; t.total -= to;
+                t.nc_total += to; t.nc_grav += g; t.nc_iva += i;
+            } else {
+                t.grav += g; t.exe += e; t.iva += i; t.fovial += f; t.cotrans += c; t.ret += re; t.total += to;
+                t.bruto_total += to;
+            }
             doc.y = rowY + 12;
         });
+
+        t.grav = Number(t.grav.toFixed(2));
+        t.exe = Number(t.exe.toFixed(2));
+        t.iva = Number(t.iva.toFixed(2));
+        t.fovial = Number(t.fovial.toFixed(2));
+        t.cotrans = Number(t.cotrans.toFixed(2));
+        t.ret = Number(t.ret.toFixed(2));
+        t.total = Number(t.total.toFixed(2));
+        t.nc_total = Number(t.nc_total.toFixed(2));
+        t.nc_grav = Number(t.nc_grav.toFixed(2));
+        t.nc_iva = Number(t.nc_iva.toFixed(2));
+        t.bruto_total = Number(t.bruto_total.toFixed(2));
 
         if (doc.y > 470) {
             doc.addPage();
@@ -1632,30 +1681,34 @@ const getVatBookAnexosIVAExcel = async (req, res) => {
 
         const { fecha_inicio, fecha_fin, tipo_dte, search = '' } = req.query;
 
-        const { dataQuery, params } = buildAnexosIVAQuery({
+        const { dataQuery, dataParams } = buildAnexosIVAQuery({
             companyId, branchId, fecha_inicio, fecha_fin, tipo_dte, search
         });
-        const [rows] = await pool.query(dataQuery, params);
+        const [rows] = await pool.query(dataQuery, dataParams);
 
-        const excelData = rows.map((r, idx) => ({
-            Correlativo: idx + 1,
-            Fecha: safeFormatDate(r.fecha_emision),
-            'Cod. Generación': cleanStr(r.codigo_generacion || '---'),
-            'N° Control': cleanStr(r.numero_control || '---'),
-            'Sello Recepción': cleanStr(r.sello_recepcion || '---'),
-            'Estado': cleanStr(r.estado || 'PENDIENTE'),
-            Cliente: String(r.cliente || 'CONSUMIDOR FINAL').toUpperCase(),
-            NIT: cleanStr(r.nit || ''),
-            NRC: cleanStr(r.nrc || ''),
-            'Tipo DTE': cleanStr(r.tipo_dte || r.tipo_documento),
-            Exentas: n(r.total_exento).toFixed(2),
-            Gravadas: n(r.total_gravado).toFixed(2),
-            IVA: n(r.total_iva).toFixed(2),
-            Retención: (n(r.iva_retenido) + n(r.iva_percibido)).toFixed(2),
-            FOVIAL: n(r.fovial).toFixed(2),
-            COTRANS: n(r.cotrans).toFixed(2),
-            Total: n(r.total_pagar).toFixed(2)
-        }));
+        const excelData = rows.map((r, idx) => {
+            const sign = r.tipo_documento === '05' ? -1 : 1;
+            const amounts = resolveAnexoIvaRowAmounts(r);
+            return {
+                Correlativo: idx + 1,
+                Fecha: safeFormatDate(r.fecha_emision),
+                'Cod. Generación': cleanStr(r.codigo_generacion || '---'),
+                'N° Control': cleanStr(r.numero_control || '---'),
+                'Sello Recepción': cleanStr(r.sello_recepcion || '---'),
+                'Estado': cleanStr(r.estado || 'PENDIENTE'),
+                Cliente: String(r.cliente || 'CONSUMIDOR FINAL').toUpperCase(),
+                NIT: cleanStr(r.nit || ''),
+                NRC: cleanStr(r.nrc || ''),
+                'Tipo DTE': cleanStr(r.tipo_dte || r.tipo_documento),
+                Exentas: (sign * amounts.exentas).toFixed(2),
+                Gravadas: (sign * amounts.gravadas).toFixed(2),
+                IVA: (sign * amounts.iva).toFixed(2),
+                Retención: (sign * amounts.retencion).toFixed(2),
+                FOVIAL: (sign * amounts.fovial).toFixed(2),
+                COTRANS: (sign * amounts.cotrans).toFixed(2),
+                Total: (sign * amounts.total).toFixed(2)
+            };
+        });
 
         const buffer = await excelService.createExcelBuffer({
             sheets: [{
@@ -1733,15 +1786,16 @@ const calculateVatLiquidation = async (companyId, year, month, branch_id, option
     }
 
     // 1. Débito Fiscal (Ventas del período)
+    const { startDate: f07StartDate, endDateExclusive: f07EndDateExclusive } = getMonthDateRange(year, month);
     let salesWhere = [
         'sh.company_id = ?',
-        'YEAR(sh.fecha_emision) = ?',
-        'MONTH(sh.fecha_emision) = ?',
+        'sh.fecha_emision >= ?',
+        'sh.fecha_emision < ?',
         "sh.estado != 'ANULADO'",
         "sh.estado != 'invalidado'",
         DTE_VALIDO_SQL
     ];
-    let salesParams = [companyId, year, month];
+    let salesParams = [companyId, f07StartDate, f07EndDateExclusive];
     if (branch_id && branch_id !== 'all') {
         salesWhere.push('sh.branch_id = ?');
         salesParams.push(branch_id);
@@ -1763,7 +1817,7 @@ const calculateVatLiquidation = async (companyId, year, month, branch_id, option
             COALESCE(SUM(sh.total_pagar), 0) as total_pagar
         FROM sales_headers sh
         LEFT JOIN cat_002_tipo_dte cat ON sh.tipo_documento COLLATE utf8mb4_unicode_ci = cat.code
-        ${DTE_JOIN_SQL}
+        ${DTE_LATEST_INDEXED_JOIN_SQL}
         WHERE ${salesWhere.join(' AND ')}
         GROUP BY sh.tipo_documento, cat.description
     `, salesParams);
@@ -2036,7 +2090,7 @@ const calculateVatLiquidation = async (companyId, year, month, branch_id, option
         FROM sales_items si
         JOIN sales_headers sh ON si.sale_id = sh.id
         LEFT JOIN products p ON si.product_id = p.id
-        ${DTE_JOIN_SQL}
+        ${DTE_LATEST_INDEXED_JOIN_SQL}
         WHERE ${salesWhere.join(' AND ')}
         GROUP BY rubro
     `, salesParams);
