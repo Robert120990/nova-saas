@@ -27,6 +27,7 @@ const salesCreditNoteLinkService = require('../../services/salesCreditNoteLink.s
 const { resolveFeIdLimit, formatFeIdLimit } = require('../../utils/dteFeLimit');
 const { calculateIvaRetention } = require('../../utils/fiscalTaxHelper');
 const { validateSaleItems } = require('../../utils/saleItemValidator');
+const { buildHeaderSyncFieldsFromDteResumen } = require('../../services/sales/dteHeaderSync.service');
 const {
     autoLinkSaleAfterCreate,
     unlinkSaleFromGasCreditos
@@ -905,7 +906,8 @@ const createSale = async (req, res) => {
                         descripcion_msg: dteResult.descripcion_msg || dteResult.error || null,
                         observaciones: dteResult.observaciones || [],
                         ambiente: dteResult.ambiente || null,
-                        dte_status: 'REJECTED'
+                        dte_status: 'REJECTED',
+                        resumen: dteResult.resumen || null
                     };
                     console.warn(`[SalesController] Venta persistida con DTE Rechazado: ${dteResult.codigo_generacion}`);
                 } else {
@@ -920,7 +922,9 @@ const createSale = async (req, res) => {
         // 6. Vincular datos del DTE a la venta (dentro de la transacción)
         if (dteInfo.codigo_generacion) {
             const isContingency = Boolean(dteResult?.contingency || dteInfo.contingency);
+            const syncFields = buildHeaderSyncFieldsFromDteResumen(header.dte_type, dteInfo.resumen) || {};
             await connection.query('UPDATE sales_headers SET ? WHERE id = ?', [{
+                ...syncFields,
                 codigo_generacion: dteInfo.codigo_generacion,
                 numero_control: dteInfo.numero_control || null,
                 sello_recepcion: dteInfo.sello_recepcion || null,

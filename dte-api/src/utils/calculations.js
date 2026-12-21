@@ -277,4 +277,112 @@ function getAmountInWords(amount) {
     return `${result.trim()} ${decimalPart}/100 DOLARES`;
 }
 
-module.exports = { calculateItem, calculateTotals, round, round4, round6, getAmountInWords };
+/**
+ * Applies bounded monthly VAT drift compensation on CCF (03) documents by shifting
+ * exactly $0.01 between taxable base and VAT when cumulative monthly drift reaches
+ * the configured threshold, keeping totalPagar strictly unchanged ($200.00 stays $200.00).
+ */
+function applyMonthlyVatDriftCompensation({
+    tipoDte,
+    corpoItems,
+    totals,
+    monthlyVatDrift = 0,
+    ivaRate = 13,
+    threshold = 0.25
+}) {
+    if (
+        String(tipoDte) !== '03' ||
+        !totals ||
+        !Array.isArray(corpoItems) ||
+        corpoItems.length === 0 ||
+        !Number.isFinite(monthlyVatDrift) ||
+        Math.abs(monthlyVatDrift) < threshold ||
+        (parseFloat(totals.totalGravada) || 0) < 1.00 ||
+        (parseFloat(totals.descuGravada) || 0) !== 0 ||
+        (parseFloat(totals.montoPorIVA) || 0) <= 0
+    ) {
+        return { applied: false, reason: 'precondition_not_met' };
+    }
+
+    const rate = ivaRate / 100;
+    const currentGrav = round(parseFloat(totals.totalGravada) || 0);
+    const currentIva = round(parseFloat(totals.montoPorIVA) || 0);
+    const exactVat = currentGrav * rate;
+    const currentError = currentIva - exactVat;
+
+    let gravDelta = 0;
+    let ivaDelta = 0;
+
+    if (monthlyVatDrift >= threshold && currentError > 0.0005) {
+        gravDelta = 0.01;
+        ivaDelta = -0.01;
+    } else if (monthlyVatDrift <= -threshold && currentError < -0.0005) {
+        gravDelta = -0.01;
+        ivaDelta = 0.01;
+    } else {
+        return { applied: false, reason: 'direction_mismatch' };
+    }
+
+    const newGrav = round(currentGrav + gravDelta);
+    const newIva = round(currentIva + ivaDelta);
+    if (newGrav <= 0 || newIva < 0) {
+        return { applied: false, reason: 'non_positive_amount' };
+    }
+
+    // Keep new VAT strictly within 0.0099 of exact unrounded 13% and within $0.01 of rounded 13%
+    const newExactVat = newGrav * rate;
+    if (round4(Math.abs(newIva - newExactVat)) > 0.0099) {
+        return { applied: false, reason: 'exceeds_exact_tolerance' };
+    }
+    if (round(Math.abs(newIva - round(newExactVat))) > 0.01) {
+        return { applied: false, reason: 'exceeds_rounded_tolerance' };
+    }
+
+    // Pick the taxed line item with the largest ventaGravada and positive quantity
+    let targetItem = null;
+    for (const item of corpoItems) {
+        const lineGrav = parseFloat(item?.ventaGravada) || 0;
+        const lineQty = parseFloat(item?.cantidad) || 0;
+        if (lineGrav <= 0 || lineQty <= 0) continue;
+        if (!targetItem || lineGrav > (parseFloat(targetItem.ventaGravada) || 0)) {
+            targetItem = item;
+        }
+    }
+    if (!targetItem) {
+        return { applied: false, reason: 'no_target_item' };
+    }
+
+    const lineDescu = round(parseFloat(targetItem.montoDescu) || 0);
+    const lineQty = parseFloat(targetItem.cantidad);
+    const newItemGrav = round(parseFloat(targetItem.ventaGravada) + gravDelta);
+    if (newItemGrav <= 0) {
+        return { applied: false, reason: 'non_positive_item_grav' };
+    }
+
+    const newPrecioUni = round6((newItemGrav + lineDescu) / lineQty);
+    const recomputedLineGrav = round((newPrecioUni * lineQty) - lineDescu);
+    if (recomputedLineGrav !== newItemGrav) {
+        return { applied: false, reason: 'line_item_rounding_mismatch' };
+    }
+
+    targetItem.ventaGravada = newItemGrav;
+    targetItem.precioUni = newPrecioUni;
+
+    totals.totalGravada = newGrav;
+    totals.subTotalVentas = round((parseFloat(totals.subTotalVentas) || 0) + gravDelta);
+    totals.subTotal = round((parseFloat(totals.subTotal) || 0) + gravDelta);
+    totals.montoPorIVA = newIva;
+    // totals.totalPagar intentionally remains strictly unchanged (gravDelta + ivaDelta === 0)
+
+    return {
+        applied: true,
+        gravDelta,
+        ivaDelta,
+        targetNumItem: targetItem.numItem,
+        newGrav,
+        newIva,
+        newPrecioUni
+    };
+}
+
+module.exports = { calculateItem, calculateTotals, applyMonthlyVatDriftCompensation, round, round4, round6, getAmountInWords };

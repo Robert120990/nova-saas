@@ -240,7 +240,8 @@ class DteService {
                         codigo_msg: result.data?.codigoMsg || null,
                         descripcion_msg: result.data?.descripcionMsg || result.data?.mensaje || null,
                         observaciones: Array.isArray(result.data?.observaciones) ? result.data.observaciones : [],
-                        ambiente: result.data?.ambiente || null
+                        ambiente: result.data?.ambiente || null,
+                        resumen: result.resumen || null
                     }
                 };
             } else {
@@ -255,6 +256,7 @@ class DteService {
                     success: false,
                     codigo_generacion: result.codigoGeneracion || null,
                     numero_control: result.numeroControl || null,
+                    resumen: result.resumen || null,
                     error: errorMessage,
                     details: result.details || null,
                     estado_mh: result.estadoHacienda || 'RECHAZADO',

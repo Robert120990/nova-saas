@@ -4,7 +4,7 @@
 
 const { v4: uuidv4 } = require('uuid');
 const { generateControlNumber } = require('./dte/controlNumberService');
-const { calculateItem, calculateTotals, round, round4, round6, getAmountInWords } = require('../utils/calculations');
+const { calculateItem, calculateTotals, applyMonthlyVatDriftCompensation, round, round4, round6, getAmountInWords } = require('../utils/calculations');
 const { sanitizeText, cleanNumbers } = require('../utils/text');
 
 function sanitizeNrc(value) {
@@ -266,6 +266,39 @@ function calculateTotalsFSE(items, payload = {}) {
         totalPagar,
         totalLetras: getAmountInWords(totalPagar)
     };
+}
+
+/**
+ * Computes the cumulative monthly CCF VAT drift for a company:
+ * SUM(total_iva) - (SUM(total_gravado) * ivaRate/100) for accepted/contingency docs.
+ * Returns 0 defensively if the query fails so emission is never blocked.
+ */
+async function getCurrentMonthCcfVatDrift(companyId, fecEmi, ivaRate = 13) {
+    try {
+        if (!companyId || !fecEmi || !/^\d{4}-\d{2}-\d{2}$/.test(String(fecEmi))) {
+            return 0;
+        }
+        const monthStart = `${String(fecEmi).slice(0, 7)}-01`;
+        const [rows] = await pool.query(
+            `SELECT
+                COALESCE(SUM(CASE WHEN tipo_documento = '05' THEN -total_gravado ELSE total_gravado END), 0) AS sum_grav,
+                COALESCE(SUM(CASE WHEN tipo_documento = '05' THEN -total_iva ELSE total_iva END), 0) AS sum_iva
+             FROM sales_headers
+             WHERE company_id = ?
+               AND fecha_emision >= ?
+               AND fecha_emision <= ?
+               AND tipo_documento IN ('03', '05', '06')
+               AND estado NOT IN ('ANULADO', 'invalidado')
+               AND (sello_recepcion IS NOT NULL OR estado = 'contingencia')`,
+            [companyId, monthStart, fecEmi]
+        );
+        const sumGrav = parseFloat(rows[0]?.sum_grav) || 0;
+        const sumIva = parseFloat(rows[0]?.sum_iva) || 0;
+        return round(sumIva - (sumGrav * (ivaRate / 100)));
+    } catch (err) {
+        console.warn('[DTE-Generator] Error computing monthly VAT drift:', err.message);
+        return 0;
+    }
 }
 
 async function generateDTE(payload) {
@@ -793,6 +826,25 @@ async function generateDTE(payload) {
     const generalDiscount = payload.descuento_general ?? payload.descuentoGeneral ?? payload.header?.descuento_general ?? 0;
     const generalDiscountPercentage = payload.porcentajeDescuento ?? payload.porcentaje_descuento ?? payload.header?.porcentajeDescuento ?? payload.header?.porcentaje_descuento ?? null;
     totals = calculateTotals(calculatedItems, resumenTaxes, tipoDte, generalDiscount, ivaRate, generalDiscountPercentage);
+
+    if (tipoDte === '03' && totals.totalGravada >= 1.00 && totals.descuGravada === 0 && totals.montoPorIVA > 0) {
+        const monthlyVatDrift = typeof payload.monthlyVatDriftOverride === 'number'
+            ? payload.monthlyVatDriftOverride
+            : await getCurrentMonthCcfVatDrift(companyId, fecEmi, ivaRate);
+        const driftResult = applyMonthlyVatDriftCompensation({
+            tipoDte,
+            corpoItems,
+            totals,
+            monthlyVatDrift,
+            ivaRate
+        });
+        if (driftResult.applied) {
+            console.log(
+                `[DTE-Generator] VAT drift compensation applied (drift=${monthlyVatDrift.toFixed(2)}, ` +
+                `gravDelta=${driftResult.gravDelta}, ivaDelta=${driftResult.ivaDelta}, item=${driftResult.targetNumItem})`
+            );
+        }
+    }
     
     // Payments mapping
     const rawPagos = (Array.isArray(payload.pagos) && payload.pagos.length > 0)

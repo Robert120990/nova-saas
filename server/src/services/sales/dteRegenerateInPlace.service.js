@@ -1,5 +1,6 @@
 const dteRegenerateFiscal = require('./dteRegenerateFiscal.service');
 const { buildDteResultSummary } = require('./dteResultSummary.helper');
+const { buildHeaderSyncFieldsFromDteResumen } = require('./dteHeaderSync.service');
 
 const parseJsonSafe = (raw, fallback = null) => {
     if (!raw) return fallback;
@@ -408,20 +409,21 @@ async function regenerateRejectedSaleInPlace({
             [saleId, dteInfo.codigo_generacion, companyId]
         );
 
+        const syncFields = buildHeaderSyncFieldsFromDteResumen(sale.dte_type || sale.tipo_documento, dteInfo.resumen) || {};
         await connection.query(
-            `UPDATE sales_headers
-             SET codigo_generacion = ?, numero_control = ?, sello_recepcion = ?, fh_procesamiento = ?,
-                 estado = ?, observaciones = ?, vehicle_plate = ?, transporter_name = ?
-             WHERE id = ? AND company_id = ?`,
+            'UPDATE sales_headers SET ? WHERE id = ? AND company_id = ?',
             [
-                dteInfo.codigo_generacion,
-                dteInfo.numero_control,
-                dteInfo.sello_recepcion || null,
-                dteInfo.fh_procesamiento || null,
-                isContingencyA ? 'contingencia' : 'emitido',
-                obsCaseA,
-                effectiveVehiclePlate,
-                effectiveTransporterName,
+                {
+                    ...syncFields,
+                    codigo_generacion: dteInfo.codigo_generacion,
+                    numero_control: dteInfo.numero_control,
+                    sello_recepcion: dteInfo.sello_recepcion || null,
+                    fh_procesamiento: dteInfo.fh_procesamiento || null,
+                    estado: isContingencyA ? 'contingencia' : 'emitido',
+                    observaciones: obsCaseA,
+                    vehicle_plate: effectiveVehiclePlate,
+                    transporter_name: effectiveTransporterName
+                },
                 saleId,
                 companyId
             ]

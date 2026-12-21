@@ -26,6 +26,7 @@ const { formatDeliveryDteJson } = require('../../utils/dteDeliveryHelper');
 const dteRegenerateFiscal = require('../../services/sales/dteRegenerateFiscal.service');
 const { buildDteResultSummary } = require('../../services/sales/dteResultSummary.helper');
 const { loadSaleRegenerateContext, regenerateRejectedSaleInPlace } = require('../../services/sales/dteRegenerateInPlace.service');
+const { buildHeaderSyncFieldsFromDteResumen } = require('../../services/sales/dteHeaderSync.service');
 
 
 // --- GESTIÓN, TRANSMISIÓN Y CONSULTA DE DOCUMENTOS TRIBUTARIOS ELECTRÓNICOS (DTE) ---
@@ -717,9 +718,17 @@ const regenerateDTE = async (req, res) => {
             const isContingencyB = Boolean(dteResult.contingency || dteInfo.contingency);
 
             // Actualizar cabecera de la nueva venta y vincular DTE
+            const newSaleSyncFields = buildHeaderSyncFieldsFromDteResumen(sale.dte_type || sale.tipo_documento, dteInfo.resumen) || {};
             await connection.query(
-                'UPDATE sales_headers SET codigo_generacion = ?, numero_control = ?, sello_recepcion = ?, fh_procesamiento = ?, estado = ? WHERE id = ?',
-                [dteInfo.codigo_generacion, dteInfo.numero_control, dteInfo.sello_recepcion || null, dteInfo.fh_procesamiento || null, isContingencyB ? 'contingencia' : 'emitido', newSaleId]
+                'UPDATE sales_headers SET ? WHERE id = ?',
+                [{
+                    ...newSaleSyncFields,
+                    codigo_generacion: dteInfo.codigo_generacion,
+                    numero_control: dteInfo.numero_control,
+                    sello_recepcion: dteInfo.sello_recepcion || null,
+                    fh_procesamiento: dteInfo.fh_procesamiento || null,
+                    estado: isContingencyB ? 'contingencia' : 'emitido'
+                }, newSaleId]
             );
             await connection.query(
                 'UPDATE dtes SET venta_id = ? WHERE codigo_generacion = ? AND company_id = ?',
