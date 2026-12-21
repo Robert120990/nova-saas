@@ -75,6 +75,7 @@ const PosTaxRetentionControls = ({
     applyRetencion,
     applyPercepcion,
     canApplyRetencion,
+    isManualBelowMinRetencion = false,
     canApplyPercepcion,
     retencionDisabledReason,
     percepcionDisabledReason,
@@ -93,7 +94,7 @@ const PosTaxRetentionControls = ({
                 signPrefix="-"
                 disabledReason={retencionDisabledReason}
                 activeTitle="Desactivar retención"
-                inactiveTitle="Activar retención"
+                inactiveTitle={isManualBelowMinRetencion ? 'Activar retención manual (< $100.00)' : 'Activar retención'}
                 activeClasses="bg-rose-500/25 text-rose-100 border-rose-400/60 hover:bg-rose-500/35"
                 eligibleHoverClasses="hover:bg-rose-500/20 hover:border-rose-400/40"
                 badgeActiveClasses="bg-rose-500/40 text-rose-100"

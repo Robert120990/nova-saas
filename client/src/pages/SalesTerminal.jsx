@@ -201,6 +201,7 @@ const SalesTerminal = () => {
         return Boolean(draft?.applyPercepcion);
     });
     const userDisabledRetencionRef = useRef(false);
+    const userEnabledRetencionRef = useRef(false);
     const userDisabledPercepcionRef = useRef(false);
     const authRedirectTimerRef = useRef(null);
 
@@ -2085,6 +2086,7 @@ const SalesTerminal = () => {
         setApplyRetencion(false);
         setApplyPercepcion(false);
         userDisabledRetencionRef.current = false;
+        userEnabledRetencionRef.current = false;
         userDisabledPercepcionRef.current = false;
         setManualCustomerName('');
         setLinkedDocs([]);
@@ -2117,6 +2119,7 @@ const SalesTerminal = () => {
         setApplyRetencion(false);
         setApplyPercepcion(false);
         userDisabledRetencionRef.current = false;
+        userEnabledRetencionRef.current = false;
         userDisabledPercepcionRef.current = false;
         setManualCustomerName('');
         setLinkedDocs([]);
@@ -2602,10 +2605,16 @@ const SalesTerminal = () => {
         const meetsMinNonFuelForPerc = nonFuelGravadoNeto >= 100;
         const hasOnlyFuel = gravadoNeto > 0 && nonFuelGravadoNeto <= 0;
 
-        const canApplyRetencion = isRetDocType && (
+        const shouldAutoApplyRetencion = isRetDocType && (
             (meetsMinGravado && !nosAgenteRetencion && clienteGC) ||
             (origHadRetencion && gravadoNeto > 0)
         );
+        // Allow manual 1% retention activation below $100 for Gran Contribuyente customers
+        const canApplyRetencion = isRetDocType && gravadoNeto > 0 && (
+            (!nosAgenteRetencion && clienteGC) ||
+            origHadRetencion
+        );
+        const isManualBelowMinRetencion = canApplyRetencion && !shouldAutoApplyRetencion;
         const canApplyPercepcion = isPercDocType && (
             (meetsMinNonFuelForPerc && nosAgenteRetencion && !clienteGC) ||
             (origHadPercepcion && nonFuelGravadoNeto > 0)
@@ -2615,10 +2624,10 @@ const SalesTerminal = () => {
             ? 'No aplica para este tipo de documento'
             : nosAgenteRetencion
                 ? 'Tu empresa es Gran Contribuyente (no te retienen)'
-                : !clienteGC
+                : (!clienteGC && !origHadRetencion)
                     ? 'Requiere cliente Gran Contribuyente'
-                    : !meetsMinGravado
-                        ? 'Requiere monto gravado neto ≥ $100.00'
+                    : !(gravadoNeto > 0)
+                        ? 'Requiere monto gravado mayor a $0.00'
                         : '';
 
         const percepcionDisabledReason = !isPercDocType
@@ -2658,6 +2667,8 @@ const SalesTerminal = () => {
             retencion,
             percepcion,
             canApplyRetencion,
+            shouldAutoApplyRetencion,
+            isManualBelowMinRetencion,
             canApplyPercepcion,
             retencionDisabledReason,
             percepcionDisabledReason,
@@ -2674,16 +2685,19 @@ const SalesTerminal = () => {
         };
     }, [cart, generalDiscount, currentCompany, selectedCustomerData, tipoDte, taxSettings, linkedDocs, referencingSale, customerExemptOverride, applyRetencion, applyPercepcion]);
 
-    // Auto-activar retención/percepción al cumplir requisitos (respetando desactivación manual) y desactivar si pierde elegibilidad
+    // Auto-activar retención/percepción al cumplir requisitos (respetando overrides manuales) y desactivar si pierde elegibilidad
     useEffect(() => {
-        if (totals.canApplyRetencion) {
+        if (totals.shouldAutoApplyRetencion) {
             if (!applyRetencion && !userDisabledRetencionRef.current) {
                 setApplyRetencion(true);
                 setApplyPercepcion(false);
             }
-        } else {
+        } else if (!totals.canApplyRetencion) {
             if (applyRetencion) setApplyRetencion(false);
             userDisabledRetencionRef.current = false;
+            userEnabledRetencionRef.current = false;
+        } else if (applyRetencion && !userEnabledRetencionRef.current) {
+            setApplyRetencion(false);
         }
 
         if (totals.canApplyPercepcion) {
@@ -2695,7 +2709,7 @@ const SalesTerminal = () => {
             if (applyPercepcion) setApplyPercepcion(false);
             userDisabledPercepcionRef.current = false;
         }
-    }, [applyRetencion, applyPercepcion, totals.canApplyRetencion, totals.canApplyPercepcion]);
+    }, [applyRetencion, applyPercepcion, totals.canApplyRetencion, totals.shouldAutoApplyRetencion, totals.canApplyPercepcion]);
 
     // Al cambiar de cliente o tipo de DTE, restablecer overrides manuales para reevaluar elegibilidad
     const prevTaxTargetRef = useRef({ customerId, tipoDte });
@@ -2704,6 +2718,7 @@ const SalesTerminal = () => {
         if (prev.customerId !== customerId || prev.tipoDte !== tipoDte) {
             prevTaxTargetRef.current = { customerId, tipoDte };
             userDisabledRetencionRef.current = false;
+            userEnabledRetencionRef.current = false;
             userDisabledPercepcionRef.current = false;
             setApplyRetencion(false);
             setApplyPercepcion(false);
@@ -2713,11 +2728,16 @@ const SalesTerminal = () => {
     const handleToggleRetencion = () => {
         if (!totals.canApplyRetencion) return;
         const next = !applyRetencion;
+        userEnabledRetencionRef.current = next;
         userDisabledRetencionRef.current = !next;
         setApplyRetencion(next);
         if (next) {
             setApplyPercepcion(false);
-            toast.info(`Retención (${totals.retencionRatePercent}%) activada`);
+            toast.info(
+                totals.isManualBelowMinRetencion
+                    ? `Retención (${totals.retencionRatePercent}%) activada manualmente (< $100.00)`
+                    : `Retención (${totals.retencionRatePercent}%) activada`
+            );
         } else {
             toast.info('Retención desactivada');
         }
@@ -3153,6 +3173,7 @@ const SalesTerminal = () => {
         setApplyRetencion(false);
         setApplyPercepcion(false);
         userDisabledRetencionRef.current = false;
+        userEnabledRetencionRef.current = false;
         userDisabledPercepcionRef.current = false;
         setLinkedDocs([]);
         setPayments([]);
@@ -4463,6 +4484,7 @@ const SalesTerminal = () => {
                                     applyRetencion={applyRetencion}
                                     applyPercepcion={applyPercepcion}
                                     canApplyRetencion={totals.canApplyRetencion}
+                                    isManualBelowMinRetencion={totals.isManualBelowMinRetencion}
                                     canApplyPercepcion={totals.canApplyPercepcion}
                                     retencionDisabledReason={totals.retencionDisabledReason}
                                     percepcionDisabledReason={totals.percepcionDisabledReason}
