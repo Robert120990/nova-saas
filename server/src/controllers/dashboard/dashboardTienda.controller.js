@@ -111,9 +111,14 @@ const getTiendaStats = async (req, res) => {
                     JOIN sales_headers sh ON si.sale_id = sh.id
                     JOIN products p ON si.product_id = p.id
                     LEFT JOIN product_categories pc ON p.category_id = pc.id
+                    LEFT JOIN (
+                        SELECT DISTINCT venta_id
+                        FROM dtes
+                        WHERE company_id = ? AND status = 'INVALIDADO' AND venta_id IS NOT NULL
+                    ) d_inv ON d_inv.venta_id = sh.id
                     WHERE sh.company_id = ? 
                       AND (sh.estado != 'anulado' AND sh.estado != 'ANULADO')
-                      AND NOT EXISTS (SELECT 1 FROM dtes WHERE venta_id = sh.id AND status = 'INVALIDADO')
+                      AND d_inv.venta_id IS NULL
                       AND (p.tipo_combustible IS NULL OR p.tipo_combustible = 0)
                       AND (pc.name IS NULL OR (
                           UPPER(pc.name) NOT LIKE '%COMBUSTIB%' 
@@ -128,7 +133,7 @@ const getTiendaStats = async (req, res) => {
                     GROUP BY p.id, p.nombre, p.codigo, p.codigo_barra, pc.name
                     ORDER BY total_amount DESC
                     LIMIT 10
-                `, branchId ? [companyId, branchId] : [companyId]).catch(e => { console.error('TIENDA TOP PRODUCTS ERR:', e); return [[]]; }),
+                `, branchId ? [companyId, companyId, branchId] : [companyId, companyId]).catch(e => { console.error('TIENDA TOP PRODUCTS ERR:', e); return [[]]; }),
 
                 // 3. Top Categories (excluding fuels & lubricants)
                 pool.query(`
@@ -141,9 +146,14 @@ const getTiendaStats = async (req, res) => {
                     JOIN sales_headers sh ON si.sale_id = sh.id
                     JOIN products p ON si.product_id = p.id
                     LEFT JOIN product_categories pc ON p.category_id = pc.id
+                    LEFT JOIN (
+                        SELECT DISTINCT venta_id
+                        FROM dtes
+                        WHERE company_id = ? AND status = 'INVALIDADO' AND venta_id IS NOT NULL
+                    ) d_inv ON d_inv.venta_id = sh.id
                     WHERE sh.company_id = ? 
                       AND (sh.estado != 'anulado' AND sh.estado != 'ANULADO')
-                      AND NOT EXISTS (SELECT 1 FROM dtes WHERE venta_id = sh.id AND status = 'INVALIDADO')
+                      AND d_inv.venta_id IS NULL
                       AND (p.tipo_combustible IS NULL OR p.tipo_combustible = 0)
                       AND (pc.name IS NULL OR (
                           UPPER(pc.name) NOT LIKE '%COMBUSTIB%' 
@@ -158,7 +168,7 @@ const getTiendaStats = async (req, res) => {
                     GROUP BY pc.name
                     ORDER BY total_amount DESC
                     LIMIT 8
-                `, branchId ? [companyId, branchId] : [companyId]).catch(e => { console.error('TIENDA CATEGORIES ERR:', e); return [[]]; }),
+                `, branchId ? [companyId, companyId, branchId] : [companyId, companyId]).catch(e => { console.error('TIENDA CATEGORIES ERR:', e); return [[]]; }),
 
                 // 4. Pending Checks
                 pool.query(`

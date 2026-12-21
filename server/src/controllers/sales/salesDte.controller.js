@@ -1008,84 +1008,128 @@ const getDteStats = async (req, res) => {
         const { start_date, end_date, branch_id } = req.query;
 
         let where = 'WHERE h.company_id = ?';
-        const params = [companyId];
+        const whereParams = [companyId];
 
         if (start_date && end_date) {
-            where += ' AND DATE(h.fecha_emision) BETWEEN ? AND ?';
-            params.push(start_date, end_date);
+            where += ' AND h.fecha_emision BETWEEN ? AND ?';
+            whereParams.push(start_date, end_date);
         } else if (start_date) {
-            where += ' AND DATE(h.fecha_emision) = ?';
-            params.push(start_date);
+            where += ' AND h.fecha_emision = ?';
+            whereParams.push(start_date);
         }
 
         if (branch_id && branch_id !== 'all') {
             where += ' AND h.branch_id = ?';
-            params.push(branch_id);
+            whereParams.push(branch_id);
         }
 
-        const summaryQuery = `
-            SELECT 
-                COUNT(*) as total_ventas,
-                COUNT(CASE WHEN h.codigo_generacion IS NOT NULL AND h.codigo_generacion != '' THEN 1 END) as total_dtes_emitidos,
-                COUNT(CASE WHEN (h.sello_recepcion IS NOT NULL AND h.sello_recepcion != '') THEN 1 END) as total_aceptados,
-                COUNT(CASE WHEN h.estado = 'anulado' OR EXISTS (SELECT 1 FROM dtes d WHERE d.company_id = h.company_id AND d.venta_id = h.id AND d.status = 'INVALIDADO') THEN 1 END) as total_invalidados,
-                COUNT(CASE WHEN (h.sello_recepcion IS NULL OR h.sello_recepcion = '') AND h.estado != 'anulado' AND EXISTS (SELECT 1 FROM dtes d WHERE d.company_id = h.company_id AND d.venta_id = h.id AND d.status = 'REJECTED') THEN 1 END) as total_rechazados,
-                COUNT(CASE WHEN (h.sello_recepcion IS NULL OR h.sello_recepcion = '') AND h.estado != 'anulado' AND EXISTS (SELECT 1 FROM dtes d WHERE d.company_id = h.company_id AND d.venta_id = h.id AND d.status IN ('CONTINGENCIA_PENDIENTE', 'CONTINGENCY')) THEN 1 END) as total_contingencia,
-                COUNT(CASE WHEN h.codigo_generacion IS NOT NULL AND h.codigo_generacion != '' AND (h.sello_recepcion IS NULL OR h.sello_recepcion = '') AND h.estado != 'anulado' AND NOT EXISTS (SELECT 1 FROM dtes d WHERE d.company_id = h.company_id AND d.venta_id = h.id AND d.status IN ('REJECTED', 'CONTINGENCIA_PENDIENTE', 'CONTINGENCY')) THEN 1 END) as total_pendientes,
-                
-                SUM(h.total_pagar) as total_monto_ventas,
-                SUM(CASE WHEN h.codigo_generacion IS NOT NULL AND h.codigo_generacion != '' THEN h.total_pagar ELSE 0 END) as total_monto_dtes
-            FROM sales_headers h
-            ${where}
-        `;
-
-        const byTypeQuery = `
-            SELECT 
+        // Single-pass aggregation joining only non-accepted DTEs via covering index idx_dtes_company_status_venta
+        const [aggRows] = await pool.query(`
+            SELECT
+                DATE_FORMAT(h.fecha_emision, '%Y-%m-%d') AS fecha,
                 h.tipo_documento,
-                COUNT(*) as cantidad,
-                SUM(h.total_pagar) as monto,
-                COUNT(CASE WHEN h.sello_recepcion IS NOT NULL AND h.sello_recepcion != '' THEN 1 END) as aceptados,
-                COUNT(CASE WHEN (h.sello_recepcion IS NULL OR h.sello_recepcion = '') AND h.estado != 'anulado' AND EXISTS (SELECT 1 FROM dtes d WHERE d.company_id = h.company_id AND d.venta_id = h.id AND d.status = 'REJECTED') THEN 1 END) as rechazados,
-                COUNT(CASE WHEN h.estado = 'anulado' OR EXISTS (SELECT 1 FROM dtes d WHERE d.company_id = h.company_id AND d.venta_id = h.id AND d.status = 'INVALIDADO') THEN 1 END) as invalidados
+                (h.codigo_generacion IS NOT NULL AND h.codigo_generacion != '') AS has_dte,
+                COUNT(*) AS total_ventas,
+                SUM(h.total_pagar) AS total_monto,
+                SUM(CASE WHEN h.sello_recepcion IS NOT NULL AND h.sello_recepcion != '' THEN 1 ELSE 0 END) AS aceptados,
+                SUM(CASE WHEN h.estado = 'anulado' OR COALESCE(ds.is_invalidado, 0) = 1 THEN 1 ELSE 0 END) AS invalidados,
+                SUM(CASE WHEN (h.sello_recepcion IS NULL OR h.sello_recepcion = '') AND h.estado != 'anulado' AND COALESCE(ds.is_rejected, 0) = 1 THEN 1 ELSE 0 END) AS rechazados,
+                SUM(CASE WHEN (h.sello_recepcion IS NULL OR h.sello_recepcion = '') AND h.estado != 'anulado' AND COALESCE(ds.is_contingency, 0) = 1 THEN 1 ELSE 0 END) AS contingencia,
+                SUM(CASE WHEN h.codigo_generacion IS NOT NULL AND h.codigo_generacion != '' AND (h.sello_recepcion IS NULL OR h.sello_recepcion = '') AND h.estado != 'anulado' AND COALESCE(ds.is_rejected, 0) = 0 AND COALESCE(ds.is_contingency, 0) = 0 THEN 1 ELSE 0 END) AS pendientes
             FROM sales_headers h
-            ${where} AND h.codigo_generacion IS NOT NULL AND h.codigo_generacion != ''
-            GROUP BY h.tipo_documento
-            ORDER BY cantidad DESC
-        `;
+            LEFT JOIN (
+                SELECT
+                    venta_id,
+                    MAX(status = 'INVALIDADO') AS is_invalidado,
+                    MAX(status = 'REJECTED') AS is_rejected,
+                    MAX(status IN ('CONTINGENCIA_PENDIENTE', 'CONTINGENCY')) AS is_contingency
+                FROM dtes
+                WHERE company_id = ?
+                  AND status IN ('INVALIDADO', 'REJECTED', 'CONTINGENCIA_PENDIENTE', 'CONTINGENCY')
+                  AND venta_id IS NOT NULL
+                GROUP BY venta_id
+            ) ds ON ds.venta_id = h.id
+            ${where}
+            GROUP BY h.fecha_emision, h.tipo_documento, has_dte
+        `, [companyId, ...whereParams]);
 
-        const dailyQuery = `
-            SELECT 
-                DATE_FORMAT(h.fecha_emision, '%Y-%m-%d') as fecha,
-                COUNT(*) as total_dtes,
-                COUNT(CASE WHEN h.sello_recepcion IS NOT NULL AND h.sello_recepcion != '' THEN 1 END) as aceptados,
-                COUNT(CASE WHEN (h.sello_recepcion IS NULL OR h.sello_recepcion = '') AND h.estado != 'anulado' AND EXISTS (SELECT 1 FROM dtes d WHERE d.company_id = h.company_id AND d.venta_id = h.id AND d.status = 'REJECTED') THEN 1 END) as rechazados,
-                COUNT(CASE WHEN h.estado = 'anulado' OR EXISTS (SELECT 1 FROM dtes d WHERE d.company_id = h.company_id AND d.venta_id = h.id AND d.status = 'INVALIDADO') THEN 1 END) as invalidados,
-                COUNT(CASE WHEN h.tipo_documento = '01' THEN 1 END) as facturas,
-                COUNT(CASE WHEN h.tipo_documento = '03' THEN 1 END) as creditos_fiscales,
-                COUNT(CASE WHEN h.tipo_documento NOT IN ('01', '03') THEN 1 END) as otros_dtes,
-                SUM(h.total_pagar) as total_monto
-            FROM sales_headers h
-            ${where} AND h.codigo_generacion IS NOT NULL AND h.codigo_generacion != ''
-            GROUP BY DATE(h.fecha_emision)
-            ORDER BY fecha DESC
-            LIMIT 31
-        `;
+        let totalVentas = 0;
+        let totalDtes = 0;
+        let totalAceptados = 0;
+        let totalRechazados = 0;
+        let totalInvalidados = 0;
+        let totalContingencia = 0;
+        let totalPendientes = 0;
+        let totalMontoVentas = 0;
+        let totalMontoDtes = 0;
 
-        const [[summaryRows], [byTypeRows], [dailyRows]] = await Promise.all([
-            pool.query(summaryQuery, params),
-            pool.query(byTypeQuery, params),
-            pool.query(dailyQuery, params)
-        ]);
+        const byTypeMap = new Map();
+        const dailyMap = new Map();
 
-        const rawSummary = summaryRows[0] || {};
-        const totalDtes = Number(rawSummary.total_dtes_emitidos || 0);
-        const totalAceptados = Number(rawSummary.total_aceptados || 0);
-        const totalRechazados = Number(rawSummary.total_rechazados || 0);
-        const totalInvalidados = Number(rawSummary.total_invalidados || 0);
-        const totalMontoDtes = Number(rawSummary.total_monto_dtes || 0);
+        for (const r of aggRows) {
+            const cnt = Number(r.total_ventas || 0);
+            const monto = Number(r.total_monto || 0);
+            const acept = Number(r.aceptados || 0);
+            const inval = Number(r.invalidados || 0);
+            const rech = Number(r.rechazados || 0);
+            const cont = Number(r.contingencia || 0);
+            const pend = Number(r.pendientes || 0);
+            const hasDte = Number(r.has_dte || 0) === 1;
+
+            totalVentas += cnt;
+            totalAceptados += acept;
+            totalInvalidados += inval;
+            totalRechazados += rech;
+            totalContingencia += cont;
+            totalPendientes += pend;
+            totalMontoVentas += monto;
+
+            if (!hasDte) continue;
+
+            totalDtes += cnt;
+            totalMontoDtes += monto;
+
+            const tipo = r.tipo_documento;
+            const prevType = byTypeMap.get(tipo) || {
+                tipo_documento: tipo,
+                cantidad: 0,
+                monto: 0,
+                aceptados: 0,
+                rechazados: 0,
+                invalidados: 0
+            };
+            prevType.cantidad += cnt;
+            prevType.monto += monto;
+            prevType.aceptados += acept;
+            prevType.rechazados += rech;
+            prevType.invalidados += inval;
+            byTypeMap.set(tipo, prevType);
+
+            const fecha = r.fecha;
+            const prevDay = dailyMap.get(fecha) || {
+                fecha,
+                total_dtes: 0,
+                aceptados: 0,
+                rechazados: 0,
+                invalidados: 0,
+                facturas: 0,
+                creditos_fiscales: 0,
+                otros_dtes: 0,
+                total_monto: 0
+            };
+            prevDay.total_dtes += cnt;
+            prevDay.aceptados += acept;
+            prevDay.rechazados += rech;
+            prevDay.invalidados += inval;
+            if (tipo === '01') prevDay.facturas += cnt;
+            else if (tipo === '03') prevDay.creditos_fiscales += cnt;
+            else prevDay.otros_dtes += cnt;
+            prevDay.total_monto += monto;
+            dailyMap.set(fecha, prevDay);
+        }
 
         const summary = {
-            total_ventas: Number(rawSummary.total_ventas || 0),
+            total_ventas: totalVentas,
             total_dtes_emitidos: totalDtes,
             total_aceptados: totalAceptados,
             porcentaje_aceptados: totalDtes > 0 ? ((totalAceptados / totalDtes) * 100).toFixed(1) : '100.0',
@@ -1093,27 +1137,29 @@ const getDteStats = async (req, res) => {
             porcentaje_rechazados: totalDtes > 0 ? ((totalRechazados / totalDtes) * 100).toFixed(1) : '0.0',
             total_invalidados: totalInvalidados,
             porcentaje_invalidados: totalDtes > 0 ? ((totalInvalidados / totalDtes) * 100).toFixed(1) : '0.0',
-            total_contingencia: Number(rawSummary.total_contingencia || 0),
-            total_pendientes: Number(rawSummary.total_pendientes || 0),
-            total_monto_ventas: Number(rawSummary.total_monto_ventas || 0),
+            total_contingencia: totalContingencia,
+            total_pendientes: totalPendientes,
+            total_monto_ventas: totalMontoVentas,
             total_monto_dtes: totalMontoDtes
         };
 
-        const byType = byTypeRows.map(row => {
-            const cant = Number(row.cantidad || 0);
-            const monto = Number(row.monto || 0);
-            return {
+        const byType = Array.from(byTypeMap.values())
+            .sort((a, b) => b.cantidad - a.cantidad)
+            .map(row => ({
                 tipo_documento: row.tipo_documento,
                 nombre: dteTypeNames[row.tipo_documento] || `DTE Tipo ${row.tipo_documento}`,
-                cantidad: cant,
-                monto: monto,
-                aceptados: Number(row.aceptados || 0),
-                rechazados: Number(row.rechazados || 0),
-                invalidados: Number(row.invalidados || 0),
-                porcentaje_cantidad: totalDtes > 0 ? ((cant / totalDtes) * 100).toFixed(1) : '0.0',
-                porcentaje_monto: totalMontoDtes > 0 ? ((monto / totalMontoDtes) * 100).toFixed(1) : '0.0'
-            };
-        });
+                cantidad: row.cantidad,
+                monto: row.monto,
+                aceptados: row.aceptados,
+                rechazados: row.rechazados,
+                invalidados: row.invalidados,
+                porcentaje_cantidad: totalDtes > 0 ? ((row.cantidad / totalDtes) * 100).toFixed(1) : '0.0',
+                porcentaje_monto: totalMontoDtes > 0 ? ((row.monto / totalMontoDtes) * 100).toFixed(1) : '0.0'
+            }));
+
+        const dailyRows = Array.from(dailyMap.values())
+            .sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)))
+            .slice(0, 31);
 
         res.json({
             period: {
