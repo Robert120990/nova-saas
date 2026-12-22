@@ -7,6 +7,7 @@ export { default as GasTankReadingsModal } from './GasTankReadingsModal';
 export { default as GasCuponesModal } from './GasCuponesModal';
 export { default as GasAdelantosModal } from './GasAdelantosModal';
 export { default as GasReadingsModal } from './GasReadingsModal';
+export { default as GasFuelPriceRequestModal } from './GasFuelPriceRequestModal';
 export { default as GasDescuentosModal } from './GasDescuentosModal';
 export { default as GasTarjetasModal } from './GasTarjetasModal';
 export { default as GasChequesModal } from './GasChequesModal';

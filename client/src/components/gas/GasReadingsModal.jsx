@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Fuel, ShieldCheck, Upload, Loader2, X, Zap, Info } from 'lucide-react';
+import { Fuel, ShieldCheck, Upload, Loader2, X, Zap, Info, RefreshCw } from 'lucide-react';
 import Money from '../ui/Money';
 import GasFusionPeriodsModal from './GasFusionPeriodsModal';
+import GasFuelPriceRequestModal from './GasFuelPriceRequestModal';
 
 const GasReadingsModal = ({
     isOpen,
@@ -26,9 +27,16 @@ const GasReadingsModal = ({
     setImportResult,
     setImporting,
     batchUpdateMutation,
-    branchId = null
+    branchId = null,
+    closeoutId = null,
+    numeroTurno = null,
+    fechaTurno = null,
+    sellerName = null,
+    hasPendingPriceSync = false,
+    onPriceSyncRequested = null
 }) => {
     const [showFusionModal, setShowFusionModal] = useState(false);
+    const [showPriceSyncModal, setShowPriceSyncModal] = useState(false);
 
     if (!isOpen) return null;
 
@@ -37,7 +45,7 @@ const GasReadingsModal = ({
             <div className="fixed inset-0 z-50 flex items-start justify-center pt-8 pb-8">
                 <div className="fixed inset-0 bg-black/40" onClick={onClose} />
                 <div className="relative bg-white rounded-2xl shadow-2xl w-[95%] max-w-5xl max-h-[90vh] flex flex-col">
-                    <div className="flex items-center justify-between px-5 py-3 border-b border-slate-100 shrink-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-b border-slate-100 shrink-0">
                         <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
                             <Fuel size={16} className="text-indigo-600" />
                             Lecturas por Pistola
@@ -50,9 +58,27 @@ const GasReadingsModal = ({
                                 </span>
                             )}
                         </h3>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                             {estado !== 'cerrado' && (
                                 <>
+                                    {closeoutId && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowPriceSyncModal(true)}
+                                            className={`flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-bold rounded-xl border transition-all ${
+                                                hasPendingPriceSync
+                                                    ? 'text-amber-800 bg-amber-100 hover:bg-amber-200 border-amber-300'
+                                                    : 'text-amber-700 bg-amber-50 hover:bg-amber-100 border-amber-200'
+                                            }`}
+                                            title="Solicitar por Telegram actualizar precios de las pistolas al precio actual"
+                                        >
+                                            <RefreshCw size={12} className="text-amber-600" />
+                                            <span>Actualizar Precios</span>
+                                            {hasPendingPriceSync && (
+                                                <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+                                            )}
+                                        </button>
+                                    )}
                                     {handleImportFusion && (
                                         <button
                                             type="button"
@@ -328,6 +354,16 @@ const GasReadingsModal = ({
                     }}
                     loading={importing}
                     branchId={branchId}
+                />
+
+                <GasFuelPriceRequestModal
+                    open={showPriceSyncModal}
+                    onClose={() => setShowPriceSyncModal(false)}
+                    onSuccess={onPriceSyncRequested}
+                    closeoutId={closeoutId}
+                    numeroTurno={numeroTurno}
+                    fechaTurno={fechaTurno}
+                    sellerName={sellerName}
                 />
         </>
     );

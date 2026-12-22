@@ -5,6 +5,11 @@ const {
     rejectReopenRequest,
     getLatestPendingForCompany
 } = require('./gasCloseoutReopenRequest.service');
+const {
+    approvePriceSyncRequest,
+    rejectPriceSyncRequest,
+    getLatestPendingPriceSyncForCompany
+} = require('./gasCloseoutPriceSyncRequest.service');
 
 /**
  * Maneja eventos de botones interactivos (Inline Keyboard) de Telegram.
@@ -80,6 +85,72 @@ async function handleTelegramCallback(cb) {
         if (!res.success && res.alreadyResolved) {
             await telegramService.sendMessage(chatId, `ℹ️ ${res.message}`).catch(() => {});
         }
+        return;
+    }
+
+    if (data.startsWith('price_sync_approve:') || data.startsWith('price_sync_reject:')) {
+        const isApprove = data.startsWith('price_sync_approve:');
+        const prefix = isApprove ? 'price_sync_approve:' : 'price_sync_reject:';
+        const requestId = parseInt(data.replace(prefix, ''), 10);
+        if (isNaN(requestId)) return;
+
+        // 1. Validate request exists
+        const [reqRows] = await pool.query(
+            'SELECT id, company_id, branch_id, status FROM gas_station_closeout_price_sync_requests WHERE id = ?',
+            [requestId]
+        );
+        if (reqRows.length === 0) {
+            await telegramService.sendMessage(chatId, '⚠️ Solicitud de actualización de precios no encontrada.').catch(() => {});
+            return;
+        }
+        const priceReq = reqRows[0];
+
+        // 2. Validate Telegram chat binding and approval permission
+        const [bindings] = await pool.query(
+            'SELECT company_id, branch_id, can_approve_entries, receive_reopen_requests FROM telegram_chat_bindings WHERE chat_id = ?',
+            [chatId]
+        );
+        if (bindings.length === 0) {
+            await telegramService.sendMessage(chatId, '⛔ Tu cuenta de Telegram no está vinculada al sistema.').catch(() => {});
+            return;
+        }
+        const hasApprovePermission = bindings.some(b => b.can_approve_entries || b.receive_reopen_requests);
+        if (!hasApprovePermission) {
+            await telegramService.sendMessage(chatId, '⛔ No tienes permiso para aprobar o rechazar actualizaciones de precios.').catch(() => {});
+            return;
+        }
+
+        // 3. Strict multi-tenant & branch isolation
+        const authorizedBinding = bindings.find(b =>
+            (b.can_approve_entries || b.receive_reopen_requests) &&
+            (b.company_id === null || Number(b.company_id) === Number(priceReq.company_id)) &&
+            (b.branch_id === null || Number(b.branch_id) === Number(priceReq.branch_id))
+        );
+        if (!authorizedBinding) {
+            const sameCompany = bindings.some(b =>
+                (b.can_approve_entries || b.receive_reopen_requests) &&
+                (b.company_id === null || Number(b.company_id) === Number(priceReq.company_id))
+            );
+            const errorMsg = sameCompany
+                ? '⛔ Esta solicitud pertenece a otra sucursal.'
+                : '⛔ No tienes autorización para gestionar solicitudes de otra empresa.';
+            await telegramService.sendMessage(chatId, errorMsg).catch(() => {});
+            return;
+        }
+
+        // 4. Execute approval or rejection
+        const actionFn = isApprove ? approvePriceSyncRequest : rejectPriceSyncRequest;
+        const res = await actionFn({
+            requestId,
+            resolvedBy: `${userDisplayName} (Telegram)`,
+            chatId,
+            messageId
+        });
+        if (!res.success && !res.alreadyResolved && res.message) {
+            await telegramService.sendMessage(chatId, `⚠️ ${res.message}`).catch(() => {});
+        } else if (!res.success && res.alreadyResolved) {
+            await telegramService.sendMessage(chatId, `ℹ️ ${res.message}`).catch(() => {});
+        }
     }
 }
 
@@ -120,28 +191,46 @@ async function handleTelegramTextApproval(chatId, text, from, state) {
         ? authorizedBinding.branch_id
         : null;
 
-    const pendingReq = await getLatestPendingForCompany(companyId, branchId);
-    if (!pendingReq) return false;
+    const [pendingReopen, pendingPriceSync] = await Promise.all([
+        getLatestPendingForCompany(companyId, branchId),
+        getLatestPendingPriceSyncForCompany(companyId, branchId)
+    ]);
+
+    if (!pendingReopen && !pendingPriceSync) return false;
 
     const userDisplayName = from?.first_name || from?.username || 'Administrador';
+    const resolvedBy = `${userDisplayName} (Telegram)`;
 
-    if (isAffirmative) {
-        await approveReopenRequest({
-            requestId: pendingReq.id,
-            resolvedBy: `${userDisplayName} (Telegram)`,
-            chatId
-        });
-        return true;
-    } else if (isNegative) {
-        await rejectReopenRequest({
-            requestId: pendingReq.id,
-            resolvedBy: `${userDisplayName} (Telegram)`,
-            chatId
-        });
+    // Resolve whichever pending request is most recent
+    let targetType = 'reopen';
+    let targetReq = pendingReopen;
+    if (pendingPriceSync && !pendingReopen) {
+        targetType = 'price_sync';
+        targetReq = pendingPriceSync;
+    } else if (pendingPriceSync && pendingReopen) {
+        const reopenTime = new Date(pendingReopen.created_at || 0).getTime();
+        const priceTime = new Date(pendingPriceSync.created_at || 0).getTime();
+        if (priceTime > reopenTime || (priceTime === reopenTime && pendingPriceSync.id >= pendingReopen.id)) {
+            targetType = 'price_sync';
+            targetReq = pendingPriceSync;
+        }
+    }
+
+    if (targetType === 'price_sync') {
+        if (isAffirmative) {
+            await approvePriceSyncRequest({ requestId: targetReq.id, resolvedBy, chatId });
+        } else {
+            await rejectPriceSyncRequest({ requestId: targetReq.id, resolvedBy, chatId });
+        }
         return true;
     }
 
-    return false;
+    if (isAffirmative) {
+        await approveReopenRequest({ requestId: targetReq.id, resolvedBy, chatId });
+        return true;
+    }
+    await rejectReopenRequest({ requestId: targetReq.id, resolvedBy, chatId });
+    return true;
 }
 
 module.exports = {

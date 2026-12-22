@@ -15,6 +15,7 @@ import { useConfirm } from '../context/ConfirmContext';
 import { downloadCloseoutPdf } from '../utils/closeoutPdf';
 import Money from '../components/ui/Money';
 import { useDirtyTracker } from '../hooks/useDirtyTracker';
+import useWebSocket from '../hooks/useWebSocket';
 import * as XLSX from 'xlsx';
 import { getTodayString, formatTime } from '../utils/dateUtils';
 import { unwrapList } from '../utils/apiUtils';
@@ -891,6 +892,41 @@ const GasCloseout = () => {
         syncFuelPricesMutation.mutate();
     };
     handleSyncFuelPricesRef.current = handleSyncFuelPrices;
+
+    const { data: priceSyncStatusData, refetch: refetchPriceSyncStatus } = useQuery({
+        queryKey: ['gas-closeout-price-sync-status', closeoutId],
+        queryFn: async () => (await axios.get(`/api/gas-station/closeouts/${closeoutId}/price-sync-status`)).data,
+        enabled: Boolean(showReadingsModal && closeoutId && estado !== 'cerrado'),
+        staleTime: 10000,
+    });
+
+    useWebSocket({
+        companyId: user?.company_id,
+        onMessage: (event, data) => {
+            if (!closeoutId || Number(data?.closeoutId) !== Number(closeoutId)) return;
+            if (event === 'gas_closeout_prices_updated') {
+                if (Array.isArray(data?.readings)) {
+                    setReadings((prev) => prev.map((r) => {
+                        const updated = data.readings.find((x) => x.id === r.id);
+                        return updated
+                            ? { ...r, precio: updated.precio, diferencia: updated.diferencia, monto: updated.monto }
+                            : r;
+                    }));
+                }
+                queryClient.invalidateQueries({ queryKey: ['gas-closeout-edit'] });
+                queryClient.invalidateQueries({ queryKey: ['gas-closeouts'] });
+                queryClient.invalidateQueries({ queryKey: ['gas-closeout-price-sync-status', closeoutId] });
+                queryClient.invalidateQueries({ queryKey: ['gas-closeout-price-sync-preview', closeoutId] });
+                toast.success(`Precios actualizados vía Telegram${data?.approvedBy ? ` por ${data.approvedBy}` : ''}`);
+            } else if (event === 'gas_closeout_price_sync_rejected') {
+                queryClient.invalidateQueries({ queryKey: ['gas-closeout-price-sync-status', closeoutId] });
+                queryClient.invalidateQueries({ queryKey: ['gas-closeout-price-sync-preview', closeoutId] });
+                toast.error(`Solicitud de actualización de precios rechazada${data?.rejectedBy ? ` por ${data.rejectedBy}` : ''}`);
+            } else if (event === 'gas_closeout_price_sync_requested') {
+                queryClient.invalidateQueries({ queryKey: ['gas-closeout-price-sync-status', closeoutId] });
+            }
+        }
+    });
 
     const handleImportExcel = (file) => {
         if (!file) return;
@@ -3778,6 +3814,14 @@ const GasCloseout = () => {
                     setImporting={setImporting}
                     batchUpdateMutation={batchUpdateMutation}
                     branchId={closeoutBranchId || editData?.branch_id || user?.branch_id}
+                    closeoutId={closeoutId}
+                    numeroTurno={numeroTurno}
+                    fechaTurno={fechaTurno}
+                    sellerName={sellerName}
+                    hasPendingPriceSync={Boolean(priceSyncStatusData?.hasPending)}
+                    onPriceSyncRequested={() => {
+                        refetchPriceSyncStatus();
+                    }}
                 />
 
                 <GasGastosModal

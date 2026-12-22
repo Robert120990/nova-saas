@@ -1014,6 +1014,9 @@ router.get('/gas-station/closeouts/:id/changes', gasCloseoutController.getCloseo
 router.patch('/gas-station/closeouts/:closeoutId/readings/batch', validate(batchReadingsSchema), gasCloseoutController.batchUpdateReadings);
 router.patch('/gas-station/closeouts/:closeoutId/readings/:id', validate(singleReadingUpdateSchema), gasCloseoutController.updateReading);
 router.post('/gas-station/closeouts/:id/sync-fuel-prices', gasCloseoutController.syncCloseoutFuelPrices);
+router.get('/gas-station/closeouts/:id/price-sync-preview', gasCloseoutController.getPriceSyncPreview);
+router.post('/gas-station/closeouts/:id/request-price-sync', gasCloseoutController.requestPriceSync);
+router.get('/gas-station/closeouts/:id/price-sync-status', gasCloseoutController.getPriceSyncStatus);
 router.patch('/gas-station/closeouts/:closeoutId/tank-readings/batch', validate(batchTankReadingsSchema), gasCloseoutController.batchUpdateTankReadings);
 router.patch('/gas-station/closeouts/:closeoutId/tank-readings/:id', validate(singleTankReadingUpdateSchema), gasCloseoutController.updateTankReading);
 router.post('/gas-station/closeouts/:id/close', gasCloseoutController.closeCloseout);

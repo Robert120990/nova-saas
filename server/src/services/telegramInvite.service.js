@@ -210,7 +210,12 @@ async function routeTelegramCallback(query, { apiCall, sendMessage, chatStates }
         return;
     }
 
-    if (data.startsWith('reopen_approve:') || data.startsWith('reopen_reject:')) {
+    if (
+        data.startsWith('reopen_approve:') ||
+        data.startsWith('reopen_reject:') ||
+        data.startsWith('price_sync_approve:') ||
+        data.startsWith('price_sync_reject:')
+    ) {
         const { handleTelegramCallback } = require('./gasCloseoutReopenTelegram.service');
         await handleTelegramCallback(query);
         return;
