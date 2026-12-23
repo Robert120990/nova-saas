@@ -2685,8 +2685,18 @@ const SalesTerminal = () => {
         };
     }, [cart, generalDiscount, currentCompany, selectedCustomerData, tipoDte, taxSettings, linkedDocs, referencingSale, customerExemptOverride, applyRetencion, applyPercepcion]);
 
-    // Auto-activar retención/percepción al cumplir requisitos (respetando overrides manuales) y desactivar si pierde elegibilidad
+    // Auto-activar retención/percepción al cumplir requisitos (respetando overrides manuales) y desactivar si pierde elegibilidad.
+    // Al cambiar de cliente o tipo de DTE, restablece los overrides manuales ANTES de reevaluar para evitar sobrescribir la auto-activación.
+    const prevTaxTargetRef = useRef({ customerId, tipoDte });
     useEffect(() => {
+        const prev = prevTaxTargetRef.current;
+        if (prev.customerId !== customerId || prev.tipoDte !== tipoDte) {
+            prevTaxTargetRef.current = { customerId, tipoDte };
+            userDisabledRetencionRef.current = false;
+            userEnabledRetencionRef.current = false;
+            userDisabledPercepcionRef.current = false;
+        }
+
         if (totals.shouldAutoApplyRetencion) {
             if (!applyRetencion && !userDisabledRetencionRef.current) {
                 setApplyRetencion(true);
@@ -2709,21 +2719,7 @@ const SalesTerminal = () => {
             if (applyPercepcion) setApplyPercepcion(false);
             userDisabledPercepcionRef.current = false;
         }
-    }, [applyRetencion, applyPercepcion, totals.canApplyRetencion, totals.shouldAutoApplyRetencion, totals.canApplyPercepcion]);
-
-    // Al cambiar de cliente o tipo de DTE, restablecer overrides manuales para reevaluar elegibilidad
-    const prevTaxTargetRef = useRef({ customerId, tipoDte });
-    useEffect(() => {
-        const prev = prevTaxTargetRef.current;
-        if (prev.customerId !== customerId || prev.tipoDte !== tipoDte) {
-            prevTaxTargetRef.current = { customerId, tipoDte };
-            userDisabledRetencionRef.current = false;
-            userEnabledRetencionRef.current = false;
-            userDisabledPercepcionRef.current = false;
-            setApplyRetencion(false);
-            setApplyPercepcion(false);
-        }
-    }, [customerId, tipoDte]);
+    }, [customerId, tipoDte, applyRetencion, applyPercepcion, totals.canApplyRetencion, totals.shouldAutoApplyRetencion, totals.canApplyPercepcion]);
 
     const handleToggleRetencion = () => {
         if (!totals.canApplyRetencion) return;
