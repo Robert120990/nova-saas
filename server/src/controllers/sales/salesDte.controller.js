@@ -26,7 +26,10 @@ const { formatDeliveryDteJson } = require('../../utils/dteDeliveryHelper');
 const dteRegenerateFiscal = require('../../services/sales/dteRegenerateFiscal.service');
 const { buildDteResultSummary } = require('../../services/sales/dteResultSummary.helper');
 const { loadSaleRegenerateContext, regenerateRejectedSaleInPlace } = require('../../services/sales/dteRegenerateInPlace.service');
-const { buildHeaderSyncFieldsFromDteResumen } = require('../../services/sales/dteHeaderSync.service');
+const {
+    extractNormalizedResumenFromDteJson,
+    buildHeaderSyncFieldsFromDteResumen
+} = require('../../services/sales/dteHeaderSync.service');
 
 
 // --- GESTIÓN, TRANSMISIÓN Y CONSULTA DE DOCUMENTOS TRIBUTARIOS ELECTRÓNICOS (DTE) ---
@@ -151,10 +154,25 @@ const retransmitSaleDTE = async (req, res) => {
         const result = await dteService.retransmitDTE(sale, sale.codigo_generacion, effectiveReceptor, { updateDateTime });
 
         if (result.success) {
-            // 3. Actualizar la venta (sello/fecha en cabecera) y el estado en la tabla dtes
+            // 3. Sincronizar resumen fiscal oficial (03/05/06/11) y actualizar sello/fecha en cabecera y dtes
+            const docType = sale.tipo_documento || sale.dte_type;
+            let resumenPayload = result.data?.resumen || null;
+            if (!resumenPayload) {
+                const [dteRows] = await pool.query(
+                    "SELECT JSON_EXTRACT(json_original, '$.resumen') AS raw_resumen FROM dtes WHERE codigo_generacion = ? LIMIT 1",
+                    [sale.codigo_generacion]
+                );
+                resumenPayload = extractNormalizedResumenFromDteJson(docType, dteRows[0]?.raw_resumen);
+            }
+            const syncFields = buildHeaderSyncFieldsFromDteResumen(docType, resumenPayload) || {};
+
             await pool.query(
-                'UPDATE sales_headers SET sello_recepcion = ?, fh_procesamiento = ? WHERE id = ?',
-                [result.data.sello_recepcion, result.data.fh_procesamiento, id]
+                'UPDATE sales_headers SET ? WHERE id = ?',
+                [{
+                    ...syncFields,
+                    sello_recepcion: result.data.sello_recepcion,
+                    fh_procesamiento: result.data.fh_procesamiento
+                }, id]
             );
 
             await pool.query(

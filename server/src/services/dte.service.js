@@ -312,7 +312,8 @@ class DteService {
                         codigo_generacion: result.codigoGeneracion,
                         estado: result.estadoHacienda,
                         sello_recepcion: result.data?.sello_recepcion || result.data?.selloRecibido || null,
-                        fh_procesamiento: result.data?.fh_procesamiento || result.data?.fhProcesamiento || null
+                        fh_procesamiento: result.data?.fh_procesamiento || result.data?.fhProcesamiento || null,
+                        resumen: result.resumen || null
                     }
                 };
             } else {

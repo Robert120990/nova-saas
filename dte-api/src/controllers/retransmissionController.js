@@ -13,6 +13,7 @@ const pool = require('../../config/db');
 const { enrichAcceptedDTE } = require('../services/dte/dteEnricher');
 const { sanitizeText, cleanNumbers } = require('../utils/text');
 const { round } = require('../utils/calculations');
+const { extractDteSummary } = require('../utils/dteSummary');
 
 /**
  * Reconstruye el payload que generateDTE() espera a partir de los datos
@@ -462,6 +463,7 @@ async function retransmit(req, res) {
             success: dbStatus === 'ACCEPTED',
             codigoGeneracion,
             estadoHacienda: txResult.status || 'REJECTED',
+            resumen: dbStatus === 'ACCEPTED' ? extractDteSummary(savedDteJson) : null,
             data: dbStatus === 'ACCEPTED'
                 ? {
                     ...(txResult.data || {}),
