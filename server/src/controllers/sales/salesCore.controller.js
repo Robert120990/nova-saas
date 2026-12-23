@@ -1250,7 +1250,7 @@ const getSales = async (req, res) => {
             COALESCE(c.nombre, h.cliente_nombre, 'Consumidor Final') as customer_name,
             CASE WHEN h.estado IN ('anulado', 'invalidado') THEN 'INVALIDADO' ELSE COALESCE(d_c.status, d_v.status) END as dte_status,
             COALESCE(d_c.numero_control, d_v.numero_control) as dte_control,
-            COALESCE(d_c.ambiente, d_v.ambiente, '00') as dte_ambiente,
+            COALESCE(d_c.ambiente, d_v.ambiente, CASE WHEN h.sello_recepcion IS NOT NULL AND h.sello_recepcion != '' THEN '01' ELSE NULL END) as dte_ambiente,
             CASE
                 WHEN COALESCE(d_c.status, d_v.status) IN ('REJECTED', 'RECHAZADO', 'ERROR')
                 THEN COALESCE(d_c.respuesta_hacienda, d_v.respuesta_hacienda)

@@ -4,6 +4,7 @@ const notificationService = require('../services/notification.service');
 const sessionService = require('../services/session.service');
 const { invalidateSessionCache } = require('../middlewares/auth');
 const { invalidateTenantAccessCache } = require('../middlewares/tenant');
+const { logAudit } = require('../services/audit.service');
 
 const isSuperAdmin = (req) => req.user?.role === 'SuperAdmin';
 
@@ -813,13 +814,72 @@ const deleteUser = async (req, res) => {
     await connection.beginTransaction();
 
     try {
-        // 1. Eliminar sucursales
+        const [userRows] = await connection.query(
+            'SELECT id, username, nombre FROM users WHERE id = ? LIMIT 1',
+            [id]
+        );
+        if (userRows.length === 0) {
+            await connection.rollback();
+            return res.status(404).json({ message: 'Usuario no encontrado' });
+        }
+        const targetUser = userRows[0];
+
+        // Protect historical fiscal documents and expenses from accidental deletion
+        const [[hasDtes]] = await connection.query(
+            'SELECT 1 AS found FROM dtes WHERE usuario_id = ? LIMIT 1',
+            [id]
+        );
+        const [[hasExpenses]] = await connection.query(
+            'SELECT 1 AS found FROM expense_headers WHERE usuario_id = ? LIMIT 1',
+            [id]
+        );
+
+        if (hasDtes || hasExpenses) {
+            await connection.query(
+                `UPDATE users SET status = 'inactivo' WHERE id = ?`,
+                [id]
+            );
+            await connection.query('DELETE FROM usuario_sucursal WHERE usuario_id = ?', [id]);
+            await connection.query('UPDATE usuario_empresa SET has_access = 0 WHERE usuario_id = ?', [id]);
+            await connection.query(
+                `UPDATE user_sessions
+                 SET is_active = 0, terminated_reason = 'admin_revoked', logged_out_at = NOW()
+                 WHERE user_id = ? AND is_active = 1`,
+                [id]
+            );
+
+            await connection.commit();
+            invalidateSessionCache();
+            invalidateTenantAccessCache(id);
+            logAudit({
+                company_id: req.company_id || req.user?.company_id || null,
+                user_id: req.user?.id || null,
+                username: req.user?.username || req.user?.nombre || null,
+                branch_id: req.user?.branch_id || null,
+                entity_type: 'user',
+                entity_id: id,
+                action: 'DELETE /api/users/:id (deactivated)',
+                description: `Usuario ${targetUser.username} (#${id}) desactivado en lugar de eliminado por poseer historial en ${[hasDtes ? 'dtes' : null, hasExpenses ? 'expense_headers' : null].filter(Boolean).join(', ')}`,
+                payload: { hasDtes: Boolean(hasDtes), hasExpenses: Boolean(hasExpenses) },
+                ip_address: req.ip || req.connection?.remoteAddress
+            });
+
+            return res.json({
+                message: 'El usuario tiene documentos fiscales o gastos históricos; fue desactivado y sus accesos revocados para proteger la integridad de los DTEs.',
+                deactivatedInsteadOfDeleted: true
+            });
+        }
+
+        // No fiscal history: safe to delete user and revoke active sessions
+        await connection.query(
+            `UPDATE user_sessions
+             SET is_active = 0, terminated_reason = 'admin_revoked', logged_out_at = NOW()
+             WHERE user_id = ? AND is_active = 1`,
+            [id]
+        );
         await connection.query('DELETE FROM usuario_sucursal WHERE usuario_id = ?', [id]);
-        
-        // 2. Eliminar vínculos a empresas
         await connection.query('DELETE FROM usuario_empresa WHERE usuario_id = ?', [id]);
-        
-        // 3. Eliminar usuario
+
         const [result] = await connection.query('DELETE FROM users WHERE id = ?', [id]);
 
         if (result.affectedRows === 0) {
@@ -828,7 +888,19 @@ const deleteUser = async (req, res) => {
         }
 
         await connection.commit();
+        invalidateSessionCache();
         invalidateTenantAccessCache(id);
+        logAudit({
+            company_id: req.company_id || req.user?.company_id || null,
+            user_id: req.user?.id || null,
+            username: req.user?.username || req.user?.nombre || null,
+            branch_id: req.user?.branch_id || null,
+            entity_type: 'user',
+            entity_id: id,
+            action: 'DELETE /api/users/:id',
+            description: `Usuario ${targetUser.username} (#${id}) eliminado físicamente (sin historial en dtes ni expense_headers)`,
+            ip_address: req.ip || req.connection?.remoteAddress
+        });
         res.json({ message: 'Usuario eliminado correctamente' });
     } catch (error) {
         await connection.rollback();

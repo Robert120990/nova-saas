@@ -1131,8 +1131,10 @@ const SalesHistory = () => {
                                          {sale.codigo_generacion && (
                                              sale.dte_ambiente === '01' ? (
                                                  <span className="text-[7px] px-1 py-px bg-emerald-50 text-emerald-600 rounded font-black uppercase tracking-wider leading-none">Prod</span>
-                                             ) : (
+                                             ) : sale.dte_ambiente === '00' ? (
                                                  <span className="text-[7px] px-1 py-px bg-amber-50 text-amber-600 rounded font-black uppercase tracking-wider leading-none">Pruebas</span>
+                                             ) : (
+                                                 <span className="text-[7px] px-1 py-px bg-slate-100 text-slate-500 rounded font-black uppercase tracking-wider leading-none">Sin DTE</span>
                                              )
                                          )}
                                      </div>
