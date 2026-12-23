@@ -67,7 +67,13 @@ async function buildPayloadFromSale(dteRecord, newReceptor, companyId) {
         }
     }
 
+    const normSaleTipoDte = String(dteRecord.tipo_dte || sale.dte_type || sale.tipo_documento || '').trim().padStart(2, '0');
     for (const doc of linkedRows) {
+        const docTypeNorm = String(doc.doc_type || '03').trim().padStart(2, '0');
+        // En FAC (01) y CCF (03), Hacienda solo permite relacionar NR (04) o Liquidación (09)
+        if ((normSaleTipoDte === '01' || normSaleTipoDte === '03') && !['04', '09'].includes(docTypeNorm)) {
+            continue;
+        }
         let docNum = (doc.doc_number || '').trim().toUpperCase();
         let genType = parseInt(doc.generation_type) || 2;
         if (docNum.startsWith('DTE-')) {

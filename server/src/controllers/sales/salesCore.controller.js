@@ -822,9 +822,29 @@ const createSale = async (req, res) => {
             }
         }
 
-        // 4. Documentos Vinculados
-        if (linkedDocuments && linkedDocuments.length > 0) {
-            for (const doc of linkedDocuments) {
+        // 4. Documentos Vinculados (blindar contra borradores heredados incompatibles en FAC 01 / CCF 03)
+        const currentDteTypeNorm = String(header.dte_type || header.tipo_documento || '01').trim().padStart(2, '0');
+        let effectiveLinkedDocuments = Array.isArray(linkedDocuments) ? linkedDocuments : [];
+        if ((currentDteTypeNorm === '01' || currentDteTypeNorm === '03') && effectiveLinkedDocuments.length > 0) {
+            const allowedForSale = new Set(['04', '09']);
+            const filtered = effectiveLinkedDocuments.filter(doc =>
+                allowedForSale.has(String(doc?.doc_type || doc?.tipoDocumento || '').trim().padStart(2, '0'))
+            );
+            if (filtered.length !== effectiveLinkedDocuments.length) {
+                console.warn(
+                    `[SalesController] Se descartaron ${effectiveLinkedDocuments.length - filtered.length} documento(s) vinculado(s) incompatible(s) para DTE-${currentDteTypeNorm} (venta #${saleId}).`
+                );
+            }
+            effectiveLinkedDocuments = filtered;
+        }
+        const effectiveLinkedDocNums = new Set(
+            effectiveLinkedDocuments
+                .map(d => String(d?.doc_number || d?.numeroDocumento || '').trim().toUpperCase())
+                .filter(Boolean)
+        );
+
+        if (effectiveLinkedDocuments.length > 0) {
+            for (const doc of effectiveLinkedDocuments) {
                 let docNum = (doc.doc_number || '').trim().toUpperCase();
                 let genType = doc.generation_type;
 
@@ -903,18 +923,23 @@ const createSale = async (req, res) => {
                     } : {})
                 },
                 sale_id: saleId,
-                linkedDocuments: linkedDocuments,
+                linkedDocuments: effectiveLinkedDocuments,
                 items: (req.body.items || []).map(it => {
                     const itemExento = header.dte_type === '11'
                         ? false
                         : (it.exento !== undefined ? Boolean(it.exento) : Boolean(isCustomerExento));
+                    let safeRefDoc = it.referencedDoc || null;
+                    if (['05', '06'].includes(currentDteTypeNorm) && effectiveLinkedDocuments.length === 1) {
+                        safeRefDoc = effectiveLinkedDocuments[0].doc_number;
+                    } else if (safeRefDoc && (currentDteTypeNorm === '01' || currentDteTypeNorm === '03')) {
+                        const refUp = String(safeRefDoc).trim().toUpperCase();
+                        safeRefDoc = effectiveLinkedDocNums.has(refUp) ? safeRefDoc : null;
+                    }
                     return {
                         ...it,
                         exento: itemExento,
                         tipoItem: itemExento ? 2 : (it.tipoItem || 1),
-                        referencedDoc: (['05', '06'].includes(String(header.dte_type || header.tipo_documento || '')) && linkedDocuments && linkedDocuments.length === 1)
-                            ? linkedDocuments[0].doc_number
-                            : (it.referencedDoc || null)
+                        referencedDoc: safeRefDoc
                     };
                 }),
                 header: { ...(req.body.header || {}), branch_id: effectiveBranchId, dias_credito: diasCredito },

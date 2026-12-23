@@ -68,6 +68,44 @@ import { isPromoApplicableNow, computePromotionDiscount } from '../utils/posCalc
 // Tipos de DTE que requieren seleccionar primero al cliente/contribuyente antes de agregar ítems
 const DTE_TYPES_FOCUS_CUSTOMER = new Set(['03', '05', '07', '11']);
 
+// Tipos de documento relacionado permitidos por normativa MH según el DTE emitido
+const ALLOWED_LINKED_DOC_TYPES_BY_DTE = {
+    '01': new Set(['04', '09']), // Factura: solo NR (04) o Liquidación (09)
+    '03': new Set(['04', '09']), // CCF: solo NR (04) o Liquidación (09)
+    '05': new Set(['03', '07']), // NC: solo CCF (03) o CR (07)
+    '06': new Set(['03', '07'])  // ND: solo CCF (03) o CR (07)
+};
+
+const filterCompatibleLinkedDocs = (docs, targetTipoDte) => {
+    if (!Array.isArray(docs) || docs.length === 0) return [];
+    const allowedSet = ALLOWED_LINKED_DOC_TYPES_BY_DTE[String(targetTipoDte || '').padStart(2, '0')];
+    if (!allowedSet) return docs;
+    return docs.filter((d) => {
+        const dt = String(d?.doc_type || d?.tipoDocumento || '').trim().padStart(2, '0');
+        return allowedSet.has(dt);
+    });
+};
+
+const stripIncompatibleItemRefs = (items, keptDocs, targetTipoDte) => {
+    if (!Array.isArray(items) || items.length === 0) return items;
+    const normTipo = String(targetTipoDte || '').padStart(2, '0');
+    if (normTipo !== '01' && normTipo !== '03' && normTipo !== '05' && normTipo !== '06') return items;
+    const allowedNums = new Set(
+        (keptDocs || [])
+            .map((d) => String(d?.doc_number || d?.numeroDocumento || '').trim().toUpperCase())
+            .filter(Boolean)
+    );
+    let changed = false;
+    const next = items.map((it) => {
+        if (!it?.referencedDoc) return it;
+        const refUpper = String(it.referencedDoc).trim().toUpperCase();
+        if (allowedNums.has(refUpper)) return it;
+        changed = true;
+        return { ...it, referencedDoc: null };
+    });
+    return changed ? next : items;
+};
+
 /**
  * Generates an RFC-4122 v4 UUID for sale idempotency across HTTPS and plain HTTP origins.
  */
@@ -1365,8 +1403,21 @@ const SalesTerminal = () => {
     };
 
     const handleTipoDteChange = (nextTipoDte) => {
+        const prevTipoDte = latestTipoDteRef.current;
         setTipoDte(nextTipoDte);
         latestTipoDteRef.current = nextTipoDte;
+        if (String(nextTipoDte) !== String(prevTipoDte)) {
+            const keptDocs = filterCompatibleLinkedDocs(linkedDocs, nextTipoDte);
+            const droppedCount = linkedDocs.length - keptDocs.length;
+            if (droppedCount > 0) {
+                setLinkedDocs(keptDocs);
+                setCart(prev => stripIncompatibleItemRefs(prev, keptDocs, nextTipoDte));
+                toast.info('Se limpiaron documentos vinculados incompatibles con el nuevo tipo de DTE');
+            }
+            if (!['05', '06'].includes(String(nextTipoDte))) {
+                setReferencingSale(null);
+            }
+        }
         if (DTE_TYPES_FOCUS_CUSTOMER.has(nextTipoDte) && !latestCustomerIdRef.current) {
             schedulePosFocus('customer', 50);
         } else {
@@ -1607,12 +1658,30 @@ const SalesTerminal = () => {
                     const nextIndex = (currentIndex + 1) % allowedTypes.length;
                     const nextType = allowedTypes[nextIndex];
                     setTipoDte(nextType);
+                    latestTipoDteRef.current = nextType;
+                    setLinkedDocs(prev => {
+                        const kept = filterCompatibleLinkedDocs(prev, nextType);
+                        if (kept.length !== prev.length) {
+                            setCart(curr => stripIncompatibleItemRefs(curr, kept, nextType));
+                        }
+                        return kept;
+                    });
+                    if (!['05', '06'].includes(nextType)) setReferencingSale(null);
                 }
                 if (e.key === 'ArrowUp') {
                     e.preventDefault();
                     const prevIndex = (currentIndex - 1 + allowedTypes.length) % allowedTypes.length;
                     const prevType = allowedTypes[prevIndex];
                     setTipoDte(prevType);
+                    latestTipoDteRef.current = prevType;
+                    setLinkedDocs(prev => {
+                        const kept = filterCompatibleLinkedDocs(prev, prevType);
+                        if (kept.length !== prev.length) {
+                            setCart(curr => stripIncompatibleItemRefs(curr, kept, prevType));
+                        }
+                        return kept;
+                    });
+                    if (!['05', '06'].includes(prevType)) setReferencingSale(null);
                 }
             }
         };
@@ -2123,6 +2192,7 @@ const SalesTerminal = () => {
         userDisabledPercepcionRef.current = false;
         setManualCustomerName('');
         setLinkedDocs([]);
+        setReferencingSale(null);
         setPayments([]);
         setEntregado('');
         setTipoDte('01');
@@ -2445,7 +2515,16 @@ const SalesTerminal = () => {
                     venta_exenta: itemVentaExenta,
                     tributos: fuelTributos,
                     exento: isItemExento,
-                    referencedDoc: (tipoDte === '05' && linkedDocs.length > 0) ? linkedDocs[0].doc_number : (item.referencedDoc || null),
+                    referencedDoc: (() => {
+                        const compatibleDocs = filterCompatibleLinkedDocs(linkedDocs, tipoDte);
+                        if (tipoDte === '05' && compatibleDocs.length > 0) return compatibleDocs[0].doc_number;
+                        if (item.referencedDoc && (tipoDte === '01' || tipoDte === '03')) {
+                            const refUp = String(item.referencedDoc).trim().toUpperCase();
+                            const isAllowed = compatibleDocs.some(d => String(d?.doc_number || '').trim().toUpperCase() === refUp);
+                            return isAllowed ? item.referencedDoc : null;
+                        }
+                        return item.referencedDoc || null;
+                    })(),
                     egg_shell_sale: item.egg_shell_sale || null
                 };
             }),
@@ -2454,7 +2533,9 @@ const SalesTerminal = () => {
                 monto: parseFloat(p.monto),
                 referencia: p.referencia || p.num_cheque || p.last_digits || null
             })),
-            linkedDocuments: (tipoDte === '01' || tipoDte === '03' || tipoDte === '04' || tipoDte === '05' || tipoDte === '07') ? linkedDocs : []
+            linkedDocuments: (tipoDte === '01' || tipoDte === '03' || tipoDte === '04' || tipoDte === '05' || tipoDte === '07')
+                ? filterCompatibleLinkedDocs(linkedDocs, tipoDte)
+                : []
         };
         isSubmittingSaleRef.current = true;
         if (!saleIdempotencyKeyRef.current) {
@@ -4977,7 +5058,7 @@ const SalesTerminal = () => {
                 isOpen={isAuthModalOpen}
                 onSubmit={handleSellerAuth}
                 tipoDte={tipoDte}
-                setTipoDte={setTipoDte}
+                setTipoDte={handleTipoDteChange}
                 authPassword={authPassword}
                 setAuthPassword={setAuthPassword}
                 onExit={() => navigate('/dashboard')}

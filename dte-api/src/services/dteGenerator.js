@@ -639,9 +639,15 @@ async function generateDTE(payload) {
             itemTributos = [];
         }
 
-        const relatedDocs = (payload.documentoRelacionado && payload.documentoRelacionado.length > 0)
+        const rawRelatedDocs = (payload.documentoRelacionado && payload.documentoRelacionado.length > 0)
             ? payload.documentoRelacionado
             : [];
+        const relatedDocs = (tipoDte === '01' || tipoDte === '03')
+            ? rawRelatedDocs.filter(doc => ['04', '09'].includes(String(doc.tipoDocumento || doc.doc_type || '').trim().padStart(2, '0')))
+            : rawRelatedDocs;
+        const relatedDocNums = new Set(
+            relatedDocs.map(doc => String(doc.numeroDocumento || doc.doc_number || doc.numDocumento || '').trim().toUpperCase()).filter(Boolean)
+        );
         const firstRelatedNum = relatedDocs.length > 0
             ? String(relatedDocs[0].numeroDocumento || relatedDocs[0].doc_number || '').trim().toUpperCase()
             : null;
@@ -652,6 +658,8 @@ async function generateDTE(payload) {
             if (relatedDocs.length === 1 || !itemNumeroDoc) {
                 itemNumeroDoc = firstRelatedNum;
             }
+        } else if ((tipoDte === '01' || tipoDte === '03') && itemNumeroDoc && !relatedDocNums.has(itemNumeroDoc)) {
+            itemNumeroDoc = null;
         }
 
         let itemFinalTributos;
@@ -1374,8 +1382,14 @@ async function generateDTE(payload) {
     }
 
     if (tipoDte !== '11' && tipoDte !== '07' && tipoDte !== '14') {
-        if (payload.documentoRelacionado && payload.documentoRelacionado.length > 0) {
-            dte.documentoRelacionado = payload.documentoRelacionado.map(doc => {
+        const rawRel = (payload.documentoRelacionado && payload.documentoRelacionado.length > 0)
+            ? payload.documentoRelacionado
+            : [];
+        const filteredRel = (tipoDte === '01' || tipoDte === '03')
+            ? rawRel.filter(doc => ['04', '09'].includes(String(doc.tipoDocumento || doc.doc_type || '').trim().padStart(2, '0')))
+            : rawRel;
+        if (filteredRel.length > 0) {
+            dte.documentoRelacionado = filteredRel.map(doc => {
                 const rawNum = String(doc.numeroDocumento || doc.doc_number || doc.numDocumento || '').trim().toUpperCase();
                 const isUUID = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/.test(rawNum);
                 return {
