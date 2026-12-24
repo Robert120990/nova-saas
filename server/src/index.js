@@ -180,7 +180,12 @@ if (process.env.NODE_ENV === 'production' && fs.existsSync(clientDist)) {
     app.use(express.static(clientDist, {
         setHeaders: (res, filePath) => {
             const normalized = filePath.replace(/\\/g, '/');
-            if (normalized.endsWith('index.html') || normalized.endsWith('sw.js') || normalized.endsWith('manifest.webmanifest')) {
+            if (
+                normalized.endsWith('index.html') ||
+                normalized.endsWith('sw.js') ||
+                normalized.endsWith('version.json') ||
+                normalized.endsWith('manifest.webmanifest')
+            ) {
                 res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
                 res.setHeader('Pragma', 'no-cache');
                 res.setHeader('Expires', '0');

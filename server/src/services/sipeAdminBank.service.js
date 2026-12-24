@@ -88,6 +88,27 @@ async function upsertSyncMap({ sourceType, sourceId, parentId = null, companyId 
     );
 }
 
+async function assertDateNotInClosedPeriod(conn, cuentaId, fechaIso, cuentaNumero = '') {
+    if (!fechaIso) return;
+    try {
+        const [rows] = await conn.query(
+            `SELECT fecha_corte FROM conciliacion_periodos
+             WHERE cuenta_bancaria_id = ? AND estado = 'CERRADO'
+             ORDER BY fecha_corte DESC LIMIT 1`,
+            [cuentaId]
+        );
+        if (rows && rows[0]?.fecha_corte) {
+            const lockedDate = toIsoDate(rows[0].fecha_corte);
+            if (lockedDate && fechaIso <= lockedDate) {
+                throw new Error(`Período de conciliación cerrado hasta ${lockedDate} para la cuenta ${cuentaNumero || cuentaId}`);
+            }
+        }
+    } catch (err) {
+        if (err && (err.code === 'ER_NO_SUCH_TABLE' || err.errno === 1146)) return;
+        throw err;
+    }
+}
+
 async function upsertSipeAdminMovement(conn, {
     sourceType, sourceId, parentId = null, companyId, cuenta, tipoRemesaId,
     fechaIso, fechaAplicadoIso = null, documento, concepto, monto, cargo, abono
@@ -109,24 +130,42 @@ async function upsertSipeAdminMovement(conn, {
         [sourceType, String(sourceId)]
     );
     if (mapped[0]?.sipe_admin_id) {
-        const [rows] = await conn.query('SELECT id, num_partida, es_contabilizado FROM movimientos_bancarios WHERE id = ? LIMIT 1', [mapped[0].sipe_admin_id]);
+        const [rows] = await conn.query(
+            'SELECT id, num_partida, es_contabilizado FROM movimientos_bancarios WHERE id = ? AND deleted_at IS NULL LIMIT 1',
+            [mapped[0].sipe_admin_id]
+        );
         existing = rows[0] || null;
+    }
+    if (!existing) {
+        const [fpRows] = await conn.query(
+            'SELECT id, num_partida, es_contabilizado FROM movimientos_bancarios WHERE fingerprint = ? AND deleted_at IS NULL LIMIT 1',
+            [fingerprint]
+        );
+        existing = fpRows[0] || null;
     }
     if (!existing && fechaIso) {
         const [fb] = await conn.query(
             `SELECT id, num_partida, es_contabilizado FROM movimientos_bancarios
-             WHERE cuenta_bancaria_id = ? AND documento = ? AND fecha = ? AND concepto = ? LIMIT 1`,
+             WHERE cuenta_bancaria_id = ? AND documento = ? AND fecha = ? AND concepto = ? AND deleted_at IS NULL LIMIT 1`,
             [cuenta.id, docTrim, fechaIso, conceptTrim]
         );
         existing = fb[0] || null;
     }
 
     if (existing) {
+        if (isRowContabilizado(existing)) {
+            await upsertSyncMap({
+                sourceType, sourceId, parentId, companyId,
+                table: 'movimientos_bancarios', sipeAdminId: existing.id, cuentaBancariaId: cuenta.id, documento: docTrim
+            });
+            return { action: 'skipped_posted', id: existing.id };
+        }
+        await assertDateNotInClosedPeriod(conn, cuenta.id, fechaIso, cuenta.numero);
         await conn.query(
             `UPDATE movimientos_bancarios
              SET empresa_id = ?, cuenta_bancaria_id = ?, fecha = ?, fecha_aplicado = COALESCE(?, fecha_aplicado),
                  documento = ?, concepto = ?, monto = ?, cargo = ?, abono = ?, tipo_remesa_id = ?, fingerprint = ?
-             WHERE id = ?`,
+             WHERE id = ? AND deleted_at IS NULL`,
             [cuenta.empresa_id, cuenta.id, fechaIso, fechaAplicadoIso, docTrim, conceptTrim, monto, cargo, abono, tipoRemesaId, fingerprint, existing.id]
         );
         await upsertSyncMap({
@@ -136,6 +175,7 @@ async function upsertSipeAdminMovement(conn, {
         return { action: 'updated', id: existing.id };
     }
 
+    await assertDateNotInClosedPeriod(conn, cuenta.id, fechaIso, cuenta.numero);
     const [ins] = await conn.query(
         `INSERT INTO movimientos_bancarios
             (empresa_id, cuenta_bancaria_id, fecha, fecha_aplicado, documento, concepto, monto, cargo, abono, tipo_remesa_id, fingerprint, num_partida, cod_cta, es_contabilizado)
@@ -150,9 +190,12 @@ async function upsertSipeAdminMovement(conn, {
 }
 
 async function deleteUnpostedMovementById(conn, sipeAdminId) {
-    const [rows] = await conn.query('SELECT id, num_partida, es_contabilizado FROM movimientos_bancarios WHERE id = ? LIMIT 1', [sipeAdminId]);
+    const [rows] = await conn.query(
+        'SELECT id, num_partida, es_contabilizado FROM movimientos_bancarios WHERE id = ? AND deleted_at IS NULL LIMIT 1',
+        [sipeAdminId]
+    );
     if (rows[0] && !isRowContabilizado(rows[0])) {
-        await conn.query('DELETE FROM movimientos_bancarios WHERE id = ?', [sipeAdminId]);
+        await conn.query('UPDATE movimientos_bancarios SET deleted_at = NOW() WHERE id = ? AND deleted_at IS NULL', [sipeAdminId]);
         return true;
     }
     return rows.length === 0;
@@ -245,7 +288,7 @@ async function collectRemesaTargetRows(sipePool, { sourceType, sourceId, extraSo
         try {
             const cuenta = await resolveSipeAdminAccount(sipePool, rawAccount);
             const [fb] = await sipePool.query(
-                `SELECT id FROM movimientos_bancarios WHERE cuenta_bancaria_id = ? AND documento = ? AND fecha = ? AND concepto IN (?)`,
+                `SELECT id FROM movimientos_bancarios WHERE cuenta_bancaria_id = ? AND documento = ? AND fecha = ? AND concepto IN (?) AND deleted_at IS NULL`,
                 [cuenta.id, String(documento).slice(0, 100), fechaIso, conceptos.map(c => String(c).slice(0, 255))]
             );
             fb.forEach(r => movIds.add(r.id));
@@ -259,7 +302,7 @@ async function checkRemesaContabilizadoInSipeAdmin(params) {
     const collected = await collectRemesaTargetRows(sipePool, params);
     if (collected.movimientoIds.length === 0) return { blocked: false, partidas: [], ...collected };
     const [rows] = await sipePool.query(
-        'SELECT id, num_partida, es_contabilizado FROM movimientos_bancarios WHERE id IN (?)',
+        'SELECT id, num_partida, es_contabilizado FROM movimientos_bancarios WHERE id IN (?) AND deleted_at IS NULL',
         [collected.movimientoIds]
     );
     const blockedRows = rows.filter(isRowContabilizado);
@@ -276,7 +319,10 @@ async function revertRemesaFromSipeAdmin(params) {
 
     let deleted = 0;
     if (check.movimientoIds.length > 0) {
-        const [del] = await sipePool.query('DELETE FROM movimientos_bancarios WHERE id IN (?)', [check.movimientoIds]);
+        const [del] = await sipePool.query(
+            'UPDATE movimientos_bancarios SET deleted_at = NOW() WHERE id IN (?) AND deleted_at IS NULL',
+            [check.movimientoIds]
+        );
         deleted = del.affectedRows || 0;
     }
     if (check.mapIds.length > 0) {
@@ -299,10 +345,16 @@ async function releaseOrderChequesInSipeAdmin(conn, orderId, previousRrsVouchers
             const numChq = String(pv.cheque).trim();
             let found = [];
             if (pv.llave) {
-                [found] = await conn.query('SELECT id FROM cheques WHERE cuenta_bancaria_id = ? AND cheque = ? AND llave = ? LIMIT 1', [cta.id, numChq, pv.llave]);
+                [found] = await conn.query(
+                    'SELECT id FROM cheques WHERE cuenta_bancaria_id = ? AND cheque = ? AND llave = ? AND deleted_at IS NULL LIMIT 1',
+                    [cta.id, numChq, pv.llave]
+                );
             }
             if (found.length === 0) {
-                [found] = await conn.query('SELECT id FROM cheques WHERE cuenta_bancaria_id = ? AND cheque = ? ORDER BY id DESC LIMIT 1', [cta.id, numChq]);
+                [found] = await conn.query(
+                    'SELECT id FROM cheques WHERE cuenta_bancaria_id = ? AND cheque = ? AND deleted_at IS NULL ORDER BY id DESC LIMIT 1',
+                    [cta.id, numChq]
+                );
             }
             if (found[0]?.id) chequeIds.add(found[0].id);
         } catch { /* ignore missing previous voucher account */ }
@@ -311,8 +363,8 @@ async function releaseOrderChequesInSipeAdmin(conn, orderId, previousRrsVouchers
     if (chequeIds.size > 0) {
         await conn.query(
             `UPDATE cheques
-             SET es_reservado = 1, concepto = '***** CHEQUE NO EMITIDO *****', valor = 0.00, fecha = NULL
-             WHERE id IN (?) AND (es_contabilizado = 0 OR es_contabilizado IS NULL)`,
+             SET es_reservado = 1, fue_noemitido = 0, concepto = '***** CHEQUE NO EMITIDO *****', valor = 0.00, fecha = NULL
+             WHERE id IN (?) AND deleted_at IS NULL AND (es_contabilizado = 0 OR es_contabilizado IS NULL)`,
             [[...chequeIds]]
         );
     }
@@ -327,7 +379,7 @@ async function syncGasOrderTransferToSipeAdmin({ orderId, companyId, numeroCuent
         await releaseOrderChequesInSipeAdmin(conn, orderId, previousRrsVouchers);
 
         const cuenta = await resolveSipeAdminAccount(conn, numeroCuenta);
-        const tipoRemesaId = await resolveTipoRemesaId(conn, cuenta.empresa_id, 'NC', '02');
+        const tipoRemesaId = await resolveTipoRemesaId(conn, cuenta.empresa_id, '02', 'NC');
         const fechaIso = toIsoDate(fechaPago);
         if (!fechaIso) throw new Error('Fecha de pago inválida para db_sipe_admin');
 
@@ -376,6 +428,8 @@ async function syncGasOrderChequesToSipeAdmin({ orderId, companyId, fechaDescarg
             if (!numCta || !numCheque || valor <= 0) continue;
 
             const cuenta = await resolveSipeAdminAccount(conn, numCta);
+            await assertDateNotInClosedPeriod(conn, cuenta.id, fechaIso, cuenta.numero);
+
             const cConcepto = ((chq.concepto || '').trim() || `PAGO DE PIPA CCF# ${documento}`).slice(0, 200);
             const rrsMeta = rrsVoucherMetaMap instanceof Map
                 ? rrsVoucherMetaMap.get(`${numCta}|${numCheque}`)
@@ -383,27 +437,46 @@ async function syncGasOrderChequesToSipeAdmin({ orderId, companyId, fechaDescarg
 
             let existing = [];
             if (rrsMeta?.llave) {
-                [existing] = await conn.query('SELECT id FROM cheques WHERE cuenta_bancaria_id = ? AND cheque = ? AND llave = ? LIMIT 1', [cuenta.id, numCheque, rrsMeta.llave]);
+                [existing] = await conn.query(
+                    'SELECT id, a_nombre, cheque_anulado, es_contabilizado, num_partida FROM cheques WHERE cuenta_bancaria_id = ? AND cheque = ? AND llave = ? AND deleted_at IS NULL LIMIT 1',
+                    [cuenta.id, numCheque, rrsMeta.llave]
+                );
             }
             if (existing.length === 0) {
-                [existing] = await conn.query('SELECT id FROM cheques WHERE cuenta_bancaria_id = ? AND cheque = ? ORDER BY id DESC LIMIT 1', [cuenta.id, numCheque]);
+                [existing] = await conn.query(
+                    'SELECT id, a_nombre, cheque_anulado, es_contabilizado, num_partida FROM cheques WHERE cuenta_bancaria_id = ? AND cheque = ? AND deleted_at IS NULL ORDER BY id DESC LIMIT 1',
+                    [cuenta.id, numCheque]
+                );
             }
 
             let chequeId;
             if (existing[0]?.id) {
+                if (existing[0].cheque_anulado) {
+                    throw new Error(`El cheque #${numCheque} está anulado en db_sipe_admin`);
+                }
                 chequeId = existing[0].id;
-                await conn.query(
-                    'UPDATE cheques SET es_reservado = 0, fue_noemitido = 0, concepto = ?, valor = ?, fecha = ? WHERE id = ?',
-                    [cConcepto, valor.toFixed(2), fechaIso, chequeId]
-                );
+                if (!isRowContabilizado(existing[0])) {
+                    const nextNombre = String(existing[0].a_nombre || '').trim() || String(rrsMeta?.a_nombre || '').slice(0, 150);
+                    await conn.query(
+                        'UPDATE cheques SET es_reservado = 0, fue_noemitido = 0, concepto = ?, valor = ?, fecha = ?, a_nombre = ? WHERE id = ? AND deleted_at IS NULL',
+                        [cConcepto, valor.toFixed(2), fechaIso, nextNombre, chequeId]
+                    );
+                }
             } else {
+                const initialLlave = (rrsMeta?.llave && String(rrsMeta.llave).trim())
+                    ? String(rrsMeta.llave).trim()
+                    : ('T' + crypto.randomBytes(9).toString('hex'));
                 const [ins] = await conn.query(
                     `INSERT INTO cheques
                         (empresa_id, cuenta_bancaria_id, llave, fecha, cheque_anulado, cheque, valor, a_nombre, fecha_aplicado, concepto, es_reservado, es_contabilizado, es_pago_contado, fue_noemitido, num_partida)
                      VALUES (?, ?, ?, ?, 0, ?, ?, ?, NULL, ?, 0, 0, ?, 0, NULL)`,
-                    [cuenta.empresa_id, cuenta.id, rrsMeta?.llave || null, fechaIso, numCheque, valor.toFixed(2), String(rrsMeta?.a_nombre || '').slice(0, 150), cConcepto, rrsMeta?.es_pago_contado ? 1 : 0]
+                    [cuenta.empresa_id, cuenta.id, initialLlave, fechaIso, numCheque, valor.toFixed(2), String(rrsMeta?.a_nombre || '').slice(0, 150), cConcepto, rrsMeta?.es_pago_contado ? 1 : 0]
                 );
                 chequeId = ins.insertId;
+                if (!rrsMeta?.llave || !String(rrsMeta.llave).trim()) {
+                    const finalLlave = 'CHQ' + String(chequeId).padStart(17, '0');
+                    await conn.query('UPDATE cheques SET llave = ? WHERE id = ?', [finalLlave, chequeId]);
+                }
             }
 
             await upsertSyncMap({
@@ -423,13 +496,108 @@ async function syncGasOrderChequesToSipeAdmin({ orderId, companyId, fechaDescarg
     }
 }
 
+async function validateVoucherInSipeAdmin(accountRef, chequeNum) {
+    const sipePool = getSipeAdminPool();
+    const cleanCheque = String(chequeNum || '').trim();
+    if (!accountRef || !cleanCheque) return { exists: false };
+
+    let cuenta;
+    try {
+        cuenta = await resolveSipeAdminAccount(sipePool, accountRef);
+    } catch {
+        return { exists: false };
+    }
+
+    const [rows] = await sipePool.query(
+        `SELECT id, llave, cheque, valor, concepto, a_nombre, es_reservado, fue_noemitido, cheque_anulado, es_contabilizado, num_partida
+         FROM cheques
+         WHERE cuenta_bancaria_id = ? AND TRIM(cheque) = ? AND deleted_at IS NULL
+         ORDER BY id DESC LIMIT 1`,
+        [cuenta.id, cleanCheque]
+    );
+    if (!rows || rows.length === 0) return { exists: false };
+    const row = rows[0];
+    if (row.cheque_anulado) {
+        return {
+            exists: false,
+            annulled: true,
+            message: `El cheque #${cleanCheque} está anulado en SIPE Admin y no puede asignarse.`
+        };
+    }
+    return {
+        exists: true,
+        source: 'sipe_admin',
+        voucher: {
+            id: row.id,
+            llave: row.llave || null,
+            numero_cuenta: cuenta.numero,
+            cheque: String(row.cheque || '').trim(),
+            valor: round2(row.valor || 0),
+            concepto: row.concepto || '',
+            a_nombre: row.a_nombre || '',
+            es_reservado: row.es_reservado ? 1 : 0,
+            fue_noemitido: row.fue_noemitido ? 1 : 0,
+            id_origen: null
+        }
+    };
+}
+
+async function getOrderVouchersFromSipeAdmin(orderId) {
+    const sipePool = getSipeAdminPool();
+    const [maps] = await pool.query(
+        `SELECT sipe_admin_id FROM sipe_admin_bank_sync_map
+         WHERE source_type = 'gas_order_cheque' AND parent_id = ?`,
+        [String(orderId)]
+    );
+    const ids = maps.map(m => m.sipe_admin_id).filter(Boolean);
+    if (ids.length === 0) return [];
+    const [rows] = await sipePool.query(
+        `SELECT cb.numero AS numero_cuenta, c.concepto, c.cheque, c.valor, c.llave,
+                e.codigo AS id_empresa, cb.nombre AS nombre_cuenta
+         FROM cheques c
+         JOIN cuentas_bancarias cb ON cb.id = c.cuenta_bancaria_id
+         LEFT JOIN empresas e ON e.id = c.empresa_id
+         WHERE c.id IN (?) AND c.deleted_at IS NULL`,
+        [ids]
+    );
+    return rows || [];
+}
+
+async function getOrderTransferFromSipeAdmin(orderId) {
+    const sipePool = getSipeAdminPool();
+    const [maps] = await pool.query(
+        `SELECT sipe_admin_id FROM sipe_admin_bank_sync_map
+         WHERE source_type = 'gas_order_transfer' AND source_id = ?
+         LIMIT 1`,
+        [String(orderId)]
+    );
+    if (!maps[0]?.sipe_admin_id) return null;
+    const [rows] = await sipePool.query(
+        `SELECT m.id, cb.numero AS numero_cuenta, m.documento, m.concepto, m.monto,
+                m.cargo, m.abono, DATE_FORMAT(m.fecha, '%d/%m/%Y') AS fecha,
+                DATE_FORMAT(m.fecha_aplicado, '%d/%m/%Y') AS fecha_aplicado,
+                CONCAT(COALESCE(b.descripcion, ''), ' - ', cb.numero, ' - ', cb.nombre) AS descri_cuenta
+         FROM movimientos_bancarios m
+         JOIN cuentas_bancarias cb ON cb.id = m.cuenta_bancaria_id
+         LEFT JOIN bancos b ON b.id = cb.banco_id
+         WHERE m.id = ? AND m.deleted_at IS NULL
+         LIMIT 1`,
+        [maps[0].sipe_admin_id]
+    );
+    return rows[0] || null;
+}
+
 module.exports = {
     toIsoDate,
     computeMovementFingerprint,
+    assertDateNotInClosedPeriod,
     syncGasRemesaToSipeAdmin,
     syncSalesRemesaToSipeAdmin,
     checkRemesaContabilizadoInSipeAdmin,
     revertRemesaFromSipeAdmin,
     syncGasOrderTransferToSipeAdmin,
-    syncGasOrderChequesToSipeAdmin
+    syncGasOrderChequesToSipeAdmin,
+    validateVoucherInSipeAdmin,
+    getOrderVouchersFromSipeAdmin,
+    getOrderTransferFromSipeAdmin
 };

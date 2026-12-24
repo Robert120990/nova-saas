@@ -3,7 +3,10 @@ const { getRrsPool } = require('../config/rrsDb');
 const { getBankSyncTargets } = require('../config/sipeAdminDb');
 const {
     syncGasOrderTransferToSipeAdmin,
-    syncGasOrderChequesToSipeAdmin
+    syncGasOrderChequesToSipeAdmin,
+    validateVoucherInSipeAdmin,
+    getOrderVouchersFromSipeAdmin,
+    getOrderTransferFromSipeAdmin
 } = require('../services/sipeAdminBank.service');
 
 /**
@@ -287,11 +290,10 @@ exports.getBankAccounts = async (req, res) => {
 };
 
 /**
- * Controller to validate if a cheque exists in vouchers for a given account.
+ * Controller to validate if a cheque exists in db_sipe_admin.cheques or RRS vouchers for a given account.
  */
 exports.validateVoucher = async (req, res) => {
     try {
-        const rrs = getRrsPool();
         const account = (req.query.account || '').trim();
         const cheque = (req.query.cheque || '').trim();
 
@@ -299,18 +301,37 @@ exports.validateVoucher = async (req, res) => {
             return res.status(400).json({ error: 'Cuenta y número de cheque son requeridos.' });
         }
 
-        const [rows] = await rrs.query(
-            `SELECT numero_cuenta, cheque, valor, concepto, es_reservado, id_origen
-             FROM vouchers
-             WHERE numero_cuenta = ? AND cheque = ?`,
-            [account, cheque]
-        );
+        const targets = getBankSyncTargets();
 
-        if (rows.length === 0) {
-            return res.json({ exists: false, message: 'Cheque no encontrado.' });
+        if (targets.writeSipeAdmin) {
+            try {
+                const sipeCheck = await validateVoucherInSipeAdmin(account, cheque);
+                if (sipeCheck.annulled) {
+                    return res.json({ exists: false, message: sipeCheck.message });
+                }
+                if (sipeCheck.exists) {
+                    return res.json({ exists: true, source: 'sipe_admin', voucher: sipeCheck.voucher });
+                }
+            } catch (sipeErr) {
+                console.warn('[validateVoucher] Fallback a RRS:', sipeErr.message);
+            }
         }
 
-        res.json({ exists: true, voucher: rows[0] });
+        if (targets.writeRrs) {
+            const rrs = getRrsPool();
+            const [rows] = await rrs.query(
+                `SELECT numero_cuenta, cheque, valor, concepto, es_reservado, id_origen
+                 FROM vouchers
+                 WHERE numero_cuenta = ? AND cheque = ?`,
+                [account, cheque]
+            );
+
+            if (rows.length > 0) {
+                return res.json({ exists: true, source: 'rrs', voucher: rows[0] });
+            }
+        }
+
+        return res.json({ exists: false, message: 'Cheque no encontrado.' });
     } catch (error) {
         console.error('Error in validateVoucher:', error);
         res.status(500).json({ error: 'Error al validar cheque: ' + (error.message || 'Error desconocido') });
@@ -323,17 +344,28 @@ exports.validateVoucher = async (req, res) => {
 exports.getOrderVouchers = async (req, res) => {
     try {
         const { id } = req.params;
-        const rrs = getRrsPool();
+        const targets = getBankSyncTargets();
 
-        const [rows] = await rrs.query(
-            `SELECT v.numero_cuenta, v.concepto, v.cheque, v.valor, v.llave, v.id_empresa, c.nombre AS nombre_cuenta
-             FROM vouchers v
-             LEFT JOIN cuentas_bancarias c ON c.numero = v.numero_cuenta
-             WHERE v.id_origen = ?`,
-            [id]
-        );
+        if (targets.writeRrs) {
+            const rrs = getRrsPool();
+            const [rows] = await rrs.query(
+                `SELECT v.numero_cuenta, v.concepto, v.cheque, v.valor, v.llave, v.id_empresa, c.nombre AS nombre_cuenta
+                 FROM vouchers v
+                 LEFT JOIN cuentas_bancarias c ON c.numero = v.numero_cuenta
+                 WHERE v.id_origen = ?`,
+                [id]
+            );
+            if (rows.length > 0) {
+                return res.json({ data: rows });
+            }
+        }
 
-        res.json({ data: rows });
+        if (targets.writeSipeAdmin) {
+            const sipeRows = await getOrderVouchersFromSipeAdmin(id);
+            return res.json({ data: sipeRows });
+        }
+
+        res.json({ data: [] });
     } catch (error) {
         console.error('Error in getOrderVouchers:', error);
         res.status(500).json({ error: 'Error al consultar vouchers del pedido: ' + (error.message || 'Error desconocido') });
@@ -346,19 +378,30 @@ exports.getOrderVouchers = async (req, res) => {
 exports.getOrderTransfer = async (req, res) => {
     try {
         const { id } = req.params;
-        const rrs = getRrsPool();
+        const targets = getBankSyncTargets();
 
-        const [rows] = await rrs.query(
-            `SELECT m.*, CONCAT(COALESCE(b.descripcion, ''), ' - ', c.numero, ' - ', c.nombre) AS descri_cuenta
-             FROM movimientos_bancarios m
-             LEFT JOIN cuentas_bancarias c ON c.numero = m.numero_cuenta
-             LEFT JOIN bancos b ON b.id = c.cod_banco AND b.id_empresa = c.id_empresa
-             WHERE m.centro_costo = ?
-             LIMIT 1`,
-            [id]
-        );
+        if (targets.writeRrs) {
+            const rrs = getRrsPool();
+            const [rows] = await rrs.query(
+                `SELECT m.*, CONCAT(COALESCE(b.descripcion, ''), ' - ', c.numero, ' - ', c.nombre) AS descri_cuenta
+                 FROM movimientos_bancarios m
+                 LEFT JOIN cuentas_bancarias c ON c.numero = m.numero_cuenta
+                 LEFT JOIN bancos b ON b.id = c.cod_banco AND b.id_empresa = c.id_empresa
+                 WHERE m.centro_costo = ?
+                 LIMIT 1`,
+                [id]
+            );
+            if (rows[0]) {
+                return res.json({ data: rows[0] });
+            }
+        }
 
-        res.json({ data: rows[0] || null });
+        if (targets.writeSipeAdmin) {
+            const sipeTransfer = await getOrderTransferFromSipeAdmin(id);
+            return res.json({ data: sipeTransfer || null });
+        }
+
+        res.json({ data: null });
     } catch (error) {
         console.error('Error in getOrderTransfer:', error);
         res.status(500).json({ error: 'Error al consultar transferencia del pedido: ' + (error.message || 'Error desconocido') });
