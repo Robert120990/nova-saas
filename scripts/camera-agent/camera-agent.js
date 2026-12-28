@@ -14,9 +14,13 @@ const net = require('net');
 const http = require('http');
 const https = require('https');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const { spawn } = require('child_process');
 
-const AGENT_VERSION = '1.1.0';
+const AGENT_VERSION = '1.2.0';
+const DEFAULT_MSE_CODECS = 'avc1.640033,avc1.640032,avc1.64002A,avc1.640029,avc1.640028,avc1.64001F,avc1.4D002A,avc1.4D0029,avc1.4D0028,avc1.4D001F,avc1.42E028,avc1.42E01F,avc1.42E01E,avc1.42001F,hvc1.1.6.L153.B0,hvc1.1.6.L150.B0,hvc1.1.6.L120.B0,mp4a.40.2,mp4a.40.5,opus,flac';
+const MSE_HANDSHAKE_TIMEOUT_MS = 15000;
+const AUDIO_CODEC_REGEX = /^(mp4a|opus|flac|mp3|vorbis|ec-3|ac-3)/i;
 const FRAME_TYPE_MSE = 0x01;
 const FRAME_TYPE_JPEG = 0x02;
 const FRAME_TYPE_CLIP = 0x03;
@@ -131,11 +135,54 @@ function pad2(n) {
     return String(n).padStart(2, '0');
 }
 
+let ffmpegAvailable = null;
+
+function checkFfmpegAvailable() {
+    if (ffmpegAvailable !== null) return Promise.resolve(ffmpegAvailable);
+    return new Promise((resolve) => {
+        try {
+            const p = spawn('ffmpeg', ['-version'], { windowsHide: true, stdio: 'ignore' });
+            const timer = setTimeout(() => {
+                try { p.kill(); } catch { /* ignore */ }
+                ffmpegAvailable = false;
+                resolve(false);
+            }, 3000);
+            p.on('error', () => {
+                clearTimeout(timer);
+                ffmpegAvailable = false;
+                resolve(false);
+            });
+            p.on('exit', (code) => {
+                clearTimeout(timer);
+                ffmpegAvailable = code === 0;
+                if (ffmpegAvailable) log('[Audio] ffmpeg detectado: transcodificación AAC para cámaras G.711 habilitada.');
+                resolve(ffmpegAvailable);
+            });
+        } catch {
+            ffmpegAvailable = false;
+            resolve(false);
+        }
+    });
+}
+
+function filterVideoOnlyCodecs(codecsStr) {
+    return String(codecsStr || DEFAULT_MSE_CODECS)
+        .split(',')
+        .map(c => c.trim())
+        .filter(c => c && !AUDIO_CODEC_REGEX.test(c))
+        .join(',');
+}
+
+function mimeHasAudio(mimeType) {
+    return /\b(mp4a|opus|flac|mp3|vorbis)\b/i.test(String(mimeType || ''));
+}
+
 function stopStream(sessionId) {
     const entry = activeStreams.get(sessionId);
     if (!entry) return;
     activeStreams.delete(sessionId);
     if (entry.pollTimer) clearInterval(entry.pollTimer);
+    if (entry.handshakeTimer) clearTimeout(entry.handshakeTimer);
     if (entry.localWs) {
         try { entry.localWs.close(); } catch { /* ignore */ }
     }
@@ -183,8 +230,25 @@ function fetchLocalBuffer(urlStr, timeoutMs = 10000) {
     });
 }
 
-function startStreamMse(sessionId, rtspUrl, codecs) {
-    const targetUrl = `ws://127.0.0.1:${go2rtcPort}/api/ws?src=${encodeURIComponent(rtspUrl)}`;
+function sanitizeRtspError(raw) {
+    const clean = String(raw || '').replace(/rtsp:\/\/[^@\s]+@/gi, 'rtsp://***@').replace(/dvrip:\/\/[^@\s]+@/gi, 'dvrip://***@');
+    if (/401|unauthorized|auth/i.test(clean)) return 'Credenciales incorrectas del grabador DVR (HTTP/RTSP 401)';
+    if (/timeout|timed out|deadline/i.test(clean)) return 'El grabador DVR no respondió (tiempo agotado)';
+    if (/404|not found|stream not found/i.test(clean)) return 'Canal o ruta RTSP no encontrada en el DVR (404)';
+    if (/EOF|connection reset|refused/i.test(clean)) return 'Canal sin señal o conexión rechazada por el DVR';
+    return clean.slice(0, 220) || 'Error en stream go2rtc';
+}
+
+function startStreamMse(sessionId, rtspUrl, codecs, opts = {}) {
+    const useVideoOnly = Boolean(opts.videoOnly);
+    const useAudioTranscode = Boolean(opts.audioTranscode) && !useVideoOnly && Boolean(ffmpegAvailable);
+    const requestedCodecs = useVideoOnly
+        ? filterVideoOnlyCodecs(codecs)
+        : (codecs || DEFAULT_MSE_CODECS);
+    const effectiveSrc = useAudioTranscode && /^rtsp:\/\//i.test(rtspUrl)
+        ? `ffmpeg:${rtspUrl}#video=copy#audio=aac`
+        : rtspUrl;
+    const targetUrl = `ws://127.0.0.1:${go2rtcPort}/api/ws?src=${encodeURIComponent(effectiveSrc)}`;
     let localWs;
     try {
         localWs = new WSClass(targetUrl);
@@ -194,17 +258,29 @@ function startStreamMse(sessionId, rtspUrl, codecs) {
         return;
     }
 
-    const entry = { localWs, mode: 'mse', startedAt: Date.now() };
+    let gotCodec = false;
+    const handshakeTimer = setTimeout(() => {
+        if (!activeStreams.has(sessionId) || gotCodec) return;
+        log(`[go2rtc] Tiempo agotado esperando respuesta de stream (${sessionId.slice(0, 8)})`);
+        sendJson({
+            type: 'STREAM_ERROR',
+            sessionId,
+            error: 'El grabador DVR no respondió con video en 15s (verifique IP, puerto RTSP, usuario/clave o que go2rtc esté activo).'
+        });
+        stopStream(sessionId);
+    }, MSE_HANDSHAKE_TIMEOUT_MS);
+
+    const entry = { localWs, mode: 'mse', startedAt: Date.now(), handshakeTimer };
     activeStreams.set(sessionId, entry);
 
     const onOpen = () => {
         try {
             localWs.send(JSON.stringify({
                 type: 'mse',
-                value: codecs || 'avc1.640029,avc1.42E01E,hvc1.1.6.L153.B0,mp4a.40.2'
+                value: requestedCodecs || DEFAULT_MSE_CODECS
             }));
         } catch (err) {
-            sendJson({ type: 'STREAM_ERROR', sessionId, error: err.message });
+            sendJson({ type: 'STREAM_ERROR', sessionId, error: sanitizeRtspError(err.message) });
             stopStream(sessionId);
         }
     };
@@ -216,13 +292,42 @@ function startStreamMse(sessionId, rtspUrl, codecs) {
             try {
                 const msg = JSON.parse(data);
                 if (msg.type === 'mse' && msg.value) {
-                    sendJson({ type: 'STREAM_CODEC', sessionId, mimeType: msg.value });
+                    gotCodec = true;
+                    if (entry.handshakeTimer) {
+                        clearTimeout(entry.handshakeTimer);
+                        entry.handshakeTimer = null;
+                    }
+                    sendJson({
+                        type: 'STREAM_CODEC',
+                        sessionId,
+                        mimeType: msg.value,
+                        hasAudio: mimeHasAudio(msg.value),
+                        audioFallback: Boolean(opts.isAudioFallback),
+                        audioTranscodeAvailable: Boolean(ffmpegAvailable)
+                    });
                 } else if (msg.type === 'error') {
-                    sendJson({ type: 'STREAM_ERROR', sessionId, error: msg.value || 'Error en stream go2rtc' });
+                    const errRaw = String(msg.value || '');
+                    const isCodecErr = /codecs?\s*not\s*matched|unsupported.*codec|audio/i.test(errRaw);
+                    if (isCodecErr && !useVideoOnly) {
+                        log(`[go2rtc] Reintentando solo video tras error de códec (${sessionId.slice(0, 8)}): ${errRaw}`);
+                        stopStream(sessionId);
+                        startStreamMse(sessionId, rtspUrl, codecs, { videoOnly: true, isAudioFallback: true });
+                        return;
+                    }
+                    const readable = sanitizeRtspError(msg.value);
+                    log(`[go2rtc] Stream error (${sessionId.slice(0, 8)}): ${readable}`);
+                    sendJson({ type: 'STREAM_ERROR', sessionId, error: readable });
                     stopStream(sessionId);
                 }
             } catch { /* ignore */ }
             return;
+        }
+        if (!gotCodec) {
+            gotCodec = true;
+            if (entry.handshakeTimer) {
+                clearTimeout(entry.handshakeTimer);
+                entry.handshakeTimer = null;
+            }
         }
         if (!cloudWs || cloudWs.readyState !== 1) return;
         if (typeof cloudWs.bufferedAmount === 'number' && cloudWs.bufferedAmount > MAX_BACKPRESSURE_BYTES) {
@@ -235,6 +340,10 @@ function startStreamMse(sessionId, rtspUrl, codecs) {
     };
 
     const onClose = () => {
+        if (entry.handshakeTimer) {
+            clearTimeout(entry.handshakeTimer);
+            entry.handshakeTimer = null;
+        }
         if (activeStreams.has(sessionId)) {
             activeStreams.delete(sessionId);
             sendJson({ type: 'STREAM_ENDED', sessionId });
@@ -242,7 +351,8 @@ function startStreamMse(sessionId, rtspUrl, codecs) {
     };
 
     const onError = (err) => {
-        sendJson({ type: 'STREAM_ERROR', sessionId, error: err?.message || 'Falla de conexión local con go2rtc' });
+        const readable = sanitizeRtspError(err?.message || 'Falla de conexión local con go2rtc');
+        sendJson({ type: 'STREAM_ERROR', sessionId, error: readable });
         stopStream(sessionId);
     };
 
@@ -259,29 +369,73 @@ function startStreamMse(sessionId, rtspUrl, codecs) {
     }
 }
 
-function startStreamMjpeg(sessionId, rtspUrl) {
+function isJpegBuffer(buf) {
+    return Buffer.isBuffer(buf) && buf.length > 500 && buf[0] === 0xff && buf[1] === 0xd8;
+}
+
+async function fetchCameraSnapshotBuffer({ marca, ip, httpPort = 80, user = 'admin', password = '', channel = 1, profile = 'sub', rtspUrl }) {
+    const brand = String(marca || 'hikvision').toLowerCase();
+    if (ip && (brand === 'hikvision' || brand === 'epcom' || brand === 'hilook')) {
+        const ch = Math.max(1, Number(channel) || 1);
+        const streamSuffix = profile === 'main' ? '01' : '02';
+        try {
+            const res = await isapiBinaryRequest({
+                ip,
+                httpPort: Number(httpPort) || 80,
+                uri: `/ISAPI/Streaming/channels/${ch}${streamSuffix}/picture`,
+                user,
+                password,
+                timeoutMs: 6000
+            });
+            if (res.status >= 200 && res.status < 300 && isJpegBuffer(res.buffer)) {
+                return { buffer: res.buffer, contentType: 'image/jpeg', source: 'isapi' };
+            }
+            if (res.status === 401) {
+                throw new Error('Credenciales incorrectas del grabador DVR (ISAPI 401)');
+            }
+        } catch (err) {
+            if (/401/.test(err.message)) throw err;
+            // Fallback a go2rtc
+        }
+    }
+    if (rtspUrl) {
+        const out = await fetchLocalBuffer(
+            `http://127.0.0.1:${go2rtcPort}/api/frame.jpeg?src=${encodeURIComponent(rtspUrl)}`,
+            8000
+        );
+        if (isJpegBuffer(out.buffer)) {
+            return { buffer: out.buffer, contentType: 'image/jpeg', source: 'go2rtc' };
+        }
+    }
+    throw new Error('No se obtuvo imagen válida del canal');
+}
+
+function startStreamMjpeg(sessionId, msg) {
     let inFlight = false;
+    let consecutiveErrors = 0;
     const poll = async () => {
         if (!activeStreams.has(sessionId) || inFlight) return;
         if (!cloudWs || cloudWs.readyState !== 1) return;
         if (typeof cloudWs.bufferedAmount === 'number' && cloudWs.bufferedAmount > MAX_BACKPRESSURE_BYTES) return;
         inFlight = true;
         try {
-            const { buffer } = await fetchLocalBuffer(
-                `http://127.0.0.1:${go2rtcPort}/api/frame.jpeg?src=${encodeURIComponent(rtspUrl)}`,
-                6000
-            );
+            const { buffer } = await fetchCameraSnapshotBuffer(msg);
+            consecutiveErrors = 0;
             if (activeStreams.has(sessionId) && buffer.length > 0) {
                 cloudWs.send(buildBinaryFrame(FRAME_TYPE_JPEG, sessionId, buffer));
             }
-        } catch {
-            // Reintenta en el siguiente ciclo
+        } catch (err) {
+            consecutiveErrors += 1;
+            if (consecutiveErrors >= 5) {
+                sendJson({ type: 'STREAM_ERROR', sessionId, error: sanitizeRtspError(err.message) });
+                stopStream(sessionId);
+            }
         } finally {
             inFlight = false;
         }
     };
 
-    const pollTimer = setInterval(poll, 450);
+    const pollTimer = setInterval(poll, 500);
     activeStreams.set(sessionId, { pollTimer, mode: 'mjpeg', startedAt: Date.now() });
     sendJson({ type: 'STREAM_CODEC', sessionId, mimeType: 'image/jpeg' });
     poll();
@@ -407,6 +561,118 @@ async function isapiRequest({
         return rawHttpRequest({ ...baseOpts, headers: { ...baseHeaders, Authorization: `Basic ${basic}` } }, body, streamMode);
     }
     return first;
+}
+
+function rawHttpBinaryRequest(options) {
+    return new Promise((resolve, reject) => {
+        const req = http.request(options, (res) => {
+            const chunks = [];
+            res.on('data', c => chunks.push(c));
+            res.on('end', () => resolve({
+                status: res.statusCode,
+                headers: res.headers,
+                buffer: Buffer.concat(chunks)
+            }));
+        });
+        req.on('timeout', () => { req.destroy(); reject(new Error('Tiempo agotado en ISAPI')); });
+        req.on('error', reject);
+        req.end();
+    });
+}
+
+async function isapiBinaryRequest({ ip, httpPort = 80, uri, user = 'admin', password = '', timeoutMs = 6000 }) {
+    const baseOpts = { hostname: ip, port: Number(httpPort) || 80, path: uri, method: 'GET', timeout: timeoutMs, headers: {} };
+    const first = await rawHttpBinaryRequest(baseOpts);
+    if (first.status !== 401 || !first.headers['www-authenticate']) return first;
+    const wwwAuth = String(first.headers['www-authenticate']);
+    if (/^Digest\s+/i.test(wwwAuth)) {
+        const challenge = parseDigestChallenge(wwwAuth);
+        const authHeader = buildDigestAuthHeader(challenge, 'GET', uri, user || 'admin', password || '');
+        return rawHttpBinaryRequest({ ...baseOpts, headers: { Authorization: authHeader } });
+    }
+    if (/^Basic\s+/i.test(wwwAuth)) {
+        const basic = Buffer.from(`${user || 'admin'}:${password || ''}`).toString('base64');
+        return rawHttpBinaryRequest({ ...baseOpts, headers: { Authorization: `Basic ${basic}` } });
+    }
+    return first;
+}
+
+async function checkBranchCamerasHealth(devices = []) {
+    const results = [];
+    for (const dev of Array.isArray(devices) ? devices : []) {
+        const tcp = await probeTcp(dev.ip, dev.puerto_rtsp || 554, 3500);
+        const channelMap = {};
+        const chList = Array.isArray(dev.channels) ? dev.channels : [];
+        if (!tcp.ok) {
+            for (const ch of chList) {
+                channelMap[ch] = { status: 'offline', reason: tcp.error || 'Grabador inaccesible en red local' };
+            }
+            results.push({ deviceId: dev.id, ok: false, ms: tcp.ms, error: tcp.error, channels: channelMap });
+            continue;
+        }
+
+        const brand = String(dev.marca || 'hikvision').toLowerCase();
+        let parsedAny = false;
+        if (brand === 'hikvision' || brand === 'epcom' || brand === 'hilook') {
+            try {
+                const proxyRes = await isapiRequest({
+                    ip: dev.ip, httpPort: dev.puerto_http || 80, method: 'GET',
+                    uri: '/ISAPI/ContentMgmt/InputProxy/channels/status',
+                    user: dev.usuario, password: dev.password, timeoutMs: 6000
+                });
+                if (proxyRes.status >= 200 && proxyRes.status < 300) {
+                    const blockRe = /<InputProxyChannelStatus>([\s\S]*?)<\/InputProxyChannelStatus>/gi;
+                    let m;
+                    while ((m = blockRe.exec(proxyRes.body)) !== null) {
+                        const idM = m[1].match(/<id>(\d+)<\/id>/i);
+                        const onM = m[1].match(/<online>([^<]+)<\/online>/i);
+                        if (idM && onM) {
+                            const chNum = Number(idM[1]);
+                            const online = onM[1].trim().toLowerCase() === 'true';
+                            channelMap[chNum] = { status: online ? 'online' : 'offline', reason: online ? null : 'Cámara IP/PoE desconectada' };
+                            parsedAny = true;
+                        }
+                    }
+                }
+            } catch { /* ignore */ }
+
+            try {
+                const analogRes = await isapiRequest({
+                    ip: dev.ip, httpPort: dev.puerto_http || 80, method: 'GET',
+                    uri: '/ISAPI/System/Video/inputs/channels',
+                    user: dev.usuario, password: dev.password, timeoutMs: 6000
+                });
+                if (analogRes.status >= 200 && analogRes.status < 300) {
+                    const blockRe = /<VideoInputChannel>([\s\S]*?)<\/VideoInputChannel>/gi;
+                    let m;
+                    while ((m = blockRe.exec(analogRes.body)) !== null) {
+                        const idM = m[1].match(/<id>(\d+)<\/id>/i);
+                        if (!idM) continue;
+                        const chNum = Number(idM[1]);
+                        if (channelMap[chNum]) continue;
+                        const enabledM = m[1].match(/<videoInputEnabled>([^<]+)<\/videoInputEnabled>/i);
+                        const resM = m[1].match(/<resDesc>([^<]+)<\/resDesc>/i);
+                        const enabled = !enabledM || enabledM[1].trim().toLowerCase() === 'true';
+                        const noVideo = Boolean(resM && /no\s*video/i.test(resM[1]));
+                        if (!enabled || noVideo) {
+                            channelMap[chNum] = { status: 'offline', reason: noVideo ? 'Sin señal de video (NO VIDEO)' : 'Entrada de video deshabilitada' };
+                        } else {
+                            channelMap[chNum] = { status: 'online', reason: null };
+                        }
+                        parsedAny = true;
+                    }
+                }
+            } catch { /* ignore */ }
+        }
+
+        for (const ch of chList) {
+            if (!channelMap[ch]) {
+                channelMap[ch] = { status: parsedAny ? 'unknown' : 'online', reason: null };
+            }
+        }
+        results.push({ deviceId: dev.id, ok: true, ms: tcp.ms, error: null, channels: channelMap });
+    }
+    return { checkedAt: new Date().toISOString(), devices: results };
 }
 
 async function runIsapiSearchPage({ ip, httpPort, user, password, trackId, startIso, endIso, position = 0, maxResults = 100 }) {
@@ -753,8 +1019,15 @@ async function handleCloudMessage(rawData) {
             break;
         case 'STREAM_START':
             stopStream(msg.sessionId);
-            if (msg.mode === 'mjpeg') startStreamMjpeg(msg.sessionId, msg.rtspUrl);
-            else startStreamMse(msg.sessionId, msg.rtspUrl, msg.codecs);
+            if (msg.mode === 'mjpeg') startStreamMjpeg(msg.sessionId, msg);
+            else {
+                checkFfmpegAvailable().then(() => {
+                    startStreamMse(msg.sessionId, msg.rtspUrl, msg.codecs, {
+                        videoOnly: Boolean(msg.videoOnly),
+                        audioTranscode: Boolean(msg.audioTranscode)
+                    });
+                });
+            }
             break;
         case 'STREAM_STOP':
             stopStream(msg.sessionId);
@@ -771,13 +1044,19 @@ async function handleCloudMessage(rawData) {
         case 'PROBE_DEVICE': {
             const tcp = await probeTcp(msg.ip, msg.rtspPort || 554, 4000);
             let snapshotOk = null;
-            if (tcp.ok && msg.rtspUrl) {
+            if (tcp.ok) {
                 try {
-                    const snap = await fetchLocalBuffer(
-                        `http://127.0.0.1:${go2rtcPort}/api/frame.jpeg?src=${encodeURIComponent(msg.rtspUrl)}`,
-                        7000
-                    );
-                    snapshotOk = snap.buffer.length > 500;
+                    const snap = await fetchCameraSnapshotBuffer({
+                        marca: msg.marca || 'hikvision',
+                        ip: msg.ip,
+                        httpPort: msg.httpPort || 80,
+                        user: msg.user || 'admin',
+                        password: msg.password || '',
+                        channel: 1,
+                        profile: 'sub',
+                        rtspUrl: msg.rtspUrl
+                    });
+                    snapshotOk = isJpegBuffer(snap.buffer);
                 } catch {
                     snapshotOk = false;
                 }
@@ -787,16 +1066,22 @@ async function handleCloudMessage(rawData) {
         }
         case 'SNAPSHOT': {
             try {
-                const { buffer } = await fetchLocalBuffer(
-                    `http://127.0.0.1:${go2rtcPort}/api/frame.jpeg?src=${encodeURIComponent(msg.rtspUrl)}`,
-                    9000
-                );
+                const { buffer, contentType } = await fetchCameraSnapshotBuffer(msg);
                 sendJson({
                     type: 'RPC_RESPONSE',
                     requestId: msg.requestId,
                     success: true,
-                    data: { base64: buffer.toString('base64'), contentType: 'image/jpeg' }
+                    data: { base64: buffer.toString('base64'), contentType: contentType || 'image/jpeg' }
                 });
+            } catch (err) {
+                sendJson({ type: 'RPC_RESPONSE', requestId: msg.requestId, success: false, error: sanitizeRtspError(err.message) });
+            }
+            break;
+        }
+        case 'HEALTH_CHECK_CAMERAS': {
+            try {
+                const data = await checkBranchCamerasHealth(msg.devices);
+                sendJson({ type: 'RPC_RESPONSE', requestId: msg.requestId, success: true, data });
             } catch (err) {
                 sendJson({ type: 'RPC_RESPONSE', requestId: msg.requestId, success: false, error: err.message });
             }
@@ -842,8 +1127,13 @@ async function handleCloudMessage(rawData) {
     }
 }
 
+let go2rtcRetryTimer = null;
+let go2rtcDownloading = false;
+
 function findGo2rtcBinary() {
-    const names = process.platform === 'win32' ? ['go2rtc.exe', 'go2rtc_win64.exe'] : ['go2rtc'];
+    const names = process.platform === 'win32'
+        ? ['go2rtc.exe', 'go2rtc_win64.exe', 'go2rtc_win32.exe']
+        : ['go2rtc'];
     for (const n of names) {
         const candidate = path.join(__dirname, n);
         if (fs.existsSync(candidate)) return candidate;
@@ -851,12 +1141,149 @@ function findGo2rtcBinary() {
     return null;
 }
 
-function ensureGo2rtcRunning() {
-    if (shuttingDown) return;
-    const bin = findGo2rtcBinary();
+function downloadBufferWithRedirects(urlStr, maxRedirects = 8, timeoutMs = 45000) {
+    return new Promise((resolve, reject) => {
+        if (maxRedirects < 0) return reject(new Error('Demasiadas redirecciones descargando go2rtc'));
+        let parsed;
+        try {
+            parsed = new URL(urlStr);
+        } catch (err) {
+            return reject(err);
+        }
+        const mod = parsed.protocol === 'https:' ? https : http;
+        const req = mod.get(parsed, {
+            timeout: timeoutMs,
+            headers: { 'User-Agent': `SIPE-Camera-Agent/${AGENT_VERSION}` }
+        }, (res) => {
+            const code = res.statusCode || 0;
+            if ([301, 302, 303, 307, 308].includes(code) && res.headers.location) {
+                res.resume();
+                const nextUrl = new URL(res.headers.location, parsed).toString();
+                return downloadBufferWithRedirects(nextUrl, maxRedirects - 1, timeoutMs).then(resolve, reject);
+            }
+            if (code < 200 || code >= 300) {
+                res.resume();
+                return reject(new Error(`HTTP ${code} descargando ${parsed.hostname}${parsed.pathname}`));
+            }
+            const chunks = [];
+            res.on('data', c => chunks.push(c));
+            res.on('end', () => resolve(Buffer.concat(chunks)));
+            res.on('error', reject);
+        });
+        req.on('timeout', () => {
+            req.destroy();
+            reject(new Error('Tiempo agotado descargando go2rtc'));
+        });
+        req.on('error', reject);
+    });
+}
+
+function extractSingleFileFromZip(zipBuf, predicate) {
+    if (!Buffer.isBuffer(zipBuf) || zipBuf.length < 22) {
+        throw new Error('Archivo ZIP inválido o incompleto');
+    }
+    const minOffset = Math.max(0, zipBuf.length - 65557);
+    let eocdOffset = -1;
+    for (let i = zipBuf.length - 22; i >= minOffset; i--) {
+        if (zipBuf.readUInt32LE(i) === 0x06054b50) {
+            eocdOffset = i;
+            break;
+        }
+    }
+    if (eocdOffset === -1) {
+        throw new Error('No se encontró el directorio central del archivo ZIP');
+    }
+
+    const totalEntries = zipBuf.readUInt16LE(eocdOffset + 10);
+    let offset = zipBuf.readUInt32LE(eocdOffset + 16);
+
+    for (let idx = 0; idx < totalEntries; idx++) {
+        if (offset + 46 > zipBuf.length || zipBuf.readUInt32LE(offset) !== 0x02014b50) {
+            break;
+        }
+        const method = zipBuf.readUInt16LE(offset + 10);
+        const compressedSize = zipBuf.readUInt32LE(offset + 20);
+        const fileNameLen = zipBuf.readUInt16LE(offset + 28);
+        const extraLen = zipBuf.readUInt16LE(offset + 30);
+        const commentLen = zipBuf.readUInt16LE(offset + 32);
+        const localHeaderOffset = zipBuf.readUInt32LE(offset + 42);
+        const fileName = zipBuf.subarray(offset + 46, offset + 46 + fileNameLen).toString('utf8');
+
+        offset += 46 + fileNameLen + extraLen + commentLen;
+
+        if (!predicate(fileName)) continue;
+        if (localHeaderOffset + 30 > zipBuf.length || zipBuf.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
+            throw new Error(`Encabezado local inválido para ${fileName}`);
+        }
+        const localNameLen = zipBuf.readUInt16LE(localHeaderOffset + 26);
+        const localExtraLen = zipBuf.readUInt16LE(localHeaderOffset + 28);
+        const dataOffset = localHeaderOffset + 30 + localNameLen + localExtraLen;
+        const compressedData = zipBuf.subarray(dataOffset, dataOffset + compressedSize);
+
+        if (method === 0) return { fileName, data: Buffer.from(compressedData) };
+        if (method === 8) return { fileName, data: zlib.inflateRawSync(compressedData) };
+        throw new Error(`Método de compresión ZIP no soportado (${method})`);
+    }
+    throw new Error('No se encontró el ejecutable go2rtc dentro del ZIP');
+}
+
+async function downloadGo2rtcIfMissing() {
+    const existing = findGo2rtcBinary();
+    if (existing) return existing;
+    if (process.platform !== 'win32') {
+        log(`[ADVERTENCIA] No se encontró el binario go2rtc en ${__dirname}. Instálelo manualmente en esa ruta.`);
+        return null;
+    }
+    if (go2rtcDownloading) return null;
+    go2rtcDownloading = true;
+
+    const arch = process.arch;
+    const zipName = arch === 'ia32'
+        ? 'go2rtc_win32.zip'
+        : (arch === 'arm64' ? 'go2rtc_win_arm64.zip' : 'go2rtc_win64.zip');
+    const url = `https://github.com/AlexxIT/go2rtc/releases/latest/download/${zipName}`;
+    const targetPath = path.join(__dirname, 'go2rtc.exe');
+    const tmpPath = path.join(__dirname, 'go2rtc.exe.tmp');
+
+    try {
+        log(`[go2rtc] No se encontró go2rtc.exe. Descargando automáticamente ${zipName}...`);
+        const zipBuf = await downloadBufferWithRedirects(url, 8, 60000);
+        const extracted = extractSingleFileFromZip(zipBuf, (name) => name.toLowerCase().endsWith('.exe'));
+        if (!extracted?.data || extracted.data.length < 100000) {
+            throw new Error('El ejecutable extraído parece inválido');
+        }
+        fs.writeFileSync(tmpPath, extracted.data);
+        fs.renameSync(tmpPath, targetPath);
+        log(`[go2rtc] ✅ Descargado y extraído correctamente en ${targetPath} (${Math.round(extracted.data.length / 1024 / 1024)} MB).`);
+        return targetPath;
+    } catch (err) {
+        try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch { /* ignore */ }
+        log(`[ADVERTENCIA] No se pudo descargar go2rtc.exe automáticamente (${err.message}).`);
+        log(`[ADVERTENCIA] Descárguelo de ${url} y coloque go2rtc.exe en: ${__dirname}`);
+        return null;
+    } finally {
+        go2rtcDownloading = false;
+    }
+}
+
+async function ensureGo2rtcRunning() {
+    if (shuttingDown || go2rtcProc) return;
+    let bin = findGo2rtcBinary();
     if (!bin) {
-        log('[ADVERTENCIA] No se encontró go2rtc.exe en scripts/camera-agent/. Ejecute instalar-agente-camaras.bat para descargarlo.');
+        bin = await downloadGo2rtcIfMissing();
+    }
+    if (!bin) {
+        if (!go2rtcRetryTimer && !shuttingDown) {
+            go2rtcRetryTimer = setTimeout(() => {
+                go2rtcRetryTimer = null;
+                ensureGo2rtcRunning();
+            }, 60000);
+        }
         return;
+    }
+    if (go2rtcRetryTimer) {
+        clearTimeout(go2rtcRetryTimer);
+        go2rtcRetryTimer = null;
     }
     const cfgFile = path.join(__dirname, 'go2rtc.yaml');
     const yamlContent = `api:\n  listen: "127.0.0.1:${go2rtcPort}"\nrtsp:\n  listen: ""\nwebrtc:\n  listen: ""\nlog:\n  level: warn\n`;
@@ -886,6 +1313,7 @@ function ensureGo2rtcRunning() {
             const info = JSON.parse(buffer.toString('utf8'));
             go2rtcVersion = info.version || 'activo';
             log(`[go2rtc] Listo (versión ${go2rtcVersion})`);
+            sendJson({ type: 'PING', go2rtcVersion });
         } catch { /* ignore */ }
     }, 2000);
 }
@@ -979,6 +1407,7 @@ function shutdown(exitCode = 0) {
     stopAllStreams();
     stopAllClips();
     if (reconnectTimer) clearTimeout(reconnectTimer);
+    if (go2rtcRetryTimer) clearTimeout(go2rtcRetryTimer);
     if (pingTimer) clearInterval(pingTimer);
     if (cloudWs) {
         try { cloudWs.close(); } catch { /* ignore */ }

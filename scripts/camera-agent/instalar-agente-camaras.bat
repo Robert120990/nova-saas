@@ -32,17 +32,35 @@ if exist "config.json" (
     copy /y "config.json.example" "%INSTALL_DIR%\config.json" >nul
 )
 
+set "ARCH=%PROCESSOR_ARCHITECTURE%"
+if defined PROCESSOR_ARCHITEW6432 set "ARCH=%PROCESSOR_ARCHITEW6432%"
+set "GO2RTC_ZIP=go2rtc_win64.zip"
+if /i "%ARCH%"=="x86" set "GO2RTC_ZIP=go2rtc_win32.zip"
+if /i "%ARCH%"=="ARM64" set "GO2RTC_ZIP=go2rtc_win_arm64.zip"
+set "GO2RTC_URL=https://github.com/AlexxIT/go2rtc/releases/latest/download/%GO2RTC_ZIP%"
+
 if not exist "%INSTALL_DIR%\go2rtc.exe" (
-    echo Descargando go2rtc oficial para Windows ^(64-bit^)...
-    powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-      "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; " ^
-      "Invoke-WebRequest -Uri 'https://github.com/AlexxIT/go2rtc/releases/latest/download/go2rtc_win64.zip' -OutFile '%INSTALL_DIR%\go2rtc.zip'; " ^
-      "Expand-Archive -Path '%INSTALL_DIR%\go2rtc.zip' -DestinationPath '%INSTALL_DIR%' -Force; " ^
-      "Remove-Item '%INSTALL_DIR%\go2rtc.zip' -Force"
+    echo Descargando go2rtc oficial ^(%GO2RTC_ZIP%^)...
+    where curl.exe >nul 2>&1
+    if not errorlevel 1 (
+        curl.exe -fsSL -L "%GO2RTC_URL%" -o "%INSTALL_DIR%\go2rtc.zip"
+    )
+    if not exist "%INSTALL_DIR%\go2rtc.zip" (
+        powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri '%GO2RTC_URL%' -OutFile '%INSTALL_DIR%\go2rtc.zip'"
+    )
+    if exist "%INSTALL_DIR%\go2rtc.zip" (
+        where tar.exe >nul 2>&1
+        if not errorlevel 1 (
+            tar.exe -xf "%INSTALL_DIR%\go2rtc.zip" -C "%INSTALL_DIR%"
+        ) else (
+            powershell -NoProfile -ExecutionPolicy Bypass -Command "Expand-Archive -Path '%INSTALL_DIR%\go2rtc.zip' -DestinationPath '%INSTALL_DIR%' -Force"
+        )
+        del /f /q "%INSTALL_DIR%\go2rtc.zip" >nul 2>&1
+    )
     if not exist "%INSTALL_DIR%\go2rtc.exe" (
-        echo [ADVERTENCIA] No se pudo descargar go2rtc.exe automaticamente.
-        echo Descarguelo manualmente de https://github.com/AlexxIT/go2rtc/releases y coloquelo en:
-        echo %INSTALL_DIR%\go2rtc.exe
+        echo [AVISO] El instalador no pudo bajar go2rtc.exe ahora; el conector lo reintentara automaticamente al iniciar.
+        echo         Si hay proxy/firewall, descarguelo de: %GO2RTC_URL%
+        echo         y coloquelo en: %INSTALL_DIR%\go2rtc.exe
     ) else (
         echo [OK] go2rtc.exe descargado correctamente.
     )

@@ -12,6 +12,7 @@ const {
     sendRpcToBranch,
     streamClipFromBranch
 } = require('../../services/cctv/cctvAgent.service');
+const { checkBranchHealth } = require('../../services/cctv/cctvHealthMonitor.service');
 
 const MAX_CLIP_DURATION_MS = 10 * 60 * 1000;
 
@@ -131,7 +132,8 @@ const probeDevice = async (req, res) => {
 
         try {
             const result = await sendRpcToBranch(req.company_id, dev.branch_id, 'PROBE_DEVICE', {
-                ip: dev.ip, rtspPort: dev.puerto_rtsp, httpPort: dev.puerto_http, rtspUrl
+                marca: dev.marca, ip: dev.ip, rtspPort: dev.puerto_rtsp, httpPort: dev.puerto_http || 80,
+                user: dev.usuario, password, rtspUrl
             }, 14000);
 
             await pool.query(
@@ -164,14 +166,18 @@ const captureSnapshot = async (req, res) => {
         if (!access.ok) return res.status(access.status).json({ message: access.message });
 
         const password = decryptDevicePassword(camera.password_enc);
+        const profile = req.query.profile === 'main' ? 'main' : 'sub';
         const rtspUrl = buildStreamUrl({
             marca: camera.marca, ip: camera.ip, puerto_rtsp: camera.puerto_rtsp,
             usuario: camera.usuario, password, channel: camera.channel,
-            profile: req.query.profile === 'main' ? 'main' : 'sub', mode: 'live',
+            profile, mode: 'live',
             rtsp_path_main: camera.rtsp_path_main, rtsp_path_sub: camera.rtsp_path_sub
         });
 
-        const result = await sendRpcToBranch(req.company_id, camera.branch_id, 'SNAPSHOT', { rtspUrl }, 12000);
+        const result = await sendRpcToBranch(req.company_id, camera.branch_id, 'SNAPSHOT', {
+            marca: camera.marca, ip: camera.ip, httpPort: camera.puerto_http || 80,
+            user: camera.usuario, password, channel: camera.channel, profile, rtspUrl
+        }, 12000);
         const buffer = Buffer.from(result.base64, 'base64');
 
         auditService.logAudit({
@@ -332,11 +338,27 @@ const downloadClip = async (req, res) => {
     }
 };
 
+const runBranchHealthCheck = async (req, res) => {
+    try {
+        const branchId = Number(req.params.branchId);
+        if (!branchId) return res.status(400).json({ message: 'branchId requerido' });
+        const access = await ensureBranchAccess(req, branchId);
+        if (!access.ok) return res.status(access.status).json({ message: access.message });
+
+        const summary = await checkBranchHealth(req.company_id, branchId);
+        return res.json(summary);
+    } catch (error) {
+        console.error('[CCTV runBranchHealthCheck]:', error);
+        return res.status(503).json({ message: error.message || 'No se pudo verificar el estado de las cámaras' });
+    }
+};
+
 module.exports = {
     createStreamToken,
     probeDevice,
     captureSnapshot,
     searchRecordings,
     getRecordingDays,
-    downloadClip
+    downloadClip,
+    runBranchHealthCheck
 };

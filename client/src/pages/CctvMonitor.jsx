@@ -1,10 +1,12 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
+import { toast } from 'sonner';
 import { Video, History, Settings, Radio } from 'lucide-react';
 import { unwrapList } from '../utils/apiUtils';
 import { useAuth } from '../context/AuthContext';
 import { useTabActive } from '../context/TabActivityContext';
+import useWebSocket from '../hooks/useWebSocket';
 import {
     LiveGridTab,
     PlaybackTab,
@@ -20,16 +22,8 @@ const CctvMonitor = () => {
     const { isActive: isTabActive } = useTabActive();
     const queryClient = useQueryClient();
 
-    const perms = useMemo(() => {
-        if (Array.isArray(user?.permissions)) return user.permissions;
-        try {
-            const p = JSON.parse(user?.permissions || '[]');
-            return Array.isArray(p) ? p : [];
-        } catch {
-            return [];
-        }
-    }, [user]);
-    const canManage = user?.role === 'SuperAdmin' || perms.includes('manage_cctv_cameras');
+    // Configuración de grabadores, cámaras y conectores EXCLUSIVA de Admin / SuperAdmin
+    const canManage = user?.role === 'SuperAdmin' || user?.role === 'Admin';
 
     const [activeTab, setActiveTab] = useState('live');
     const [selectedBranchId, setSelectedBranchId] = useState('');
@@ -80,12 +74,23 @@ const CctvMonitor = () => {
         enabled: Boolean(selectedBranchId) && canManage && activeTab === 'config'
     });
 
-    const refreshAll = () => {
+    const refreshAll = useCallback(() => {
         queryClient.invalidateQueries({ queryKey: ['cctv-branches'] });
         queryClient.invalidateQueries({ queryKey: ['cctv-devices'] });
         queryClient.invalidateQueries({ queryKey: ['cctv-cameras'] });
         queryClient.invalidateQueries({ queryKey: ['cctv-cameras-all'] });
-    };
+    }, [queryClient]);
+
+    useWebSocket({
+        companyId: user?.company_id || null,
+        onMessage: (event, data) => {
+            if (event === 'cctv_camera_alert' && data) {
+                toast.warning(`Cámara sin señal: ${data.deviceName || ''} CH${data.channel || ''} (${data.cameraName || ''})`);
+                queryClient.invalidateQueries({ queryKey: ['cctv-cameras'] });
+                queryClient.invalidateQueries({ queryKey: ['cctv-cameras-all'] });
+            }
+        }
+    });
 
     const handleGoPlayback = (camera) => {
         setPlaybackCameraId(String(camera.id));
@@ -146,6 +151,7 @@ const CctvMonitor = () => {
                     isTabActive={isTabActive}
                     onExpandCamera={(cam) => setFullscreenState({ camera: cam, mode: 'live' })}
                     onGoPlayback={handleGoPlayback}
+                    onRefreshAll={refreshAll}
                 />
             )}
 

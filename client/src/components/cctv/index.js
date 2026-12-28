@@ -6,6 +6,7 @@ export { default as CctvAgentSetupModal } from './CctvAgentSetupModal';
 export { default as CctvFullscreenModal } from './CctvFullscreenModal';
 export { default as CctvRecordingCalendar } from './CctvRecordingCalendar';
 export { default as CctvPlaybackTimeline } from './CctvPlaybackTimeline';
+export { default as CctvPlaybackControlsBar } from './CctvPlaybackControlsBar';
 export { default as LiveGridTab } from './tabs/LiveGridTab';
 export { default as PlaybackTab } from './tabs/PlaybackTab';
 export { default as CctvConfigTab } from './tabs/CctvConfigTab';

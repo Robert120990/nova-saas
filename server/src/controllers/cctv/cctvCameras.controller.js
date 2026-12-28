@@ -38,7 +38,8 @@ const listCameras = async (req, res) => {
             `SELECT c.id, c.company_id, c.branch_id, b.nombre AS branch_name,
                     c.device_id, d.nombre AS device_name, d.marca AS device_brand, d.ip AS device_ip,
                     d.status AS device_status, c.channel, c.nombre, c.ubicacion, c.stream_profile,
-                    c.rtsp_path_main, c.rtsp_path_sub, c.activa, c.sort_order
+                    c.rtsp_path_main, c.rtsp_path_sub, c.activa, c.sort_order,
+                    c.last_health_status, c.last_health_at, c.last_health_error
              FROM cctv_cameras c
              JOIN cctv_devices d ON d.id = c.device_id
              JOIN branches b ON b.id = c.branch_id

@@ -12,6 +12,7 @@ const { syncAllCrtCertificates } = require('./utils/certSync');
 const { ensureGasCreditosSaleLinkSchema } = require('./services/gasCloseout/gasCreditoSaleLink.service');
 const releaseStateService = require('./services/releaseState.service');
 const { ensureRoleUpdatePolicyColumn } = require('./controllers/role.controller');
+const { ensureCctvHealthSchema, startCctvHealthMonitor, stopCctvHealthMonitor } = require('./services/cctv/cctvHealthMonitor.service');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -297,6 +298,7 @@ const gracefulShutdown = async (signal) => {
     clearInterval(versionWatcherInterval);
     try { stopRetentionCleanupCron(); } catch { /* ignore */ }
     try { stopTelegramBot(); } catch { /* ignore */ }
+    try { stopCctvHealthMonitor(); } catch { /* ignore */ }
 
     // 1. Dejar de aceptar nuevas conexiones HTTP pero drenar las activas
     if (server.listening) {
@@ -352,6 +354,10 @@ ensureRoleUpdatePolicyColumn().catch(err => {
     console.error('[Startup] Error verifying roles.update_policy schema:', err.message);
 });
 
+ensureCctvHealthSchema().catch(err => {
+    console.error('[Startup] Error verifying CCTV health schema:', err.message);
+});
+
 server.listen(PORT, () => {
     console.log(`Servidor SaaS corriendo en puerto ${PORT}`);
     startTelegramBot();
@@ -360,6 +366,7 @@ server.listen(PORT, () => {
     startRrsAutoSyncCron();
     startEnergyAutoSyncCron();
     startRetentionCleanupCron();
+    startCctvHealthMonitor();
     preloadHaciendaCatalogs();
     syncAllCrtCertificates();
     if (typeof process.send === 'function') {

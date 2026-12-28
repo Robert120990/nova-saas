@@ -23,7 +23,24 @@ const CctvConfigTab = ({
 }) => {
     const [selectedDeviceFilter, setSelectedDeviceFilter] = useState('');
     const [probingId, setProbingId] = useState(null);
+    const [checkingHealth, setCheckingHealth] = useState(false);
     const { confirm } = useConfirm();
+
+    const handleCheckHealth = async () => {
+        if (!selectedBranchId) return;
+        setCheckingHealth(true);
+        try {
+            const { data } = await axios.post(`/api/cctv/branches/${selectedBranchId}/health-check`);
+            toast[data.offline > 0 ? 'warning' : 'success'](
+                `Salud: ${data.online} en línea, ${data.offline} sin señal, ${data.unknown} sin detalle.`
+            );
+            if (onRefreshAll) onRefreshAll();
+        } catch (err) {
+            toast.error(err.response?.data?.message || 'Error al verificar salud de cámaras');
+        } finally {
+            setCheckingHealth(false);
+        }
+    };
 
     const filteredCameras = selectedDeviceFilter
         ? cameras.filter(c => String(c.device_id) === String(selectedDeviceFilter))
@@ -73,27 +90,40 @@ const CctvConfigTab = ({
         }
     };
 
-    const deviceColumns = [
-        { header: 'Grabador', accessor: 'nombre' },
-        { header: 'Marca', accessor: 'marca', render: (r) => <span className="uppercase text-[11px] font-bold">{r.marca}</span> },
-        { header: 'IP / RTSP', accessor: 'ip', render: (r) => <span className="font-mono text-xs">{r.ip}:{r.puerto_rtsp}</span> },
-        { header: 'Canales', accessor: 'canales', render: (r) => `${r.active_cameras_count || 0}/${r.canales}` },
-        {
-            header: 'Última Prueba',
-            accessor: 'last_probe_at',
-            render: (r) => r.last_probe_at ? (
-                <div className="flex items-center gap-1.5 text-[11px]">
-                    {r.last_probe_ok
-                        ? <CheckCircle2 size={13} className="text-emerald-600 shrink-0" />
-                        : <AlertCircle size={13} className="text-rose-500 shrink-0" />}
-                    <span>{r.last_probe_ok ? `${r.last_probe_ms}ms` : 'Falla'} · {formatDateTime(r.last_probe_at)}</span>
-                </div>
-            ) : <span className="text-[11px] text-slate-400">Sin probar</span>
-        },
-        {
-            header: 'Acciones',
-            accessor: 'actions',
-            render: (r) => (
+    const deviceHeaders = [
+        { label: 'Grabador', sortKey: 'nombre', sortType: 'string' },
+        { label: 'Marca', sortKey: 'marca', sortType: 'string' },
+        { label: 'IP / RTSP', sortKey: 'ip', sortType: 'string' },
+        { label: 'Canales', sortKey: 'canales', sortType: 'number' },
+        { label: 'Última Prueba', sortKey: 'last_probe_at', sortType: 'date' },
+        { label: 'Acciones', sortable: false }
+    ];
+
+    const renderDeviceRow = (r) => (
+        <tr key={r.id} className="hover:bg-slate-50/70 transition-colors">
+            <td className="px-4 py-2.5 text-xs font-semibold text-slate-800">{r.nombre}</td>
+            <td className="px-4 py-2.5">
+                <span className="uppercase text-[11px] font-bold text-slate-700">{r.marca}</span>
+            </td>
+            <td className="px-4 py-2.5">
+                <span className="font-mono text-xs text-slate-700">{r.ip}:{r.puerto_rtsp}</span>
+            </td>
+            <td className="px-4 py-2.5 text-xs font-medium text-slate-700">
+                {r.active_cameras_count || 0}/{r.canales}
+            </td>
+            <td className="px-4 py-2.5">
+                {r.last_probe_at ? (
+                    <div className="flex items-center gap-1.5 text-[11px] text-slate-700">
+                        {r.last_probe_ok
+                            ? <CheckCircle2 size={13} className="text-emerald-600 shrink-0" />
+                            : <AlertCircle size={13} className="text-rose-500 shrink-0" />}
+                        <span>{r.last_probe_ok ? `${r.last_probe_ms}ms` : 'Falla'} · {formatDateTime(r.last_probe_at)}</span>
+                    </div>
+                ) : (
+                    <span className="text-[11px] text-slate-400">Sin probar</span>
+                )}
+            </td>
+            <td className="px-4 py-2.5">
                 <div className="flex items-center gap-1">
                     <button
                         type="button"
@@ -129,41 +159,55 @@ const CctvConfigTab = ({
                         <Trash2 size={13} />
                     </button>
                 </div>
-            )
-        }
+            </td>
+        </tr>
+    );
+
+    const cameraHeaders = [
+        { label: 'CH', sortKey: 'channel', sortType: 'number' },
+        { label: 'Grabador', sortKey: 'device_name', sortType: 'string' },
+        { label: 'Nombre', sortKey: 'nombre', sortType: 'string' },
+        { label: 'Ubicación', sortKey: 'ubicacion', sortType: 'string' },
+        { label: 'Perfil', sortKey: 'stream_profile', sortType: 'string' },
+        { label: 'Salud', sortKey: 'last_health_status', sortType: 'string' },
+        { label: 'Estado', sortKey: 'activa', sortType: 'number' },
+        { label: 'Acciones', sortable: false }
     ];
 
-    const cameraColumns = [
-        { header: 'CH', accessor: 'channel', render: (r) => <span className="font-mono font-bold">{String(r.channel).padStart(2, '0')}</span> },
-        { header: 'Grabador', accessor: 'device_name' },
-        { header: 'Nombre', accessor: 'nombre' },
-        { header: 'Ubicación', accessor: 'ubicacion', render: (r) => r.ubicacion || '—' },
-        {
-            header: 'Perfil',
-            accessor: 'stream_profile',
-            render: (r) => (
+    const renderCameraRow = (r) => (
+        <tr key={r.id} className="hover:bg-slate-50/70 transition-colors">
+            <td className="px-4 py-2.5">
+                <span className="font-mono text-xs font-bold text-slate-800">{String(r.channel).padStart(2, '0')}</span>
+            </td>
+            <td className="px-4 py-2.5 text-xs text-slate-700">{r.device_name}</td>
+            <td className="px-4 py-2.5 text-xs font-semibold text-slate-800">{r.nombre}</td>
+            <td className="px-4 py-2.5 text-xs text-slate-600">{r.ubicacion || '—'}</td>
+            <td className="px-4 py-2.5">
                 <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                     r.stream_profile === 'main' ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-600'
                 }`}>
                     {r.stream_profile === 'main' ? 'HD' : 'SD'}
                 </span>
-            )
-        },
-        {
-            header: 'Estado',
-            accessor: 'activa',
-            render: (r) => (
+            </td>
+            <td className="px-4 py-2.5">
+                {r.last_health_status === 'online' ? (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700">En línea</span>
+                ) : r.last_health_status === 'offline' ? (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700" title={r.last_health_error || 'Sin señal'}>
+                        Sin señal
+                    </span>
+                ) : (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-500">Sin verificar</span>
+                )}
+            </td>
+            <td className="px-4 py-2.5">
                 <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                     r.activa ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-500'
                 }`}>
                     {r.activa ? 'Activa' : 'Oculta'}
                 </span>
-            )
-        },
-        {
-            header: 'Acciones',
-            accessor: 'actions',
-            render: (r) => (
+            </td>
+            <td className="px-4 py-2.5">
                 <button
                     type="button"
                     onClick={() => onOpenEditCamera(r)}
@@ -172,9 +216,9 @@ const CctvConfigTab = ({
                 >
                     <Edit2 size={13} />
                 </button>
-            )
-        }
-    ];
+            </td>
+        </tr>
+    );
 
     return (
         <div className="space-y-5">
@@ -203,6 +247,14 @@ const CctvConfigTab = ({
                 <div className="w-full md:w-auto flex flex-col sm:flex-row items-stretch sm:items-center gap-2 flex-wrap">
                     <button
                         type="button"
+                        onClick={handleCheckHealth}
+                        disabled={checkingHealth || !agentStatus?.online}
+                        className="flex-1 sm:flex-initial justify-center min-h-[38px] sm:min-h-0 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                        <Activity size={14} className={checkingHealth ? 'animate-pulse' : ''} /> Verificar Salud
+                    </button>
+                    <button
+                        type="button"
                         onClick={onOpenAgentModal}
                         className="flex-1 sm:flex-initial justify-center min-h-[38px] sm:min-h-0 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-900 text-white inline-flex items-center gap-1.5"
                     >
@@ -223,7 +275,7 @@ const CctvConfigTab = ({
                 <h3 className="text-xs font-bold text-slate-600 uppercase tracking-wider">
                     Grabadores DVR / NVR ({devices.length})
                 </h3>
-                <Table columns={deviceColumns} data={devices} emptyMessage="No hay grabadores registrados en esta sucursal." />
+                <Table headers={deviceHeaders} data={devices} renderRow={renderDeviceRow} emptyMessage="No hay grabadores registrados en esta sucursal." />
             </div>
 
             {/* Tabla de Cámaras */}
@@ -243,7 +295,7 @@ const CctvConfigTab = ({
                         ))}
                     </select>
                 </div>
-                <Table columns={cameraColumns} data={filteredCameras} emptyMessage="Sin canales generados." />
+                <Table headers={cameraHeaders} data={filteredCameras} renderRow={renderCameraRow} emptyMessage="Sin canales generados." />
             </div>
         </div>
     );

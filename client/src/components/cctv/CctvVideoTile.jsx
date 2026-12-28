@@ -17,6 +17,8 @@ const CctvVideoTile = ({
     const playerRef = useRef(null);
     const [manualPlay, setManualPlay] = useState(null);
     const [profile, setProfile] = useState(camera.stream_profile || 'sub');
+    const [forceMode, setForceMode] = useState('auto');
+    const [activeStreamMode, setActiveStreamMode] = useState('mse');
     const [status, setStatus] = useState('idle');
     const [recording, setRecording] = useState(false);
     const [recSeconds, setRecSeconds] = useState(0);
@@ -86,10 +88,27 @@ const CctvVideoTile = ({
                         'bg-slate-600'
                     }`} />
                     <span className="text-[11px] font-bold text-slate-100 truncate">
-                        CH {camera.channel} · {camera.nombre}
+                        {camera.device_name ? `${camera.device_name} · ` : ''}CH {camera.channel} · {camera.nombre}
                     </span>
+                    {camera.last_health_status === 'offline' && status !== 'live' && (
+                        <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40 shrink-0">
+                            Sin señal
+                        </span>
+                    )}
                 </div>
                 <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                        type="button"
+                        onClick={() => setForceMode(m => m === 'auto' ? 'mjpeg' : 'auto')}
+                        className={`px-1.5 py-1 sm:py-0.5 rounded text-[9px] font-extrabold border transition-colors ${
+                            forceMode === 'mjpeg' || activeStreamMode === 'mjpeg'
+                                ? 'bg-amber-600 text-white border-amber-500'
+                                : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                        }`}
+                        title="Alternar modo video (Auto MSE / IMG compatible)"
+                    >
+                        {forceMode === 'mjpeg' || activeStreamMode === 'mjpeg' ? 'IMG' : 'AUTO'}
+                    </button>
                     <button
                         type="button"
                         onClick={() => setProfile(prev => prev === 'sub' ? 'main' : 'sub')}
@@ -165,14 +184,18 @@ const CctvVideoTile = ({
                     profile={profile}
                     playing={isPlaying}
                     startDelayMs={startDelayMs}
+                    forceMode={forceMode}
                     onStatusChange={setStatus}
+                    onStreamModeChange={setActiveStreamMode}
                     onRecordingChange={setRecording}
                 />
             </div>
 
             <div className="px-2.5 py-1 bg-slate-950/90 text-[10px] text-slate-400 flex items-center justify-between gap-2">
                 <span className="truncate">{camera.device_name}{camera.ubicacion ? ` · ${camera.ubicacion}` : ''}</span>
-                <span className="uppercase font-semibold shrink-0">{recording ? `REC ${formatRec(recSeconds)}` : (status === 'live' ? 'EN VIVO' : status)}</span>
+                <span className="uppercase font-semibold shrink-0">
+                    {recording ? `REC ${formatRec(recSeconds)}` : (status === 'live' ? `EN VIVO${activeStreamMode === 'mjpeg' ? ' · IMG' : ''}` : status)}
+                </span>
             </div>
         </div>
     );

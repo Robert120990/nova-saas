@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { verifyToken, checkPermission } = require('../middlewares/auth');
+const { verifyToken, checkPermission, checkRole } = require('../middlewares/auth');
 const tenantMiddleware = require('../middlewares/tenant');
 const idempotencyMiddleware = require('../middlewares/idempotency.middleware');
 const upload = require('../config/upload');
@@ -1575,27 +1575,37 @@ router.use('/restaurant', restaurantRoutes);
 // AI Agent Background Tasks
 router.use('/agent-tasks', agentTaskRoutes);
 
-// CCTV / Monitoreo de Cámaras (Tenant scoped + RBAC dedicado)
-const cctvViewPerms = ['view_cctv_cameras', 'manage_cctv_cameras'];
-router.get('/cctv/branches', checkPermission(cctvViewPerms), cctvController.listBranchesWithCctv);
-router.get('/cctv/devices', checkPermission(cctvViewPerms), cctvController.listDevices);
-router.get('/cctv/cameras', checkPermission(cctvViewPerms), cctvController.listCameras);
-router.post('/cctv/stream-token', checkPermission(cctvViewPerms), cctvController.createStreamToken);
-router.get('/cctv/cameras/:id/snapshot', checkPermission(cctvViewPerms), cctvController.captureSnapshot);
-router.get('/cctv/cameras/:id/recording-days', checkPermission(cctvViewPerms), cctvController.getRecordingDays);
-router.post('/cctv/cameras/:id/recordings', checkPermission(cctvViewPerms), cctvController.searchRecordings);
-router.post('/cctv/cameras/:id/download-clip', checkPermission(cctvViewPerms), cctvController.downloadClip);
-router.get('/cctv/agent/status', checkPermission(cctvViewPerms), cctvController.getAgentStatus);
+// CCTV / Monitoreo de Cámaras
+// Visualización: SuperAdmin, Admin o cualquier rol con permiso view_cctv_cameras asignado en Roles.
+// Configuración de grabadores/cámaras/agentes: EXCLUSIVA de SuperAdmin y Admin.
+const allowCctvView = (req, res, next) => {
+    if (req.user && (req.user.role === 'SuperAdmin' || req.user.role === 'Admin')) {
+        return next();
+    }
+    return checkPermission('view_cctv_cameras')(req, res, next);
+};
+const allowCctvAdmin = checkRole(['SuperAdmin', 'Admin']);
 
-router.post('/cctv/devices', checkPermission('manage_cctv_cameras'), cctvController.createDevice);
-router.put('/cctv/devices/:id', checkPermission('manage_cctv_cameras'), cctvController.updateDevice);
-router.delete('/cctv/devices/:id', checkPermission('manage_cctv_cameras'), cctvController.deleteDevice);
-router.post('/cctv/devices/:id/sync-channels', checkPermission('manage_cctv_cameras'), cctvController.syncDeviceChannels);
-router.post('/cctv/devices/:id/probe', checkPermission('manage_cctv_cameras'), cctvController.probeDevice);
-router.put('/cctv/cameras/:id', checkPermission('manage_cctv_cameras'), cctvController.updateCamera);
-router.delete('/cctv/cameras/:id', checkPermission('manage_cctv_cameras'), cctvController.deleteCamera);
-router.post('/cctv/agent/rotate-key', checkPermission('manage_cctv_cameras'), cctvController.rotateKey);
-router.get('/cctv/agent/package.zip', checkPermission('manage_cctv_cameras'), cctvController.downloadPackageZip);
+router.get('/cctv/branches', allowCctvView, cctvController.listBranchesWithCctv);
+router.get('/cctv/devices', allowCctvView, cctvController.listDevices);
+router.get('/cctv/cameras', allowCctvView, cctvController.listCameras);
+router.post('/cctv/stream-token', allowCctvView, cctvController.createStreamToken);
+router.get('/cctv/cameras/:id/snapshot', allowCctvView, cctvController.captureSnapshot);
+router.get('/cctv/cameras/:id/recording-days', allowCctvView, cctvController.getRecordingDays);
+router.post('/cctv/cameras/:id/recordings', allowCctvView, cctvController.searchRecordings);
+router.post('/cctv/cameras/:id/download-clip', allowCctvView, cctvController.downloadClip);
+router.get('/cctv/agent/status', allowCctvView, cctvController.getAgentStatus);
+router.post('/cctv/branches/:branchId/health-check', allowCctvView, cctvController.runBranchHealthCheck);
+
+router.post('/cctv/devices', allowCctvAdmin, cctvController.createDevice);
+router.put('/cctv/devices/:id', allowCctvAdmin, cctvController.updateDevice);
+router.delete('/cctv/devices/:id', allowCctvAdmin, cctvController.deleteDevice);
+router.post('/cctv/devices/:id/sync-channels', allowCctvAdmin, cctvController.syncDeviceChannels);
+router.post('/cctv/devices/:id/probe', allowCctvAdmin, cctvController.probeDevice);
+router.put('/cctv/cameras/:id', allowCctvAdmin, cctvController.updateCamera);
+router.delete('/cctv/cameras/:id', allowCctvAdmin, cctvController.deleteCamera);
+router.post('/cctv/agent/rotate-key', allowCctvAdmin, cctvController.rotateKey);
+router.get('/cctv/agent/package.zip', allowCctvAdmin, cctvController.downloadPackageZip);
 
 // Support Tickets System
 router.use('/tickets', ticketRoutes);

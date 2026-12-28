@@ -1,32 +1,75 @@
-import { useEffect, useRef, useState, useImperativeHandle, forwardRef } from 'react';
+import { useEffect, useRef, useState, useImperativeHandle, forwardRef, useCallback } from 'react';
 import axios from 'axios';
-import { Loader2, VideoOff, WifiOff } from 'lucide-react';
+import { Loader2, VideoOff, WifiOff, RefreshCw, Volume2, VolumeX, Radio } from 'lucide-react';
 import { formatDateTime } from '../../utils/dateUtils';
 import { triggerFileDownload } from '../../utils/cctvDownload';
+import CctvPlaybackControlsBar from './CctvPlaybackControlsBar';
 
-const CODEC_CANDIDATES = [
+const VIDEO_CODEC_CANDIDATES = [
+    'avc1.640033',
+    'avc1.640032',
+    'avc1.64002A',
     'avc1.640029',
+    'avc1.640028',
+    'avc1.64001F',
+    'avc1.4D002A',
     'avc1.4D0029',
+    'avc1.4D0028',
+    'avc1.4D001F',
+    'avc1.42E028',
+    'avc1.42E01F',
     'avc1.42E01E',
+    'avc1.42001F',
     'hvc1.1.6.L153.B0',
-    'mp4a.40.2'
+    'hvc1.1.6.L150.B0',
+    'hvc1.1.6.L120.B0'
 ];
+
+const AUDIO_CODEC_CANDIDATES = [
+    'mp4a.40.2',
+    'mp4a.40.5',
+    'opus',
+    'flac'
+];
+
 const MAX_RECORD_BYTES = 80 * 1024 * 1024;
+const CONNECT_TIMEOUT_MS = 15000;
 
 function getMediaSourceCtor() {
     if (typeof window === 'undefined') return null;
     return window.MediaSource || window.ManagedMediaSource || null;
 }
 
-function detectSupportedCodecs() {
+function detectSupportedCodecs(videoOnly = false) {
     const MediaSourceCtor = getMediaSourceCtor();
     if (!MediaSourceCtor) return '';
-    return CODEC_CANDIDATES.filter((c) => {
-        const mime = c.startsWith('mp4a')
+    const list = videoOnly
+        ? VIDEO_CODEC_CANDIDATES
+        : [...VIDEO_CODEC_CANDIDATES, ...AUDIO_CODEC_CANDIDATES];
+    return list.filter((c) => {
+        const isAudio = AUDIO_CODEC_CANDIDATES.includes(c);
+        const mime = isAudio
             ? `audio/mp4; codecs="${c}"`
             : `video/mp4; codecs="${c}"`;
         try { return MediaSourceCtor.isTypeSupported(mime); } catch { return false; }
     }).join(',');
+}
+
+function mimeHasAudio(mimeType) {
+    return /\b(mp4a|opus|flac|mp3|vorbis)\b/i.test(String(mimeType || ''));
+}
+
+function applyVideoPlaybackRate(video, rate) {
+    if (!video) return rate;
+    const numeric = Number(rate) || 1;
+    try {
+        video.playbackRate = numeric;
+        return video.playbackRate;
+    } catch {
+        const fallback = numeric > 4 ? 4 : 1;
+        try { video.playbackRate = fallback; } catch { /* ignore */ }
+        return fallback;
+    }
 }
 
 const CctvVideoPlayer = forwardRef(({
@@ -37,6 +80,7 @@ const CctvVideoPlayer = forwardRef(({
     playbackEnd = null,
     playing = true,
     startDelayMs = 0,
+    videoContainerClassName = '',
     onStatusChange,
     onRecordingChange
 }, ref) => {
@@ -53,8 +97,12 @@ const CctvVideoPlayer = forwardRef(({
     const recordingRef = useRef(false);
     const recordedChunksRef = useRef([]);
     const recordedBytesRef = useRef(0);
+    const hasPlayedFirstChunkRef = useRef(false);
+    const mseInitializedRef = useRef(false);
+    const appendErrorCountRef = useRef(0);
     const onStatusChangeRef = useRef(onStatusChange);
     const onRecordingChangeRef = useRef(onRecordingChange);
+    const playbackRateRef = useRef(1);
 
     onStatusChangeRef.current = onStatusChange;
     onRecordingChangeRef.current = onRecordingChange;
@@ -62,15 +110,24 @@ const CctvVideoPlayer = forwardRef(({
     const [status, setStatus] = useState('idle');
     const [errorMsg, setErrorMsg] = useState('');
     const [streamMode, setStreamMode] = useState('mse');
+    const [forceVideoOnly, setForceVideoOnly] = useState(false);
+    const [forceMjpeg, setForceMjpeg] = useState(false);
+    const [audioTranscode, setAudioTranscode] = useState(false);
+    const [audioTranscodeAvailable, setAudioTranscodeAvailable] = useState(false);
+    const [hasAudio, setHasAudio] = useState(false);
+    const [muted, setMuted] = useState(true);
+    const [volume, setVolume] = useState(1);
+    const [playbackRate, setPlaybackRate] = useState(1);
+    const [retryKey, setRetryKey] = useState(0);
 
-    const updateStatus = (next, msg = '') => {
+    const updateStatus = useCallback((next, msg = '') => {
         statusRef.current = next;
         setStatus(next);
         setErrorMsg(msg);
         if (onStatusChangeRef.current) onStatusChangeRef.current(next, msg);
-    };
+    }, []);
 
-    const resetRecording = () => {
+    const resetRecording = useCallback(() => {
         const wasRecording = recordingRef.current;
         recordingRef.current = false;
         recordedChunksRef.current = [];
@@ -78,11 +135,14 @@ const CctvVideoPlayer = forwardRef(({
         if (wasRecording && onRecordingChangeRef.current) {
             onRecordingChangeRef.current(false);
         }
-    };
+    }, []);
 
-    const cleanup = () => {
+    const cleanup = useCallback(() => {
         resetRecording();
         initSegmentRef.current = null;
+        hasPlayedFirstChunkRef.current = false;
+        mseInitializedRef.current = false;
+        appendErrorCountRef.current = 0;
         if (wsRef.current) {
             try {
                 if (wsRef.current.readyState === WebSocket.OPEN) {
@@ -117,7 +177,56 @@ const CctvVideoPlayer = forwardRef(({
                 videoRef.current.load();
             } catch { /* ignore */ }
         }
-    };
+    }, [resetRecording]);
+
+    // Reiniciar fallbacks al cambiar cámara o modo
+    useEffect(() => {
+        setForceVideoOnly(false);
+        setForceMjpeg(false);
+        setAudioTranscode(false);
+        setHasAudio(false);
+    }, [camera?.id, mode, playbackStart, playbackEnd]);
+
+    // Aplicar volumen / silencio al elemento <video>
+    useEffect(() => {
+        const video = videoRef.current;
+        if (!video) return;
+        video.muted = muted;
+        video.volume = volume;
+    }, [muted, volume]);
+
+    // Mantener playbackRate sincronizado incluso después de buffering
+    useEffect(() => {
+        playbackRateRef.current = playbackRate;
+        const video = videoRef.current;
+        if (!video || mode !== 'playback') return;
+        applyVideoPlaybackRate(video, playbackRate);
+    }, [playbackRate, mode]);
+
+    const handleChangePlaybackRate = useCallback((rate) => {
+        const video = videoRef.current;
+        const applied = applyVideoPlaybackRate(video, rate);
+        playbackRateRef.current = applied;
+        setPlaybackRate(applied);
+    }, []);
+
+    const handleToggleMute = useCallback(() => {
+        setMuted((prev) => {
+            const next = !prev;
+            if (!next && videoRef.current) {
+                videoRef.current.muted = false;
+                videoRef.current.volume = volume;
+                videoRef.current.play().catch(() => {});
+            }
+            return next;
+        });
+    }, [volume]);
+
+    const handleRetry = useCallback(() => {
+        setForceMjpeg(false);
+        setForceVideoOnly(false);
+        setRetryKey((k) => k + 1);
+    }, []);
 
     useImperativeHandle(ref, () => ({
         captureSnapshot() {
@@ -167,7 +276,9 @@ const CctvVideoPlayer = forwardRef(({
             const url = URL.createObjectURL(blob);
             triggerFileDownload(url, `CCTV_${label}_${Date.now()}.mp4`, 30000);
             return true;
-        }
+        },
+        setPlaybackRate: handleChangePlaybackRate,
+        setMuted: (val) => setMuted(Boolean(val))
     }));
 
     useEffect(() => {
@@ -179,12 +290,21 @@ const CctvVideoPlayer = forwardRef(({
 
         let cancelled = false;
         let delayTimer = null;
+        let connectTimer = null;
         const MediaSourceCtor = getMediaSourceCtor();
-        const codecs = detectSupportedCodecs();
-        const useMse = Boolean(MediaSourceCtor && codecs);
+        const codecs = detectSupportedCodecs(forceVideoOnly);
+        const useMse = !forceMjpeg && Boolean(MediaSourceCtor && codecs);
         const chosenMode = useMse ? 'mse' : 'mjpeg';
         setStreamMode(chosenMode);
+        setHasAudio(false);
         updateStatus('connecting');
+
+        const clearConnectTimer = () => {
+            if (connectTimer) {
+                clearTimeout(connectTimer);
+                connectTimer = null;
+            }
+        };
 
         const flushQueue = () => {
             const sb = sourceBufferRef.current;
@@ -203,13 +323,21 @@ const CctvVideoPlayer = forwardRef(({
                         if (end - video.currentTime > 2.5) {
                             video.currentTime = end - 0.4;
                         }
-                    } else if (end - start > 240 && video.currentTime - start > 120) {
-                        sb.remove(start, video.currentTime - 120);
+                    } else if (end - start > 360 && video.currentTime - start > 180) {
+                        sb.remove(start, video.currentTime - 180);
                         return;
                     }
                 }
                 const nextChunk = queueRef.current.shift();
                 sb.appendBuffer(nextChunk);
+                appendErrorCountRef.current = 0;
+                if (video && !hasPlayedFirstChunkRef.current) {
+                    hasPlayedFirstChunkRef.current = true;
+                    if (mode === 'playback') {
+                        applyVideoPlaybackRate(video, playbackRateRef.current);
+                    }
+                    video.play().catch(() => {});
+                }
             } catch (err) {
                 if (err?.name === 'QuotaExceededError' && video && video.buffered.length > 0) {
                     try {
@@ -219,14 +347,22 @@ const CctvVideoPlayer = forwardRef(({
                     } catch { /* ignore */ }
                     return;
                 }
+                appendErrorCountRef.current += 1;
+                if (appendErrorCountRef.current >= 3 && !forceVideoOnly) {
+                    setForceVideoOnly(true);
+                    return;
+                }
                 queueRef.current = [];
             }
         };
 
         const initMseBuffer = (mimeType) => {
+            if (mseInitializedRef.current) return;
             const video = videoRef.current;
             const Ctor = getMediaSourceCtor();
             if (!video || !Ctor) return;
+            mseInitializedRef.current = true;
+
             const isManaged = typeof window !== 'undefined' && Ctor === window.ManagedMediaSource;
             if (isManaged) {
                 video.disableRemotePlayback = true;
@@ -238,17 +374,38 @@ const CctvVideoPlayer = forwardRef(({
 
             ms.addEventListener('sourceopen', () => {
                 if (cancelled) return;
+                if (!Ctor.isTypeSupported(mimeType)) {
+                    if (!forceVideoOnly && mimeHasAudio(mimeType)) {
+                        setForceVideoOnly(true);
+                        return;
+                    }
+                    if (mode === 'live' && !forceMjpeg) {
+                        setForceMjpeg(true);
+                        return;
+                    }
+                    updateStatus('error', `Códec no compatible con este navegador: ${mimeType}`);
+                    return;
+                }
                 try {
-                    const safeMime = Ctor.isTypeSupported(mimeType)
-                        ? mimeType
-                        : 'video/mp4; codecs="avc1.42E01E"';
-                    const sb = ms.addSourceBuffer(safeMime);
+                    const sb = ms.addSourceBuffer(mimeType);
                     sb.mode = 'segments';
                     sourceBufferRef.current = sb;
                     sb.addEventListener('updateend', flushQueue);
+                    sb.addEventListener('error', () => {
+                        if (!cancelled && !forceVideoOnly && mimeHasAudio(mimeType)) {
+                            setForceVideoOnly(true);
+                        }
+                    });
                     flushQueue();
+                    if (mode === 'playback') {
+                        applyVideoPlaybackRate(video, playbackRateRef.current);
+                    }
                     video.play().catch(() => {});
                 } catch (err) {
+                    if (!forceVideoOnly && mimeHasAudio(mimeType)) {
+                        setForceVideoOnly(true);
+                        return;
+                    }
                     updateStatus('error', `Códec no soportado: ${err.message}`);
                 }
             }, { once: true });
@@ -256,6 +413,22 @@ const CctvVideoPlayer = forwardRef(({
 
         const connect = async () => {
             if (cancelled) return;
+            connectTimer = setTimeout(() => {
+                if (cancelled || statusRef.current === 'live') return;
+                if (chosenMode === 'mse' && mode === 'live' && !forceMjpeg) {
+                    setForceMjpeg(true);
+                    return;
+                }
+                updateStatus(
+                    'error',
+                    'Tiempo agotado esperando señal de video. Verifique que el conector local y go2rtc estén activos.'
+                );
+                if (wsRef.current) {
+                    try { wsRef.current.close(); } catch { /* ignore */ }
+                    wsRef.current = null;
+                }
+            }, CONNECT_TIMEOUT_MS);
+
             try {
                 const { data } = await axios.post('/api/cctv/stream-token', {
                     camera_id: camera.id,
@@ -266,6 +439,7 @@ const CctvVideoPlayer = forwardRef(({
                 });
                 if (cancelled) return;
                 if (!data.agentOnline) {
+                    clearConnectTimer();
                     updateStatus('offline', 'Conector local de esta sucursal fuera de línea');
                     return;
                 }
@@ -277,7 +451,13 @@ const CctvVideoPlayer = forwardRef(({
                 wsRef.current = ws;
 
                 ws.onopen = () => {
-                    ws.send(JSON.stringify({ type: 'init', mode: chosenMode, codecs }));
+                    ws.send(JSON.stringify({
+                        type: 'init',
+                        mode: chosenMode,
+                        codecs,
+                        videoOnly: forceVideoOnly,
+                        audioTranscode
+                    }));
                 };
 
                 ws.onmessage = (event) => {
@@ -286,13 +466,23 @@ const CctvVideoPlayer = forwardRef(({
                         try {
                             const msg = JSON.parse(event.data);
                             if (msg.type === 'STREAM_CODEC') {
+                                clearConnectTimer();
+                                const detectedAudio = typeof msg.hasAudio === 'boolean'
+                                    ? msg.hasAudio
+                                    : mimeHasAudio(msg.mimeType);
+                                setHasAudio(detectedAudio);
+                                if (typeof msg.audioTranscodeAvailable === 'boolean') {
+                                    setAudioTranscodeAvailable(msg.audioTranscodeAvailable);
+                                }
                                 if (chosenMode === 'mse' && msg.mimeType && msg.mimeType !== 'image/jpeg') {
                                     initMseBuffer(msg.mimeType);
                                 }
                                 updateStatus('live');
                             } else if (msg.type === 'STREAM_ERROR') {
+                                clearConnectTimer();
                                 updateStatus('error', msg.error || 'Error en transmisión');
                             } else if (msg.type === 'STREAM_ENDED') {
+                                clearConnectTimer();
                                 resetRecording();
                                 updateStatus('idle', 'Transmisión finalizada');
                             }
@@ -306,6 +496,7 @@ const CctvVideoPlayer = forwardRef(({
                     const payload = bytes.subarray(1);
 
                     if (frameType === 0x02) {
+                        clearConnectTimer();
                         const blob = new Blob([payload], { type: 'image/jpeg' });
                         const nextUrl = URL.createObjectURL(blob);
                         if (imgRef.current) imgRef.current.src = nextUrl;
@@ -313,6 +504,7 @@ const CctvVideoPlayer = forwardRef(({
                         mjpegUrlRef.current = nextUrl;
                         if (statusRef.current !== 'live') updateStatus('live');
                     } else if (frameType === 0x01) {
+                        clearConnectTimer();
                         const copy = payload.slice();
                         if (!initSegmentRef.current) {
                             initSegmentRef.current = copy;
@@ -321,7 +513,7 @@ const CctvVideoPlayer = forwardRef(({
                             recordedBytesRef.current += copy.byteLength;
                         }
                         queueRef.current.push(copy);
-                        if (queueRef.current.length > 60) {
+                        if (mode === 'live' && queueRef.current.length > 60) {
                             const dropCount = queueRef.current.length - 20;
                             queueRef.current.splice(0, dropCount);
                         }
@@ -331,14 +523,17 @@ const CctvVideoPlayer = forwardRef(({
                 };
 
                 ws.onerror = () => {
+                    clearConnectTimer();
                     if (!cancelled) updateStatus('error', 'Error de conexión de video');
                 };
                 ws.onclose = (evt) => {
+                    clearConnectTimer();
                     if (!cancelled && evt.code !== 1000 && statusRef.current !== 'error' && statusRef.current !== 'offline') {
                         updateStatus('error', 'Conexión cerrada por el servidor');
                     }
                 };
             } catch (err) {
+                clearConnectTimer();
                 if (!cancelled) {
                     updateStatus('error', err.response?.data?.message || 'No se pudo iniciar la cámara');
                 }
@@ -368,51 +563,135 @@ const CctvVideoPlayer = forwardRef(({
 
         return () => {
             cancelled = true;
+            clearConnectTimer();
             document.removeEventListener('visibilitychange', handleVisibilityChange);
             if (delayTimer) clearTimeout(delayTimer);
             cleanup();
         };
-    }, [camera?.id, mode, profile, playbackStart, playbackEnd, playing, startDelayMs]);
+    }, [camera?.id, mode, profile, playbackStart, playbackEnd, playing, startDelayMs, forceVideoOnly, forceMjpeg, audioTranscode, retryKey, cleanup, resetRecording, updateStatus]);
+
+    const handleVideoReady = () => {
+        if (mode === 'playback' && videoRef.current) {
+            applyVideoPlaybackRate(videoRef.current, playbackRateRef.current);
+        }
+    };
 
     return (
-        <div className="relative w-full h-full bg-slate-950 flex items-center justify-center overflow-hidden">
-            {streamMode === 'mjpeg' ? (
-                <img
-                    ref={imgRef}
-                    alt={camera?.nombre || 'Cámara'}
-                    className={`w-full h-full object-contain ${status === 'live' ? 'opacity-100' : 'opacity-0'}`}
-                />
-            ) : (
-                <video
-                    ref={videoRef}
-                    autoPlay
-                    muted
-                    playsInline
-                    controls={mode === 'playback'}
-                    className={`w-full h-full object-contain ${status === 'live' ? 'opacity-100' : 'opacity-0'}`}
-                />
-            )}
+        <div className={`w-full flex flex-col bg-slate-950 ${videoContainerClassName ? '' : 'h-full'}`}>
+            <div className={`relative bg-slate-950 flex items-center justify-center overflow-hidden ${videoContainerClassName || 'flex-1 min-h-0 w-full'}`}>
+                {streamMode === 'mjpeg' ? (
+                    <img
+                        ref={imgRef}
+                        alt={camera?.nombre || 'Cámara'}
+                        className={`w-full h-full object-contain ${status === 'live' ? 'opacity-100' : 'opacity-0'}`}
+                    />
+                ) : (
+                    <video
+                        ref={videoRef}
+                        autoPlay
+                        muted={muted}
+                        playsInline
+                        controls={mode === 'playback'}
+                        onLoadedMetadata={handleVideoReady}
+                        onCanPlay={handleVideoReady}
+                        onPlay={handleVideoReady}
+                        className={`w-full h-full object-contain ${status === 'live' ? 'opacity-100' : 'opacity-0'}`}
+                    />
+                )}
 
-            {status === 'connecting' && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-slate-300 bg-slate-950/80">
-                    <Loader2 className="animate-spin text-indigo-400" size={24} />
-                    <span className="text-[11px] font-medium">Conectando {mode === 'playback' ? 'grabación...' : 'en vivo...'}</span>
-                </div>
-            )}
+                {/* Control compacto de audio flotante en modo vivo */}
+                {mode === 'live' && streamMode === 'mse' && status === 'live' && (
+                    <div className="absolute bottom-1.5 left-1.5 z-10 flex items-center gap-1">
+                        <button
+                            type="button"
+                            onClick={handleToggleMute}
+                            className={`px-1.5 py-1 rounded-md text-[10px] font-bold inline-flex items-center gap-1 backdrop-blur-xs border transition-colors ${
+                                !muted && hasAudio
+                                    ? 'bg-emerald-600/85 text-white border-emerald-400/60'
+                                    : hasAudio
+                                        ? 'bg-slate-900/75 text-slate-100 border-slate-600/70 hover:bg-slate-800/90'
+                                        : 'bg-slate-900/65 text-slate-400 border-slate-700/60'
+                            }`}
+                            title={hasAudio ? (muted ? 'Activar audio' : 'Silenciar audio') : 'Sin audio compatible'}
+                        >
+                            {muted || !hasAudio ? <VolumeX size={11} /> : <Volume2 size={11} />}
+                            {hasAudio && <span>{muted ? 'Silencio' : 'Audio'}</span>}
+                        </button>
+                        {!hasAudio && audioTranscodeAvailable && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setForceVideoOnly(false);
+                                    setAudioTranscode((v) => !v);
+                                }}
+                                className={`px-1.5 py-1 rounded-md text-[10px] font-bold inline-flex items-center gap-1 backdrop-blur-xs border transition-colors ${
+                                    audioTranscode
+                                        ? 'bg-indigo-600/90 text-white border-indigo-400/60'
+                                        : 'bg-slate-900/75 text-indigo-300 border-slate-600/70 hover:bg-slate-800'
+                                }`}
+                                title="Transcodificar audio G.711 (PCMA/PCMU) a AAC con ffmpeg"
+                            >
+                                <Radio size={10} />
+                                <span>G.711</span>
+                            </button>
+                        )}
+                    </div>
+                )}
 
-            {status === 'idle' && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-slate-500">
-                    <VideoOff size={22} />
-                    <span className="text-[11px] font-medium">Detenido (0 KB/s)</span>
-                </div>
-            )}
+                {status === 'connecting' && (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-slate-300 bg-slate-950/80">
+                        <Loader2 className="animate-spin text-indigo-400" size={24} />
+                        <span className="text-[11px] font-medium">
+                            Conectando {mode === 'playback' ? 'grabación...' : (forceMjpeg ? 'vista alternativa...' : 'en vivo...')}
+                        </span>
+                    </div>
+                )}
 
-            {(status === 'error' || status === 'offline') && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 p-3 text-center bg-slate-950/90">
-                    <WifiOff size={22} className={status === 'offline' ? 'text-amber-400' : 'text-rose-400'} />
-                    <span className="text-[11px] font-semibold text-slate-200 leading-snug">
-                        {errorMsg || 'Sin señal de video'}
-                    </span>
+                {status === 'idle' && (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-slate-500">
+                        <VideoOff size={22} />
+                        <span className="text-[11px] font-medium">Detenido (0 KB/s)</span>
+                    </div>
+                )}
+
+                {(status === 'error' || status === 'offline') && (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-3 text-center bg-slate-950/90">
+                        <WifiOff size={22} className={status === 'offline' ? 'text-amber-400' : 'text-rose-400'} />
+                        <span className="text-[11px] font-semibold text-slate-200 leading-snug max-w-xs">
+                            {errorMsg || 'Sin señal de video'}
+                        </span>
+                        <button
+                            type="button"
+                            onClick={handleRetry}
+                            className="px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
+                        >
+                            <RefreshCw size={11} />
+                            <span>Reintentar</span>
+                        </button>
+                    </div>
+                )}
+            </div>
+
+            {mode === 'playback' && (
+                <div className="shrink-0">
+                    <CctvPlaybackControlsBar
+                        mode={mode}
+                        status={status}
+                        streamMode={streamMode}
+                        playbackRate={playbackRate}
+                        onChangePlaybackRate={handleChangePlaybackRate}
+                        muted={muted}
+                        onToggleMute={handleToggleMute}
+                        hasAudio={hasAudio}
+                        audioTranscodeAvailable={audioTranscodeAvailable}
+                        audioTranscode={audioTranscode}
+                        onToggleAudioTranscode={() => {
+                            setForceVideoOnly(false);
+                            setAudioTranscode((v) => !v);
+                        }}
+                        volume={volume}
+                        onChangeVolume={setVolume}
+                    />
                 </div>
             )}
         </div>

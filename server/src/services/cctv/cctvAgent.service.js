@@ -9,11 +9,28 @@ const SESSION_ID_BYTES = 36;
 const FRAME_TYPE_MSE = 0x01;
 const FRAME_TYPE_CLIP = 0x03;
 const MAX_VIEWER_STREAM_MS = 30 * 60 * 1000;
-const MAX_SESSIONS_PER_BRANCH = 32;
-const MAX_SESSIONS_PER_USER = 16;
+const MAX_SESSIONS_PER_BRANCH = 64;
+const MAX_SESSIONS_PER_USER = 32;
 const MAX_VIEWER_BUFFERED_BYTES = 2 * 1024 * 1024;
 const MAX_CLIP_BYTES = 60 * 1024 * 1024;
 const CLIP_TIMEOUT_MS = 120 * 1000;
+
+let healthCallbacks = { onStreamFailure: null, onStreamOnline: null };
+
+function setHealthCallbacks(cbs = {}) {
+    healthCallbacks = {
+        onStreamFailure: typeof cbs.onStreamFailure === 'function' ? cbs.onStreamFailure : null,
+        onStreamOnline: typeof cbs.onStreamOnline === 'function' ? cbs.onStreamOnline : null
+    };
+}
+
+function getConnectedBranchKeys() {
+    const keys = [];
+    for (const [k, entry] of connectedAgents.entries()) {
+        if (entry?.ws?.readyState === WebSocket.OPEN) keys.push(k);
+    }
+    return keys;
+}
 
 const connectedAgents = new Map();
 const pendingRpcs = new Map();
@@ -279,7 +296,16 @@ agentWss.on('connection', (ws, req) => {
             const msg = JSON.parse(data.toString('utf8'));
             if (msg.type === 'PING' || msg.type === 'PONG') {
                 record.lastPing = Date.now();
-                if (msg.go2rtcVersion) record.go2rtcVersion = msg.go2rtcVersion;
+                const incomingGo2rtc = msg.go2rtcVersion ? String(msg.go2rtcVersion).trim() : '';
+                if (incomingGo2rtc && incomingGo2rtc !== record.go2rtcVersion) {
+                    record.go2rtcVersion = incomingGo2rtc;
+                    pool.query(
+                        `UPDATE cctv_agents
+                         SET last_seen_at = NOW(), go2rtc_version = ?
+                         WHERE company_id = ? AND branch_id = ?`,
+                        [incomingGo2rtc, companyId, branchId]
+                    ).catch(() => {});
+                }
                 if (msg.type === 'PING') ws.send(JSON.stringify({ type: 'PONG' }));
                 return;
             }
@@ -304,6 +330,19 @@ agentWss.on('connection', (ws, req) => {
                 const session = activeSessions.get(msg.sessionId);
                 if (session && session.agentKey === key && session.viewerWs.readyState === WebSocket.OPEN) {
                     session.viewerWs.send(JSON.stringify(msg));
+                }
+                if (session && session.agentKey === key) {
+                    if (msg.type === 'STREAM_CODEC' && healthCallbacks.onStreamOnline) {
+                        healthCallbacks.onStreamOnline({ companyId: session.companyId, branchId: session.branchId, cameraId: session.cameraId });
+                    }
+                    if (msg.type === 'STREAM_ERROR' && healthCallbacks.onStreamFailure) {
+                        healthCallbacks.onStreamFailure({
+                            companyId: session.companyId,
+                            branchId: session.branchId,
+                            cameraId: session.cameraId,
+                            error: msg.error || 'Error de stream en cámara'
+                        });
+                    }
                 }
                 if (msg.type === 'STREAM_ERROR' || msg.type === 'STREAM_ENDED') {
                     stopSession(msg.sessionId, false);
@@ -354,7 +393,7 @@ viewerWss.on('connection', async (viewerWs, req) => {
         return viewerWs.close(1013, 'Límite de sucursal alcanzado');
     }
     if (userId > 0 && userCount >= MAX_SESSIONS_PER_USER) {
-        viewerWs.send(JSON.stringify({ type: 'STREAM_ERROR', error: 'Límite máximo de 16 cámaras simultáneas por usuario.' }));
+        viewerWs.send(JSON.stringify({ type: 'STREAM_ERROR', error: 'Límite máximo de 32 cámaras simultáneas por usuario.' }));
         return viewerWs.close(1013, 'Límite de usuario alcanzado');
     }
 
@@ -372,7 +411,7 @@ viewerWss.on('connection', async (viewerWs, req) => {
     });
 
     let streamStarted = false;
-    const startStreamWithCodecs = async (modeOverride, codecs) => {
+    const startStreamWithCodecs = async (modeOverride, codecs, opts = {}) => {
         if (streamStarted) return;
         streamStarted = true;
         const agent = connectedAgents.get(key);
@@ -383,7 +422,7 @@ viewerWss.on('connection', async (viewerWs, req) => {
         try {
             const [rows] = await pool.query(
                 `SELECT c.channel, c.activa, c.rtsp_path_main, c.rtsp_path_sub,
-                        d.marca, d.ip, d.puerto_rtsp, d.usuario, d.password_enc, d.status
+                        d.marca, d.ip, d.puerto_rtsp, d.puerto_http, d.usuario, d.password_enc, d.status
                  FROM cctv_cameras c
                  JOIN cctv_devices d ON d.id = c.device_id
                  WHERE c.id = ? AND c.company_id = ? AND c.branch_id = ? LIMIT 1`,
@@ -394,9 +433,10 @@ viewerWss.on('connection', async (viewerWs, req) => {
                 return viewerWs.close(1011, 'No disponible');
             }
             const r = rows[0];
+            const plainPassword = decryptDevicePassword(r.password_enc);
             const rtspUrl = buildStreamUrl({
                 marca: r.marca, ip: r.ip, puerto_rtsp: r.puerto_rtsp, usuario: r.usuario,
-                password: decryptDevicePassword(r.password_enc),
+                password: plainPassword,
                 channel: r.channel, profile: ctx.profile || 'sub', mode: ctx.mode || 'live',
                 playbackStart: ctx.playbackStart || null, playbackEnd: ctx.playbackEnd || null,
                 rtsp_path_main: r.rtsp_path_main, rtsp_path_sub: r.rtsp_path_sub
@@ -406,7 +446,16 @@ viewerWss.on('connection', async (viewerWs, req) => {
                 sessionId,
                 rtspUrl,
                 mode: modeOverride === 'mjpeg' ? 'mjpeg' : 'mse',
-                codecs: codecs || undefined
+                codecs: codecs || undefined,
+                videoOnly: Boolean(opts.videoOnly),
+                audioTranscode: Boolean(opts.audioTranscode),
+                marca: r.marca,
+                ip: r.ip,
+                httpPort: r.puerto_http || 80,
+                user: r.usuario,
+                password: plainPassword,
+                channel: r.channel,
+                profile: ctx.profile || 'sub'
             }));
         } catch (err) {
             viewerWs.send(JSON.stringify({ type: 'STREAM_ERROR', error: err.message }));
@@ -418,8 +467,12 @@ viewerWss.on('connection', async (viewerWs, req) => {
     viewerWs.on('message', (raw) => {
         try {
             const msg = JSON.parse(raw.toString('utf8'));
-            if (msg.type === 'init') startStreamWithCodecs(msg.mode, msg.codecs);
-            else if (msg.type === 'stop') { stopSession(sessionId, true); viewerWs.close(1000, 'Detenido por usuario'); }
+            if (msg.type === 'init') {
+                startStreamWithCodecs(msg.mode, msg.codecs, {
+                    videoOnly: msg.videoOnly,
+                    audioTranscode: msg.audioTranscode
+                });
+            } else if (msg.type === 'stop') { stopSession(sessionId, true); viewerWs.close(1000, 'Detenido por usuario'); }
         } catch { /* ignore */ }
     });
     viewerWs.on('close', () => stopSession(sessionId, true));
@@ -484,10 +537,12 @@ module.exports = {
     rotateAgentKey,
     getLiveAgentInfo,
     getBranchAgentStatus,
+    getConnectedBranchKeys,
+    setHealthCallbacks,
     sendRpcToBranch,
     streamClipFromBranch,
     parseBinaryFrame,
     handleAgentUpgrade,
     handleViewerUpgrade,
-    _internal: { connectedAgents, activeSessions, activeClipStreams, stopSession, branchKey }
+    _internal: { connectedAgents, activeSessions, activeClipStreams, stopSession, branchKey, MAX_SESSIONS_PER_USER, MAX_SESSIONS_PER_BRANCH }
 };

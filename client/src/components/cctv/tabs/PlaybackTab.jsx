@@ -282,8 +282,9 @@ const PlaybackTab = ({
                             )}
                         </div>
                     </div>
-                    <div className="aspect-video w-full">
+                    <div className="w-full">
                         <CctvVideoPlayer ref={playerRef} camera={selectedCamera} mode="playback" profile="main"
+                            videoContainerClassName="aspect-video w-full"
                             playbackStart={activeRange?.start || null} playbackEnd={activeRange?.end || null}
                             playing={playing && isTabActive} onRecordingChange={setRecording} />
                     </div>
