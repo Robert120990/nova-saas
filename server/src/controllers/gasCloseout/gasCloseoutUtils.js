@@ -27,21 +27,21 @@ const CLOSEOUT_SECTIONS = {
 const SECTION_BUSINESS_FIELDS = {
     gastos: ['rubro', 'fecha', 'documento', 'tipo', 'provider_id', 'proveedor', 'valor', 'despachador_id', 'comentario'],
     remesas: ['documento', 'descripcion', 'despachador_id', 'tipo_operacion', 'monto'],
-    cupones: ['distribuidora_id', 'cupon', 'valor', 'cantidad', 'monto', 'despachador_id'],
-    descuentos: ['descripcion', 'monto', 'despachador_id'],
-    adelantos: ['monto', 'comentario', 'despachador_id'],
+    cupones: ['distribuidora_id', 'distribuidora_nombre', 'cupon', 'producto_codigo', 'producto_descripcion', 'monto', 'despachador_id'],
+    descuentos: ['documento', 'cliente_id', 'cliente_nombre', 'producto_codigo', 'producto_descripcion', 'cantidad', 'valor', 'total', 'despachador_id'],
+    adelantos: ['empleado', 'monto', 'despachador_id'],
     tarjetas: ['num_tarjeta', 'num_autorizacion', 'pos_type_id', 'despachador_id', 'tipo_operacion', 'monto'],
     cheques: ['numero_cheque', 'banco', 'despachador_id', 'tipo_operacion', 'monto'],
     creditos: ['documento', 'tipo_documento', 'cliente_id', 'cliente_nombre', 'producto_codigo', 'producto_descripcion', 'despachador_id', 'cantidad', 'precio', 'monto', 'placa', 'kilometraje'],
-    vales: ['cliente_id', 'cliente_nombre', 'documento', 'monto', 'despachador_id'],
-    anticipos: ['cliente_id', 'despachador_id', 'monto', 'comentario'],
-    trupput: ['cliente_id', 'despachador_id', 'galones', 'monto', 'comentario'],
-    lubricantes: ['producto_id', 'lectura_anterior', 'recarga', 'lectura_final', 'ventas'],
+    vales: ['cliente_id', 'cliente_nombre', 'documento', 'tipo_documento', 'producto_codigo', 'producto_descripcion', 'cantidad', 'precio', 'monto', 'placa', 'kilometraje', 'despachador_id'],
+    anticipos: ['cliente_id', 'cliente_nombre', 'documento', 'tipo_documento', 'producto_codigo', 'producto_descripcion', 'cantidad', 'precio', 'monto', 'placa', 'kilometraje', 'despachador_id'],
+    trupput: ['cliente_id', 'cliente_nombre', 'documento', 'producto_codigo', 'producto_descripcion', 'galones', 'precio', 'monto', 'placa', 'kilometraje', 'despachador_id'],
+    lubricantes: ['producto_id', 'lectura_inicial', 'recarga', 'lectura_final', 'ventas', 'precio', 'total'],
     despachadores: ['despachador_id'],
     nozzles: ['despachador_id', 'nozzle_id']
 };
 
-const NUMERIC_FIELDS = ['valor', 'monto', 'cantidad', 'precio', 'lectura_anterior', 'recarga', 'lectura_final', 'ventas', 'galones'];
+const NUMERIC_FIELDS = ['valor', 'monto', 'total', 'cantidad', 'precio', 'lectura_inicial', 'lectura_anterior', 'recarga', 'lectura_final', 'ventas', 'galones'];
 
 function formatItemLabel(section, row) {
     if (!row) return '';
@@ -97,15 +97,18 @@ function formatItemLabel(section, row) {
             ].filter(Boolean).join(' ');
         }
         if (section === 'descuentos') {
+            const descTotal = row.total != null ? row.total : row.monto;
             return [
-                row.descripcion || 'Descuento',
-                row.monto != null ? `$${parseFloat(row.monto).toFixed(2)}` : null
+                row.cliente_nombre ? `Cliente: ${row.cliente_nombre}` : (row.descripcion || 'Descuento'),
+                row.documento ? `(Doc #${row.documento})` : null,
+                descTotal != null ? `$${parseFloat(descTotal).toFixed(2)}` : null
             ].filter(Boolean).join(' ');
         }
         if (section === 'adelantos') {
             return [
-                row.despachador_descripcion ? `Despachador: ${row.despachador_descripcion}` : (row.despachador_id ? `Despachador #${row.despachador_id}` : 'Adelanto'),
-                row.monto != null ? `$${parseFloat(row.monto).toFixed(2)}` : null
+                row.empleado ? `Empleado: ${row.empleado}` : (row.despachador_descripcion ? `Despachador: ${row.despachador_descripcion}` : (row.despachador_id ? `Despachador #${row.despachador_id}` : 'Adelanto')),
+                row.monto != null ? `$${parseFloat(row.monto).toFixed(2)}` : null,
+                row.empleado && row.despachador_descripcion ? `(Desp: ${row.despachador_descripcion})` : null
             ].filter(Boolean).join(' ');
         }
         if (section === 'vales') {
@@ -131,7 +134,8 @@ function formatItemLabel(section, row) {
         if (section === 'lubricantes') {
             return [
                 row.producto_descripcion || row.producto_codigo || 'Lubricante',
-                row.ventas != null ? `Ventas: $${parseFloat(row.ventas).toFixed(2)}` : null
+                row.ventas != null ? `Cant: ${parseFloat(row.ventas)}` : null,
+                row.total != null ? `Total: $${parseFloat(row.total).toFixed(2)}` : null
             ].filter(Boolean).join(' ');
         }
         if (section === 'tanques') {
@@ -173,10 +177,14 @@ function getNaturalKey(section, row) {
         return row.cupon ? `${String(row.cupon).trim()}_${row.distribuidora_id || ''}` : null;
     }
     if (section === 'descuentos') {
-        return row.descripcion ? String(row.descripcion).trim().toLowerCase() : null;
+        const doc = row.documento ? String(row.documento).trim() : '';
+        const cli = row.cliente_id || '';
+        const prod = row.producto_codigo ? String(row.producto_codigo).trim() : '';
+        return (doc || cli || prod) ? `desc_${doc}_${cli}_${prod}` : (row.descripcion ? String(row.descripcion).trim().toLowerCase() : null);
     }
     if (section === 'adelantos') {
-        return row.despachador_id ? `adelanto_${row.despachador_id}_${row.monto}` : null;
+        const emp = row.empleado ? String(row.empleado).trim().toLowerCase() : '';
+        return (emp || row.despachador_id) ? `adelanto_${emp}_${row.despachador_id || ''}` : null;
     }
     if (section === 'vales') {
         return row.documento ? `${String(row.documento).trim()}_${row.cliente_id || ''}` : null;

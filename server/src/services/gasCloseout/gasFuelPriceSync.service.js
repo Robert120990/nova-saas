@@ -99,7 +99,7 @@ async function previewCloseoutFuelPrices({ closeoutId, companyId, fallbackBranch
  * Applies the latest active branch fuel prices to all nozzle readings of an open/reopened closeout
  * and recalculates diferencia and monto for each reading.
  */
-async function applyCloseoutFuelPrices({ closeoutId, companyId, fallbackBranchId = null }) {
+async function applyCloseoutFuelPrices({ closeoutId, companyId, fallbackBranchId = null, auditReq = null }) {
     const preview = await previewCloseoutFuelPrices({ closeoutId, companyId, fallbackBranchId });
 
     if (preview.closeout.estado === 'cerrado') {
@@ -131,6 +131,23 @@ async function applyCloseoutFuelPrices({ closeoutId, companyId, fallbackBranchId
             diferencia,
             monto: nuevoMonto
         });
+    }
+
+    if (auditReq && preview.closeout.estado === 'reabierto' && preview.changedCount > 0) {
+        try {
+            const { logCloseoutChange } = require('../../controllers/gasCloseout/gasCloseoutUtils');
+            const cambios = preview.summaryByProduct.filter((p) => p.changed);
+            await logCloseoutChange(
+                auditReq,
+                closeoutId,
+                'precios',
+                'update',
+                `Precios de combustible sincronizados (${preview.changedCount} pistola(s))`,
+                { cambios }
+            );
+        } catch (err) {
+            console.error('Error registrando cambio de precios en bitácora:', err.message);
+        }
     }
 
     return {

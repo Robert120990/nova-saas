@@ -27,6 +27,10 @@ const {
     restoreAdvanceByFIFO,
     restoreTrupputByFIFO
 } = require('./gasCloseoutUtils');
+const {
+    computeCloseoutCuadreSnapshot,
+    handleReclosedCloseoutAudit
+} = require('../../services/gasCloseoutRecloseAudit.service');
 
 
 // --- CICLO DE VIDA DEL CIERRE & LECTURAS DE MANGUERAS Y TANQUES ---
@@ -993,6 +997,7 @@ exports.batchUpdateTankReadings = async (req, res) => {
         }
 
         const reabiertoTanksToRecalc = [];
+        const reabiertoTankChanges = [];
 
         for (const r of readings) {
             const readingId = r.id;
@@ -1003,15 +1008,20 @@ exports.batchUpdateTankReadings = async (req, res) => {
             );
             if (current.length === 0) continue;
 
+            const oldAnterior = parseFloat(current[0].lectura_anterior);
+            const oldActual = parseFloat(current[0].lectura_actual);
+            const oldRecarga = parseFloat(current[0].recarga);
+            const oldDiferencia = parseFloat(current[0].diferencia);
+
             const lectura_anterior = (r.lectura_anterior !== undefined && !isNaN(parseFloat(r.lectura_anterior)))
                 ? parseFloat(r.lectura_anterior)
-                : parseFloat(current[0].lectura_anterior);
+                : oldAnterior;
             const finalLectura = (r.lectura_actual !== undefined && !isNaN(parseFloat(r.lectura_actual)))
                 ? parseFloat(r.lectura_actual)
-                : parseFloat(current[0].lectura_actual);
+                : oldActual;
             const finalRecarga = (r.recarga !== undefined && !isNaN(parseFloat(r.recarga)))
                 ? parseFloat(r.recarga)
-                : parseFloat(current[0].recarga);
+                : oldRecarga;
             const diferencia = Math.round((lectura_anterior + finalRecarga - finalLectura) * 100000) / 100000;
 
             await connection.query(`
@@ -1022,6 +1032,26 @@ exports.batchUpdateTankReadings = async (req, res) => {
 
             if (closeout.estado === 'reabierto') {
                 reabiertoTanksToRecalc.push({ tank_id: current[0].tank_id, finalLectura });
+                const changes = [];
+                if (Math.abs(oldActual - finalLectura) > 0.0001) {
+                    changes.push({ field: 'lectura_actual', old: oldActual, new: finalLectura });
+                }
+                if (Math.abs(oldRecarga - finalRecarga) > 0.0001) {
+                    changes.push({ field: 'recarga', old: oldRecarga, new: finalRecarga });
+                }
+                if (Math.abs(oldAnterior - lectura_anterior) > 0.0001) {
+                    changes.push({ field: 'lectura_anterior', old: oldAnterior, new: lectura_anterior });
+                }
+                if (Math.abs(oldDiferencia - diferencia) > 0.0001) {
+                    changes.push({ field: 'diferencia', old: oldDiferencia, new: diferencia });
+                }
+                if (changes.length > 0) {
+                    reabiertoTankChanges.push({
+                        codigo_tanque: current[0].codigo_tanque,
+                        identifier: `Tanque ${current[0].codigo_tanque}`,
+                        changes
+                    });
+                }
             }
         }
 
@@ -1038,6 +1068,16 @@ exports.batchUpdateTankReadings = async (req, res) => {
         connection = null;
 
         if (closeout.estado === 'reabierto') {
+            if (reabiertoTankChanges.length > 0) {
+                await logCloseoutChange(
+                    req,
+                    closeout.id,
+                    'tanques',
+                    'update',
+                    `Tanques corregidos en turno reabierto: ${reabiertoTankChanges.length}`,
+                    { modified: reabiertoTankChanges }
+                );
+            }
             for (const item of reabiertoTanksToRecalc) {
                 await recalcularTanquesPosteriores(req, closeout, { tank_id: item.tank_id }, item.finalLectura);
             }
@@ -1358,7 +1398,16 @@ exports.closeCloseout = async (req, res) => {
         await applyCloseoutLubricantsInventory(pool, req.company_id, id);
 
         if (closeouts[0].estado === 'reabierto') {
-            await logCloseoutChange(req, id, 'reclose', 'reclose', 'Cierre recerrado', {});
+            try {
+                await handleReclosedCloseoutAudit({
+                    req,
+                    closeout: closeouts[0],
+                    closeoutId: Number(id)
+                });
+            } catch (auditErr) {
+                console.error('Error handleReclosedCloseoutAudit:', auditErr);
+                await logCloseoutChange(req, id, 'reclose', 'reclose', 'Cierre recerrado', {});
+            }
         }
 
         const [brRows] = await pool.query('SELECT nombre FROM branches WHERE id = ?', [closeouts[0].branch_id]);
@@ -1397,6 +1446,13 @@ exports.reopenCloseout = async (req, res) => {
             return res.status(404).json({ message: 'Cierre no encontrado' });
         }
 
+        let snapshotBefore = null;
+        try {
+            snapshotBefore = await computeCloseoutCuadreSnapshot(id, req.company_id, closeouts[0].branch_id);
+        } catch (snapErr) {
+            console.error('Error capturando snapshot previo en reopenCloseout:', snapErr.message);
+        }
+
         await pool.query(
             `UPDATE gas_station_closeouts SET estado = 'reabierto' WHERE id = ?`,
             [id]
@@ -1405,7 +1461,11 @@ exports.reopenCloseout = async (req, res) => {
         // Revert inventory deduction for lubricants when shift is reopened
         await revertCloseoutLubricantsInventory(pool, req.company_id, id);
 
-        await logCloseoutChange(req, id, 'reopen', 'reopen', 'Cierre reabierto', {});
+        await logCloseoutChange(req, id, 'reopen', 'reopen', 'Cierre reabierto', {
+            reopen_source: 'manual',
+            reopened_by: req.user?.nombre || req.user?.name || req.user?.username || 'Usuario',
+            snapshot_before: snapshotBefore
+        });
 
         const [brRows] = await pool.query('SELECT nombre FROM branches WHERE id = ?', [closeouts[0].branch_id]);
         const branchName = brRows[0]?.nombre || '';
@@ -1528,7 +1588,8 @@ exports.syncCloseoutFuelPrices = async (req, res) => {
         const { changedCount, updatedReadings } = await applyCloseoutFuelPrices({
             closeoutId: req.params.id,
             companyId: req.company_id,
-            fallbackBranchId: req.user?.branch_id || null
+            fallbackBranchId: req.user?.branch_id || null,
+            auditReq: req
         });
 
         res.json({

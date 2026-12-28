@@ -4,6 +4,7 @@ const notificationService = require('./notification.service');
 const { broadcastToCompany, sendToUser } = require('./websocket.service');
 const { revertCloseoutLubricantsInventory } = require('./gasCloseoutInventory.service');
 const { logCloseoutChange } = require('../controllers/gasCloseout/gasCloseoutUtils');
+const { computeCloseoutCuadreSnapshot, describeDiferencia } = require('./gasCloseoutRecloseAudit.service');
 
 function escapeMd(str) {
     if (!str) return '';
@@ -141,6 +142,14 @@ async function sendReopenTelegramNotification({ requestId, closeout, companyId, 
         chats = activeChats;
     }
 
+    let cuadreLine = '';
+    try {
+        const currentSnap = await computeCloseoutCuadreSnapshot(closeout.id, companyId, effectiveBranchId);
+        cuadreLine = `💰 *Cuadre actual:* ${escapeMd(describeDiferencia(currentSnap.diferencia))}\n`;
+    } catch (snapErr) {
+        console.error('[ReopenRequest] Error calculando cuadre actual para alerta Telegram:', snapErr.message);
+    }
+
     const telegramText =
         `🔓 *SOLICITUD DE REAPERTURA DE TURNO*\n\n` +
         `El usuario *${escapeMd(userName)}* solicita la apertura del cierre de lectura:\n\n` +
@@ -149,6 +158,7 @@ async function sendReopenTelegramNotification({ requestId, closeout, companyId, 
         `📋 *Turno:* #${escapeMd(closeout.numero_turno)}\n` +
         `📅 *Fecha:* ${escapeMd(fechaText)}\n` +
         `👤 *Responsable:* ${escapeMd(closeout.seller_name || 'No especificado')}\n` +
+        cuadreLine +
         `💬 *Motivo:* ${escapeMd(reason || 'Sin motivo especificado')}\n\n` +
         `¿Apruebas la reapertura de este turno?`;
 
@@ -304,6 +314,14 @@ async function approveReopenRequest({ requestId, resolvedBy = 'Administrador', c
     }
     const closeout = closeouts[0];
 
+    // Capturar snapshot financiero previo a cualquier modificación tras la reapertura
+    let snapshotBefore = null;
+    try {
+        snapshotBefore = await computeCloseoutCuadreSnapshot(req.closeout_id, req.company_id, closeout.branch_id);
+    } catch (snapErr) {
+        console.error('[ReopenRequest] Error capturando snapshot previo de cuadre:', snapErr.message);
+    }
+
     // Cambiar estado a reabierto
     await pool.query(
         `UPDATE gas_station_closeouts SET estado = 'reabierto' WHERE id = ?`,
@@ -335,7 +353,15 @@ async function approveReopenRequest({ requestId, resolvedBy = 'Administrador', c
             'reopen',
             'reopen',
             `Cierre reabierto vía Telegram por ${resolvedBy}`,
-            {}
+            {
+                reopen_source: 'telegram',
+                reopen_request_id: requestId,
+                requested_by_name: req.requested_by_name || '',
+                resolved_by: resolvedBy,
+                resolved_chat_id: chatId || null,
+                reason: req.reason || '',
+                snapshot_before: snapshotBefore
+            }
         );
     } catch {}
 
