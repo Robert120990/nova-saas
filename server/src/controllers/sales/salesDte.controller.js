@@ -23,6 +23,7 @@ const {
     resolveActividadOficial
 } = require('./salesUtils');
 const { formatDeliveryDteJson } = require('../../utils/dteDeliveryHelper');
+const { normalizeSalePayments } = require('../../utils/salesPayments.util');
 const dteRegenerateFiscal = require('../../services/sales/dteRegenerateFiscal.service');
 const { buildDteResultSummary } = require('../../services/sales/dteResultSummary.helper');
 const { loadSaleRegenerateContext, regenerateRejectedSaleInPlace } = require('../../services/sales/dteRegenerateInPlace.service');
@@ -659,13 +660,14 @@ const regenerateDTE = async (req, res) => {
                 }
             }
 
-            // 3. Insertar pagos
-            for (const p of payments) {
+            // 3. Insertar pagos normalizados al total de la venta
+            const normalizedRegenPayments = normalizeSalePayments(payments, sale.total_pagar);
+            for (const p of normalizedRegenPayments) {
                 await connection.query('INSERT INTO sales_payments SET ?', [{
                     sale_id: newSaleId,
-                    metodo_pago: p.metodo_pago || '01',
+                    metodo_pago: p.metodo_pago,
                     monto: p.monto,
-                    referencia: p.referencia || null
+                    referencia: p.referencia
                 }]);
             }
 

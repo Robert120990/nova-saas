@@ -28,6 +28,7 @@ const { validateCcfAdjustmentEligibility } = require('../../utils/ccfAdjustmentP
 const { resolveFeIdLimit, formatFeIdLimit } = require('../../utils/dteFeLimit');
 const { calculateIvaRetention } = require('../../utils/fiscalTaxHelper');
 const { validateSaleItems } = require('../../utils/saleItemValidator');
+const { normalizeSalePayments } = require('../../utils/salesPayments.util');
 const { buildHeaderSyncFieldsFromDteResumen } = require('../../services/sales/dteHeaderSync.service');
 const {
     autoLinkSaleAfterCreate,
@@ -810,14 +811,15 @@ const createSale = async (req, res) => {
             }
         }
 
-        // 3. Procesar Pagos
-        if (payments && payments.length > 0) {
-            for (const pay of payments) {
+        // 3. Procesar Pagos (recortando excedente/vuelto en efectivo para guardar el cobro neto)
+        const normalizedPayments = normalizeSalePayments(payments, header.total_pagar);
+        if (normalizedPayments.length > 0) {
+            for (const pay of normalizedPayments) {
                 await connection.query('INSERT INTO sales_payments SET ?', [{
                     sale_id: saleId,
-                    metodo_pago: pay.codigo || pay.metodo_pago || '01',
+                    metodo_pago: pay.metodo_pago,
                     monto: pay.monto,
-                    referencia: pay.referencia || null
+                    referencia: pay.referencia
                 }]);
             }
         }
@@ -915,6 +917,7 @@ const createSale = async (req, res) => {
 
             const dtePayload = {
                 ...req.body,
+                payments: normalizedPayments,
                 customer: {
                     ...(req.body.customer || {}),
                     ...(customerData ? {

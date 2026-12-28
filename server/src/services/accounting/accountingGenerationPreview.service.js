@@ -42,26 +42,37 @@ async function buildVentasPreview(companyId, date, detailCredit, settings) {
     );
 
     const [payments] = await pool.query(
-        `SELECT sp.metodo_pago, SUM(sp.monto) AS monto
-         FROM sales_payments sp
-         JOIN sales_headers h ON h.id = sp.sale_id
-         LEFT JOIN dtes d_c ON (h.codigo_generacion IS NOT NULL AND h.codigo_generacion != '' AND d_c.codigo_generacion = h.codigo_generacion AND d_c.company_id = h.company_id)
-         LEFT JOIN dtes d_v ON (h.codigo_generacion IS NULL OR h.codigo_generacion = '') AND d_v.venta_id = h.id AND d_v.company_id = h.company_id
-         JOIN companies comp ON comp.id = h.company_id
-         WHERE h.company_id = ? AND DATE(h.fecha_emision) = ?
-           AND UPPER(COALESCE(h.estado, '')) NOT IN ('ANULADO', 'ANULADA', 'INVALIDADO', 'RECHAZADO') AND h.tipo_documento NOT IN ('04', '05', '07')
-           AND h.condicion_operacion = 1
-           AND (comp.ambiente = '1' OR (COALESCE(d_c.ambiente, d_v.ambiente, '01') != '00' AND UPPER(COALESCE(h.observaciones, '')) NOT LIKE '%PRUEBA%'))
-         GROUP BY sp.metodo_pago`,
+        `SELECT
+             COALESCE(SUM(per_sale.cash_net), 0) AS caja_total,
+             COALESCE(SUM(per_sale.non_cash_net), 0) AS bancos_total
+         FROM (
+             SELECT
+                 h.id,
+                 LEAST(
+                     COALESCE(SUM(CASE WHEN COALESCE(sp.metodo_pago, '01') != '01' THEN sp.monto ELSE 0 END), 0),
+                     GREATEST(0, COALESCE(h.total_pagar, 0))
+                 ) AS non_cash_net,
+                 LEAST(
+                     COALESCE(SUM(CASE WHEN COALESCE(sp.metodo_pago, '01') = '01' THEN sp.monto ELSE 0 END), 0),
+                     GREATEST(0, COALESCE(h.total_pagar, 0) - COALESCE(SUM(CASE WHEN COALESCE(sp.metodo_pago, '01') != '01' THEN sp.monto ELSE 0 END), 0))
+                 ) AS cash_net
+             FROM sales_payments sp
+             JOIN sales_headers h ON h.id = sp.sale_id
+             LEFT JOIN dtes d_c ON (h.codigo_generacion IS NOT NULL AND h.codigo_generacion != '' AND d_c.codigo_generacion = h.codigo_generacion AND d_c.company_id = h.company_id)
+             LEFT JOIN dtes d_v ON (h.codigo_generacion IS NULL OR h.codigo_generacion = '') AND d_v.venta_id = h.id AND d_v.company_id = h.company_id
+             JOIN companies comp ON comp.id = h.company_id
+             WHERE h.company_id = ? AND DATE(h.fecha_emision) = ?
+               AND UPPER(COALESCE(h.estado, '')) NOT IN ('ANULADO', 'ANULADA', 'INVALIDADO', 'RECHAZADO') AND h.tipo_documento NOT IN ('04', '05', '07')
+               AND h.condicion_operacion = 1
+               AND (comp.ambiente = '1' OR (COALESCE(d_c.ambiente, d_v.ambiente, '01') != '00' AND UPPER(COALESCE(h.observaciones, '')) NOT LIKE '%PRUEBA%'))
+             GROUP BY h.id, h.total_pagar
+         ) per_sale`,
         [companyId, date]
     );
 
     const lines = [];
-    let cajaTotal = 0; let bancosTotal = 0;
-    payments.forEach(p => {
-        if (String(p.metodo_pago) === '01') cajaTotal += parseFloat(p.monto) || 0;
-        else bancosTotal += parseFloat(p.monto) || 0;
-    });
+    const cajaTotal = parseFloat(payments[0]?.caja_total) || 0;
+    const bancosTotal = parseFloat(payments[0]?.bancos_total) || 0;
     buildLine(lines, settings.CUENTA_CAJA, 'Cobros en efectivo del día', cajaTotal, 'debit');
     buildLine(lines, settings.CUENTA_BANCOS, 'Cobros tarjeta/transferencia del día', bancosTotal, 'debit');
 

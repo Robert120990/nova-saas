@@ -43,6 +43,7 @@ import { useDirtyTracker } from '../hooks/useDirtyTracker';
 import { validateDocumentNumber, isValidDocumentNumber, formatNRC } from '../utils/svfeValidators';
 import { unwrapList } from '../utils/apiUtils';
 import { resolveFeIdLimit, formatFeIdLimit } from '../utils/dteFeLimit';
+import { getCashBalanceDue, normalizeTerminalPayments } from '../utils/salesPaymentUtils';
 import { isCompanyGranContribuyente, isCustomerGranContribuyente } from '../utils/fiscalTaxHelper';
 
 import ItemDiscountDialog from '../components/pos/ItemDiscountDialog';
@@ -2000,21 +2001,6 @@ const SalesTerminal = () => {
         }
     };
 
-    // Sync entregado to cash payment
-    useEffect(() => {
-        if (activeView !== 'pago') return;
-        const amount = parseFloat(entregado) || 0;
-        if (amount <= 0) return;
-        setPayments(prev => {
-            const idx = prev.findIndex(p => p.metodo_pago === '01');
-            if (idx < 0) return prev;
-            if (Math.abs(parseFloat(prev[idx].monto) - amount) < 0.001) return prev;
-            const next = [...prev];
-            next[idx] = { ...next[idx], monto: amount.toFixed(2) };
-            return next;
-        });
-    }, [entregado, activeView]);
-
     // Mutation
     const processSale = useMutation({
         mutationFn: async (input) => {
@@ -2025,9 +2011,10 @@ const SalesTerminal = () => {
             })).data;
         },
         onSuccess: (data) => {
-            const deliveredNum = parseFloat(entregado || 0);
-            const totalNum = Number(totals?.total || 0);
-            const vueltoNum = deliveredNum > totalNum ? (deliveredNum - totalNum) : 0;
+            const hasCashPayment = payments.some(p => p.metodo_pago === '01');
+            const deliveredNum = hasCashPayment ? (parseFloat(entregado || 0) || 0) : 0;
+            const cashDueNum = hasCashPayment ? getCashBalanceDue(payments, totals?.total || 0) : 0;
+            const vueltoNum = hasCashPayment && deliveredNum > cashDueNum ? (deliveredNum - cashDueNum) : 0;
 
             const completedSale = {
                 ...data,
@@ -2528,11 +2515,7 @@ const SalesTerminal = () => {
                     egg_shell_sale: item.egg_shell_sale || null
                 };
             }),
-            payments: (tipoDte === '05' || tipoDte === '07') ? [] : payments.map(p => ({
-                codigo: p.metodo_pago,
-                monto: parseFloat(p.monto),
-                referencia: p.referencia || p.num_cheque || p.last_digits || null
-            })),
+            payments: (tipoDte === '05' || tipoDte === '07') ? [] : normalizeTerminalPayments(payments, totals.total),
             linkedDocuments: (tipoDte === '01' || tipoDte === '03' || tipoDte === '04' || tipoDte === '05' || tipoDte === '07')
                 ? filterCompatibleLinkedDocs(linkedDocs, tipoDte)
                 : []
@@ -2765,6 +2748,23 @@ const SalesTerminal = () => {
             totalIVAretenido
         };
     }, [cart, generalDiscount, currentCompany, selectedCustomerData, tipoDte, taxSettings, linkedDocs, referencingSale, customerExemptOverride, applyRetencion, applyPercepcion]);
+
+    // Sync entregado to cash payment (topado al saldo pendiente para que el vuelto nunca se guarde como cobro)
+    useEffect(() => {
+        if (activeView !== 'pago') return;
+        const amount = parseFloat(entregado) || 0;
+        if (amount <= 0) return;
+        setPayments(prev => {
+            const idx = prev.findIndex(p => p.metodo_pago === '01');
+            if (idx < 0) return prev;
+            const cashDue = getCashBalanceDue(prev, totals.total);
+            const applied = Math.min(amount, cashDue);
+            if (Math.abs(parseFloat(prev[idx].monto || 0) - applied) < 0.001) return prev;
+            const next = [...prev];
+            next[idx] = { ...next[idx], monto: applied.toFixed(2) };
+            return next;
+        });
+    }, [entregado, activeView, totals.total]);
 
     // Auto-activar retención/percepción al cumplir requisitos (respetando overrides manuales) y desactivar si pierde elegibilidad.
     // Al cambiar de cliente o tipo de DTE, restablece los overrides manuales ANTES de reevaluar para evitar sobrescribir la auto-activación.
@@ -4713,7 +4713,7 @@ const SalesTerminal = () => {
                                     </div>
                                     {/* Quick Amount Buttons */}
                                     <div className="flex flex-wrap gap-1">
-                                        <button onClick={() => setEntregado(totals.total.toFixed(2))}
+                                        <button onClick={() => setEntregado(getCashBalanceDue(payments, totals.total).toFixed(2))}
                                             className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 rounded-lg text-[9px] font-black uppercase tracking-wider transition-all">
                                             Exacto
                                         </button>
@@ -4733,7 +4733,9 @@ const SalesTerminal = () => {
                                     </div>
                                     {/* Vuelto */}
                                     {(() => {
-                                        const v = Math.max(0, parseFloat(entregado || 0) - totals.total);
+                                        const hasCash = payments.some(p => p.metodo_pago === '01');
+                                        const cashDue = hasCash ? getCashBalanceDue(payments, totals.total) : 0;
+                                        const v = hasCash ? Math.max(0, parseFloat(entregado || 0) - cashDue) : 0;
                                         return v > 0.01 ? (
                                             <div className="flex justify-between items-center pt-1.5 border-t border-slate-100">
                                                 <span className="text-[10px] font-black uppercase text-slate-400 tracking-widest">Vuelto</span>
@@ -4868,19 +4870,30 @@ const SalesTerminal = () => {
                                         const monto = parseFloat(currentPayment.monto);
                                         if (isNaN(monto) || monto <= 0) return toast.error('Monto inválido');
                                         
-                                        // Validar que no supere el total (excepto efectivo que genera vuelto)
-                                        const alreadyPaid = payments.reduce((acc, p) => acc + parseFloat(p.monto), 0);
+                                        // Validar que no supere el total (en efectivo se topa al saldo y el excedente queda como vuelto en Entregado)
+                                        const alreadyPaid = payments.reduce((acc, p) => acc + parseFloat(p.monto || 0), 0);
+                                        const remainingBefore = Math.max(0, Math.round((totals.total - alreadyPaid) * 100) / 100);
+                                        if (remainingBefore <= 0.009) {
+                                            return toast.info('El total de la venta ya fue cubierto');
+                                        }
                                         if (currentPayment.metodo_pago !== '01' && alreadyPaid + monto > totals.total + 0.01) {
                                             return toast.error('El monto total de los pagos no puede superar el total de la venta');
                                         }
 
+                                        const appliedMonto = currentPayment.metodo_pago === '01'
+                                            ? Math.min(monto, remainingBefore)
+                                            : monto;
+                                        if (currentPayment.metodo_pago === '01') {
+                                            setEntregado(monto.toFixed(2));
+                                        }
+
                                         const method = paymentMethods.find(m => m.code === currentPayment.metodo_pago) || { description: 'Pago' };
-                                        setPayments([...payments, { ...currentPayment, monto: monto.toFixed(2), methodName: method.description }]);
+                                        setPayments([...payments, { ...currentPayment, monto: appliedMonto.toFixed(2), methodName: method.description }]);
                                         
                                         // Auto-sugerir restante
-                                        const newTotalPaid = alreadyPaid + monto;
+                                        const newTotalPaid = alreadyPaid + appliedMonto;
                                         const remaining = Math.max(0, totals.total - newTotalPaid);
-                                        setCurrentPayment({ metodo_pago: '01', monto: remaining > 0 ? remaining.toFixed(2) : '', referencia: '', num_cheque: '', last_digits: '' });
+                                        setCurrentPayment({ metodo_pago: '01', monto: remaining > 0.009 ? remaining.toFixed(2) : '', referencia: '', num_cheque: '', last_digits: '' });
                                         toast.success('Abono registrado');
                                     }}
                                     className="w-full py-2.5 bg-slate-900 text-white rounded-2xl font-black uppercase text-[10px] tracking-widest hover:bg-black active:scale-95 transition-all shadow-md"

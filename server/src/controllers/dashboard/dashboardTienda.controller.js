@@ -64,19 +64,37 @@ const getTiendaStats = async (req, res) => {
 
                     const shiftIds = openShifts.map((s) => s.id);
                     const [salesAgg] = await pool.query(`
-                        SELECT 
-                            h.shift_id,
-                            SUM(h.total_pagar) as total_sales,
-                            COALESCE(SUM(CASE WHEN COALESCE(sp.metodo_pago, '01') = '01' THEN COALESCE(sp.monto, h.total_pagar) ELSE 0 END), 0) as cash_sales,
-                            COALESCE(SUM(CASE WHEN sp.metodo_pago != '01' THEN sp.monto ELSE 0 END), 0) as card_sales
-                        FROM sales_headers h
-                        LEFT JOIN sales_payments sp ON sp.sale_id = h.id
-                        LEFT JOIN dtes d_v ON d_v.venta_id = h.id AND d_v.company_id = h.company_id AND d_v.status = 'INVALIDADO'
-                        WHERE h.company_id = ?
-                          AND h.shift_id IN (?)
-                          AND h.estado NOT IN ('anulado', 'ANULADO')
-                          AND d_v.id IS NULL
-                        GROUP BY h.shift_id
+                        SELECT
+                            per_sale.shift_id,
+                            COALESCE(SUM(per_sale.total_pagar), 0) AS total_sales,
+                            COALESCE(SUM(per_sale.cash_net), 0) AS cash_sales,
+                            COALESCE(SUM(per_sale.card_net), 0) AS card_sales
+                        FROM (
+                            SELECT
+                                h.shift_id,
+                                h.id,
+                                COALESCE(h.total_pagar, 0) AS total_pagar,
+                                LEAST(
+                                    COALESCE(SUM(CASE WHEN sp.id IS NOT NULL AND COALESCE(sp.metodo_pago, '01') != '01' THEN sp.monto ELSE 0 END), 0),
+                                    GREATEST(0, COALESCE(h.total_pagar, 0))
+                                ) AS card_net,
+                                CASE
+                                    WHEN COUNT(sp.id) = 0 THEN GREATEST(0, COALESCE(h.total_pagar, 0))
+                                    ELSE LEAST(
+                                        COALESCE(SUM(CASE WHEN COALESCE(sp.metodo_pago, '01') = '01' THEN sp.monto ELSE 0 END), 0),
+                                        GREATEST(0, COALESCE(h.total_pagar, 0) - COALESCE(SUM(CASE WHEN sp.id IS NOT NULL AND COALESCE(sp.metodo_pago, '01') != '01' THEN sp.monto ELSE 0 END), 0))
+                                    )
+                                END AS cash_net
+                            FROM sales_headers h
+                            LEFT JOIN sales_payments sp ON sp.sale_id = h.id
+                            LEFT JOIN dtes d_v ON d_v.venta_id = h.id AND d_v.company_id = h.company_id AND d_v.status = 'INVALIDADO'
+                            WHERE h.company_id = ?
+                              AND h.shift_id IN (?)
+                              AND UPPER(COALESCE(h.estado, '')) NOT IN ('ANULADO', 'ANULADA', 'INVALIDADO')
+                              AND d_v.id IS NULL
+                            GROUP BY h.shift_id, h.id, h.total_pagar
+                        ) per_sale
+                        GROUP BY per_sale.shift_id
                     `, [companyId, shiftIds]);
 
                     const salesByShift = new Map();
