@@ -320,8 +320,13 @@ const CctvVideoPlayer = forwardRef(({
                             sb.remove(start, video.currentTime - 10);
                             return;
                         }
-                        if (end - video.currentTime > 2.5) {
-                            video.currentTime = end - 0.4;
+                        if (video.currentTime < start) {
+                            video.currentTime = Math.max(start, end - 0.3);
+                        } else if (end - video.currentTime > 2.5) {
+                            video.currentTime = Math.max(start, end - 0.4);
+                        }
+                        if (video.paused) {
+                            video.play().catch(() => {});
                         }
                     } else if (end - start > 360 && video.currentTime - start > 180) {
                         sb.remove(start, video.currentTime - 180);
@@ -480,6 +485,14 @@ const CctvVideoPlayer = forwardRef(({
                                 updateStatus('live');
                             } else if (msg.type === 'STREAM_ERROR') {
                                 clearConnectTimer();
+                                if (
+                                    mode === 'live' &&
+                                    !forceMjpeg &&
+                                    (msg.fallbackMjpeg || /forcibly closed|wsarecv|connection reset|cerró la conexión RTSP/i.test(msg.error || ''))
+                                ) {
+                                    setForceMjpeg(true);
+                                    return;
+                                }
                                 updateStatus('error', msg.error || 'Error en transmisión');
                             } else if (msg.type === 'STREAM_ENDED') {
                                 clearConnectTimer();

@@ -254,7 +254,7 @@ const LiveGridTab = ({
                                 globalPlaying={globalPlaying}
                                 isTabActive={isTabActive}
                                 playSignal={playSignal}
-                                startDelayMs={globalPlaying ? idx * 150 : 0}
+                                startDelayMs={globalPlaying ? idx * (visibleCameras.length > 6 ? 250 : 150) : 0}
                                 onExpand={onExpandCamera}
                                 onGoPlayback={onGoPlayback}
                             />

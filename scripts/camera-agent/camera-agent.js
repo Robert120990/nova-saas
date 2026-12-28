@@ -17,7 +17,7 @@ const crypto = require('crypto');
 const zlib = require('zlib');
 const { spawn, spawnSync } = require('child_process');
 
-const AGENT_VERSION = '1.2.1';
+const AGENT_VERSION = '1.2.2';
 const DEFAULT_MSE_CODECS = 'avc1.640033,avc1.640032,avc1.64002A,avc1.640029,avc1.640028,avc1.64001F,avc1.4D002A,avc1.4D0029,avc1.4D0028,avc1.4D001F,avc1.42E028,avc1.42E01F,avc1.42E01E,avc1.42001F,hvc1.1.6.L153.B0,hvc1.1.6.L150.B0,hvc1.1.6.L120.B0,mp4a.40.2,mp4a.40.5,opus,flac';
 const MSE_HANDSHAKE_TIMEOUT_MS = 15000;
 const AUDIO_CODEC_REGEX = /^(mp4a|opus|flac|mp3|vorbis|ec-3|ac-3)/i;
@@ -183,6 +183,7 @@ function stopStream(sessionId) {
     activeStreams.delete(sessionId);
     if (entry.pollTimer) clearInterval(entry.pollTimer);
     if (entry.handshakeTimer) clearTimeout(entry.handshakeTimer);
+    if (entry.retryTimer) clearTimeout(entry.retryTimer);
     if (entry.localWs) {
         try { entry.localWs.close(); } catch { /* ignore */ }
     }
@@ -230,12 +231,21 @@ function fetchLocalBuffer(urlStr, timeoutMs = 10000) {
     });
 }
 
+function appendBackchannelZero(rtspUrl) {
+    const raw = String(rtspUrl || '').trim();
+    if (!/^rtsp:\/\//i.test(raw)) return raw;
+    if (/#backchannel=/i.test(raw)) return raw;
+    return `${raw}#backchannel=0`;
+}
+
 function sanitizeRtspError(raw) {
     const clean = String(raw || '').replace(/rtsp:\/\/[^@\s]+@/gi, 'rtsp://***@').replace(/dvrip:\/\/[^@\s]+@/gi, 'dvrip://***@');
     if (/401|unauthorized|auth/i.test(clean)) return 'Credenciales incorrectas del grabador DVR (HTTP/RTSP 401)';
     if (/timeout|timed out|deadline/i.test(clean)) return 'El grabador DVR no respondió (tiempo agotado)';
     if (/404|not found|stream not found/i.test(clean)) return 'Canal o ruta RTSP no encontrada en el DVR (404)';
-    if (/EOF|connection reset|refused/i.test(clean)) return 'Canal sin señal o conexión rechazada por el DVR';
+    if (/forcibly closed|wsarecv|broken pipe|connection reset|refused|EOF/i.test(clean)) {
+        return 'El grabador DVR cerró la conexión RTSP (límite de sesiones simultáneas, canal sin señal o backchannel no soportado).';
+    }
     return clean.slice(0, 220) || 'Error en stream go2rtc';
 }
 
@@ -245,9 +255,10 @@ function startStreamMse(sessionId, rtspUrl, codecs, opts = {}) {
     const requestedCodecs = useVideoOnly
         ? filterVideoOnlyCodecs(codecs)
         : (codecs || DEFAULT_MSE_CODECS);
+    const safeRtspUrl = appendBackchannelZero(rtspUrl);
     const effectiveSrc = useAudioTranscode && /^rtsp:\/\//i.test(rtspUrl)
-        ? `ffmpeg:${rtspUrl}#video=copy#audio=aac`
-        : rtspUrl;
+        ? `ffmpeg:${safeRtspUrl}#video=copy#audio=aac`
+        : safeRtspUrl;
     const targetUrl = `ws://127.0.0.1:${go2rtcPort}/api/ws?src=${encodeURIComponent(effectiveSrc)}`;
     let localWs;
     try {
@@ -312,6 +323,26 @@ function startStreamMse(sessionId, rtspUrl, codecs, opts = {}) {
                         log(`[go2rtc] Reintentando solo video tras error de códec (${sessionId.slice(0, 8)}): ${errRaw}`);
                         stopStream(sessionId);
                         startStreamMse(sessionId, rtspUrl, codecs, { videoOnly: true, isAudioFallback: true });
+                        return;
+                    }
+                    const isResetErr = /forcibly closed|wsarecv|connection reset|broken pipe|EOF/i.test(errRaw);
+                    if (isResetErr) {
+                        if (!opts.retriedReset) {
+                            log(`[go2rtc] Conexión reiniciada por el DVR, reintentando en 700ms (${sessionId.slice(0, 8)})...`);
+                            stopStream(sessionId);
+                            const retryTimer = setTimeout(() => {
+                                const cur = activeStreams.get(sessionId);
+                                if (!cur || cur.retryTimer !== retryTimer) return;
+                                activeStreams.delete(sessionId);
+                                startStreamMse(sessionId, rtspUrl, codecs, { ...opts, retriedReset: true, videoOnly: true });
+                            }, 700);
+                            activeStreams.set(sessionId, { retryTimer, mode: 'mse', startedAt: Date.now() });
+                            return;
+                        }
+                        const readableReset = sanitizeRtspError(errRaw);
+                        log(`[go2rtc] Stream error tras reintento (${sessionId.slice(0, 8)}): ${readableReset}`);
+                        sendJson({ type: 'STREAM_ERROR', sessionId, error: readableReset, fallbackMjpeg: true });
+                        stopStream(sessionId);
                         return;
                     }
                     const readable = sanitizeRtspError(msg.value);
