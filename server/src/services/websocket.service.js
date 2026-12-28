@@ -21,6 +21,7 @@ function send(clients, event, data) {
 }
 const fusionAgent = require('./fusionAgent.service');
 const cctvAgent = require('./cctv/cctvAgent.service');
+const sipeAgentHub = require('./sipeAgent/sipeAgentHub.service');
 
 function initWebSocket(server, appVersion = 'unknown') {
     currentAppVersion = appVersion;
@@ -36,6 +37,9 @@ function initWebSocket(server, appVersion = 'unknown') {
             }
             if (url.pathname === '/ws/cctv-stream') {
                 return await cctvAgent.handleViewerUpgrade(request, socket, head);
+            }
+            if (url.pathname === '/ws/sipe-agent') {
+                return await sipeAgentHub.handleUpgrade(request, socket, head);
             }
             if (!['/ws/egg-industrial', '/ws/inventory', '/ws/notifications', '/ws/restaurant'].includes(url.pathname)) return socket.destroy();
             const protocols = String(request.headers['sec-websocket-protocol'] || '').split(',').map(p => p.trim());

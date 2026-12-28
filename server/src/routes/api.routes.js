@@ -305,6 +305,7 @@ const agentTaskRoutes = require('./agentTask.routes');
 const ticketRoutes = require('./ticket.routes');
 const printAgentController = require('../controllers/printAgent.controller');
 const cctvController = require('../controllers/cctv.controller');
+const sipeAgentController = require('../controllers/sipeAgent.controller');
 
 // Public routes
 router.get('/settings/public', settingsController.getPublicSettings);
@@ -347,6 +348,11 @@ router.get('/print-agent/qr', printAgentController.generateQrPng);
 // Rutas públicas de Conector Local CCTV (auto-actualización)
 router.get('/cctv/agent/version', cctvController.getAgentVersion);
 router.get('/cctv/agent/script', cctvController.downloadAgentScript);
+
+// Rutas públicas de Agente Unificado SIPE (manifiesto y auto-actualización de núcleo y módulos)
+router.get('/sipe-agent/manifest', sipeAgentController.getManifest);
+router.get('/sipe-agent/script', sipeAgentController.downloadCoreScript);
+router.get('/sipe-agent/module/:name', sipeAgentController.downloadModuleScript);
 
 // Routes
 router.use(verifyToken);
@@ -1606,6 +1612,20 @@ router.put('/cctv/cameras/:id', allowCctvAdmin, cctvController.updateCamera);
 router.delete('/cctv/cameras/:id', allowCctvAdmin, cctvController.deleteCamera);
 router.post('/cctv/agent/rotate-key', allowCctvAdmin, cctvController.rotateKey);
 router.get('/cctv/agent/package.zip', allowCctvAdmin, cctvController.downloadPackageZip);
+
+// Agente Unificado SIPE (Impresión POS + Auto-Líder Fusion / CCTV / Biométrico por sucursal)
+const allowLocalAgents = (req, res, next) => {
+    if (req.user && (req.user.role === 'SuperAdmin' || req.user.role === 'Admin')) {
+        return next();
+    }
+    return checkPermission('manage_local_agents')(req, res, next);
+};
+router.get('/sipe-agent/branches', allowLocalAgents, sipeAgentController.listBranches);
+router.get('/sipe-agent/status', allowLocalAgents, sipeAgentController.getBranchStatus);
+router.get('/sipe-agent/package.zip', allowLocalAgents, sipeAgentController.downloadPackageZip);
+router.post('/sipe-agent/set-leader', allowLocalAgents, sipeAgentController.setPreferredLeader);
+router.post('/sipe-agent/update-all', allowLocalAgents, sipeAgentController.triggerUpdateAll);
+router.post('/sipe-agent/rotate-key', allowLocalAgents, sipeAgentController.rotateKey);
 
 // Support Tickets System
 router.use('/tickets', ticketRoutes);
