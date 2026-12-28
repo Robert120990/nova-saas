@@ -183,7 +183,11 @@ const PlaybackTab = ({
                     <div>
                         <label className={labelCls}>Sucursal</label>
                         <select value={selectedBranchId || ''} onChange={e => onBranchChange(e.target.value)} className={inputCls}>
-                            {(Array.isArray(branches) ? branches : []).map(b => <option key={b.id} value={b.id}>{b.nombre}</option>)}
+                            {(Array.isArray(branches) ? branches : []).map(b => (
+                                <option key={b.id} value={b.id}>
+                                    {b.nombre}{Number(b.devices_count) > 0 ? ` (${b.devices_count} DVR)` : ''}
+                                </option>
+                            ))}
                         </select>
                     </div>
                     <div>

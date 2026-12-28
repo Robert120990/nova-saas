@@ -231,7 +231,9 @@ const CctvConfigTab = ({
                         className="w-full sm:w-auto min-w-0 px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold bg-slate-50 outline-none"
                     >
                         {(Array.isArray(branches) ? branches : []).map(b => (
-                            <option key={b.id} value={b.id}>{b.nombre}</option>
+                            <option key={b.id} value={b.id}>
+                                {b.nombre}{Number(b.devices_count) > 0 ? ` (${b.devices_count} DVR)` : ''}
+                            </option>
                         ))}
                     </select>
                     <span className={`self-start sm:self-auto inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-bold border ${

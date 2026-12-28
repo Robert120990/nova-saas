@@ -48,8 +48,9 @@ const CctvMonitor = () => {
             const sessionBranch = user?.branch_id
                 ? branches.find(b => String(b.id) === String(user.branch_id))
                 : null;
+            const sessionWithDevices = sessionBranch && Number(sessionBranch.devices_count) > 0 ? sessionBranch : null;
             const withDevices = branches.find(b => Number(b.devices_count) > 0);
-            setSelectedBranchId(String((sessionBranch || withDevices || branches[0]).id));
+            setSelectedBranchId(String((sessionWithDevices || withDevices || sessionBranch || branches[0]).id));
         }
     }, [branches, selectedBranchId, user?.branch_id]);
 

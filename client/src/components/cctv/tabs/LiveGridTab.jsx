@@ -123,7 +123,9 @@ const LiveGridTab = ({
                             className="w-full sm:w-auto min-w-0 max-w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-semibold bg-slate-50 focus:ring-2 focus:ring-indigo-500 outline-none"
                         >
                             {(Array.isArray(branches) ? branches : []).map(b => (
-                                <option key={b.id} value={b.id}>{b.nombre}</option>
+                                <option key={b.id} value={b.id}>
+                                    {b.nombre}{Number(b.devices_count) > 0 ? ` (${b.devices_count} DVR)` : ''}
+                                </option>
                             ))}
                         </select>
 
