@@ -39,6 +39,7 @@ export const STATIC_ROUTE_META = {
     '/restaurant/consultas': { label: 'Historial Comandas', icon: 'History' },
     '/restaurant/config': { label: 'Config. Restaurante', icon: 'Settings' },
     '/configuracion/tema': { label: 'Tema y Apariencia', icon: 'Palette' },
+    '/seguridad/camaras': { label: 'Cámaras / Monitoreo', icon: 'Video' },
     '/pozo/servicios': { label: 'Servicios Pozo', icon: 'Wrench' },
     '/pozo/despachos': { label: 'Despachos Pozo', icon: 'Truck' },
     '/pozo/corte': { label: 'Corte de Pozo', icon: 'Calculator' },

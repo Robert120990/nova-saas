@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { Cpu, Fingerprint, ArrowRight } from 'lucide-react';
+import { Cpu, Fingerprint, Video, ArrowRight } from 'lucide-react';
 
 const OtherAgentsOverview = () => {
     const cards = [
@@ -16,6 +16,13 @@ const OtherAgentsOverview = () => {
             to: '/rh/marcador-digital',
             icon: Fingerprint,
             badge: 'Recursos Humanos'
+        },
+        {
+            title: 'Conector Cámaras CCTV (go2rtc)',
+            desc: 'Video en vivo y reproducción de grabaciones (Playback) desde DVRs Hikvision/Dahua/XMEye sin IE ni ActiveX.',
+            to: '/seguridad/camaras',
+            icon: Video,
+            badge: 'Seguridad'
         }
     ];
 
