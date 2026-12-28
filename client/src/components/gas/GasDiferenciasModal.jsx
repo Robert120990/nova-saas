@@ -1,5 +1,6 @@
-import { BarChart3, X, Loader2, AlertTriangle, FileText, Calendar } from 'lucide-react';
+import { BarChart3, X, Loader2, AlertTriangle, FileText, Calendar, CheckCircle2 } from 'lucide-react';
 import Money from '../ui/Money';
+import { formatDate } from '../../utils/dateUtils';
 
 const GasDiferenciasModal = ({
     isOpen,
@@ -16,6 +17,7 @@ const GasDiferenciasModal = ({
     selectedTargetShift,
     diferenciasLoading = false,
     diferenciasData,
+    complementariasShifts = [],
     showConfirmComplementaria,
     setShowConfirmComplementaria,
     generarComplementariaMutation
@@ -45,6 +47,34 @@ const GasDiferenciasModal = ({
                                 </button>
                             </div>
                             <div className="overflow-auto px-4 pb-4 flex-1">
+                                <div className={`mt-3 px-3 py-2 rounded-xl border text-[11px] flex flex-wrap items-center gap-2 ${
+                                    complementariasShifts.length > 0
+                                        ? 'bg-emerald-50/70 border-emerald-200 text-emerald-800'
+                                        : 'bg-slate-50 border-slate-200 text-slate-500'
+                                }`}>
+                                    {complementariasShifts.length > 0 ? (
+                                        <>
+                                            <CheckCircle2 size={14} className="text-emerald-600 shrink-0" />
+                                            <span className="font-bold">Complementarias registradas en:</span>
+                                            {complementariasShifts.map((cs, idx) => (
+                                                <button
+                                                    key={cs.shift_id || idx}
+                                                    type="button"
+                                                    onClick={() => cs.shift_id && setTargetShiftId(String(cs.shift_id))}
+                                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white hover:bg-emerald-100/60 border border-emerald-200 font-bold text-emerald-800 transition-colors"
+                                                    title="Seleccionar este corte para comparar"
+                                                >
+                                                    <span>Corte #{cs.shift_number || '—'} · {cs.pos_name || 'POS'}</span>
+                                                    {cs.seller_name && <span>({cs.seller_name})</span>}
+                                                    {cs.shift_date && <span>· {formatDate(cs.shift_date)}</span>}
+                                                    <span>· {cs.dtes_count} DTE · <Money value={cs.total_monto} /></span>
+                                                </button>
+                                            ))}
+                                        </>
+                                    ) : (
+                                        <span className="font-medium">Sin complementarias generadas para este cierre todavía.</span>
+                                    )}
+                                </div>
                                 <div className="flex flex-wrap items-center gap-3 mt-3 p-3 bg-slate-50 border border-slate-100 rounded-xl">
                                     <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Enviar a turno</span>
                                             {dayShiftsQuery.isLoading ? (

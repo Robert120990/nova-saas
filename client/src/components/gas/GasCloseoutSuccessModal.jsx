@@ -3,6 +3,7 @@ import { CheckCircle2, FileText, Files, X, Loader2, Printer, Download } from 'lu
 import axios from 'axios';
 import { toast } from 'sonner';
 import { formatDate } from '../../utils/dateUtils';
+import Money from '../ui/Money';
 
 const GasCloseoutSuccessModal = ({
     isOpen,
@@ -10,6 +11,7 @@ const GasCloseoutSuccessModal = ({
     closeoutId,
     numeroTurno,
     fechaTurno,
+    complementariasInfo,
     onPrintSummary
 }) => {
     const [loadingSummary, setLoadingSummary] = useState(false);
@@ -99,6 +101,31 @@ const GasCloseoutSuccessModal = ({
 
                 {/* Contenido / Opciones de impresión */}
                 <div className="p-6 space-y-4">
+                    <div className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+                        (complementariasInfo?.count || 0) > 0
+                            ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+                            : 'bg-slate-50 border-slate-200 text-slate-600'
+                    }`}>
+                        {(complementariasInfo?.count || 0) > 0 ? (
+                            <div className="space-y-1">
+                                <p className="font-bold text-emerald-800">
+                                    Complementarias emitidas ({complementariasInfo.count} DTE{complementariasInfo.count !== 1 ? 's' : ''} · <Money value={complementariasInfo.total} />):
+                                </p>
+                                <div className="flex flex-wrap gap-1.5">
+                                    {(complementariasInfo.shifts || []).map((cs, idx) => (
+                                        <span key={cs.shift_id || idx} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white border border-emerald-200 text-[11px] font-semibold text-emerald-800">
+                                            Corte #{cs.shift_number || '—'} · {cs.pos_name || 'POS'}{cs.seller_name ? ` (${cs.seller_name})` : ''}{cs.shift_date ? ` · ${formatDate(cs.shift_date)}` : ''}
+                                        </span>
+                                    ))}
+                                </div>
+                            </div>
+                        ) : (
+                            <p className="font-medium">
+                                Complementarias: <span className="font-bold text-slate-700">No se generaron complementarias en este turno.</span>
+                            </p>
+                        )}
+                    </div>
+
                     <p className="text-xs text-slate-600">
                         El turno ha sido cuadrado y bloqueado contablemente. Puedes descargar e imprimir los comprobantes oficiales a continuación:
                     </p>

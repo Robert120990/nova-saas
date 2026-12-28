@@ -8,6 +8,7 @@ const {
     getBulkShiftLiveMetrics,
     recalculateShiftTotals
 } = require('../services/shiftRecalc.service');
+const { getComplementariasByShiftIds } = require('../services/gasCloseout/gasComplementariasLookup.service');
 
 const hasBranchAccess = (req, shift) => !req.user?.branch_id || Number(shift?.branch_id) === Number(req.user.branch_id);
 
@@ -710,7 +711,10 @@ const getShiftsHistory = async (req, res) => {
 
         // Calcular ventas, efectivo esperado y diferencia en vivo para los turnos de la página actual
         if (rows.length > 0) {
-            const metricsMap = await getBulkShiftLiveMetrics(pool, rows);
+            const [metricsMap, compMap] = await Promise.all([
+                getBulkShiftLiveMetrics(pool, rows),
+                getComplementariasByShiftIds(pool, rows.map(r => r.id))
+            ]);
             for (const row of rows) {
                 const m = metricsMap.get(Number(row.id));
                 if (m) {
@@ -722,6 +726,10 @@ const getShiftsHistory = async (req, res) => {
                     row.expected_cash = m.expectedCash;
                     row.difference = m.difference;
                 }
+                const comp = compMap.get(Number(row.id)) || { count: 0, total: 0, closeouts: [] };
+                row.complementarias_count = comp.count;
+                row.complementarias_total = comp.total;
+                row.complementarias_closeouts = comp.closeouts;
             }
         }
 

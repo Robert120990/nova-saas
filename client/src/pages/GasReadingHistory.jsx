@@ -12,6 +12,7 @@ import { useTabActive } from '../context/TabActivityContext';
 import { downloadCloseoutPdf } from '../utils/closeoutPdf';
 import { GasCloseoutPrintMenu, GasReopenRequestModal } from '../components/gas';
 import Money from '../components/ui/Money';
+import { formatDate } from '../utils/dateUtils';
 
 const GasReadingHistory = () => {
     const queryClient = useQueryClient();
@@ -651,7 +652,7 @@ const GasReadingHistory = () => {
 
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                 <Table
-                    headers={['Fecha', 'Turno #', 'Vendedor', 'Estado', 'Galones Vendidos', 'Total Monto', 'Diferencia', 'RRS', 'Cambios', 'Acciones']}
+                    headers={['Fecha', 'Turno #', 'Vendedor', 'Estado', 'Galones Vendidos', 'Total Monto', 'Diferencia', 'RRS', { label: 'Complementarias', sortKey: 'complementarias_count', type: 'number' }, 'Cambios', 'Acciones']}
                     data={response.data}
                     isLoading={isLoading}
                     renderRow={(c) => (
@@ -706,6 +707,41 @@ const GasReadingHistory = () => {
                                         <span title={new Date(c.rrs_enviado_at).toLocaleString('es-SV')}>Enviado</span>
                                     ) : 'Pendiente'}
                                 </span>
+                            </td>
+                            <td className="px-3 py-1">
+                                {(c.complementarias_count || 0) > 0 ? (
+                                    <div className="flex flex-col gap-1">
+                                        {(Array.isArray(c.complementarias_shifts) && c.complementarias_shifts.length > 0) ? (
+                                            c.complementarias_shifts.map((cs, idx) => (
+                                                <div
+                                                    key={cs.shift_id || idx}
+                                                    className="inline-flex flex-wrap items-center gap-1 px-2 py-0.5 rounded-lg text-[9.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/80"
+                                                    title={`${cs.dtes_count} DTE(s) — Corte #${cs.shift_number || '?'} (${cs.pos_name || 'POS'}${cs.seller_name ? ` · ${cs.seller_name}` : ''})`}
+                                                >
+                                                    <CheckCircle size={10} className="shrink-0" />
+                                                    <span>Corte #{cs.shift_number || '—'}</span>
+                                                    <span className="text-emerald-600/80 font-semibold">· {cs.pos_name || 'POS'}</span>
+                                                    {cs.seller_name && (
+                                                        <span className="text-slate-600 font-medium">({cs.seller_name})</span>
+                                                    )}
+                                                    <span className="text-[9px] text-emerald-800 font-mono">
+                                                        {cs.shift_date ? formatDate(cs.shift_date) : ''} · <Money value={cs.total_monto} />
+                                                    </span>
+                                                </div>
+                                            ))
+                                        ) : (
+                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[9px] font-bold uppercase bg-emerald-50 text-emerald-700">
+                                                <CheckCircle size={10} />
+                                                Sí ({c.complementarias_count})
+                                            </span>
+                                        )}
+                                    </div>
+                                ) : (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[9px] font-bold uppercase bg-slate-100 text-slate-500">
+                                        <XCircle size={10} />
+                                        No
+                                    </span>
+                                )}
                             </td>
                             <td className="px-3 py-1">
                                 {parseInt(c.cambios_count) > 0 ? (

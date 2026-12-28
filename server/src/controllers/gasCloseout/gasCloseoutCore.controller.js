@@ -31,6 +31,7 @@ const {
     computeCloseoutCuadreSnapshot,
     handleReclosedCloseoutAudit
 } = require('../../services/gasCloseoutRecloseAudit.service');
+const { getComplementariasByCloseoutIds } = require('../../services/gasCloseout/gasComplementariasLookup.service');
 
 
 // --- CICLO DE VIDA DEL CIERRE & LECTURAS DE MANGUERAS Y TANQUES ---
@@ -456,7 +457,8 @@ exports.getCloseouts = async (req, res) => {
             vlMap,
             ad2Map,
             tpMap,
-            lbMap
+            lbMap,
+            complementariasMap
         ] = await Promise.all([
             pool.query('SELECT closeout_id, COUNT(*) AS cnt FROM gas_station_closeout_changes WHERE closeout_id IN (?) GROUP BY closeout_id', [pageIds]),
             pool.query('SELECT closeout_id, COALESCE(SUM(monto), 0) AS total_monto, COALESCE(SUM(diferencia), 0) AS total_diferencia, COUNT(*) AS total_lecturas FROM gas_station_closeout_readings WHERE closeout_id IN (?) GROUP BY closeout_id', [pageIds]),
@@ -471,7 +473,8 @@ exports.getCloseouts = async (req, res) => {
             querySumMap('gas_station_closeout_vales', 'monto'),
             querySumMap('gas_station_closeout_anticipos_despachados', 'monto'),
             querySumMap('gas_station_closeout_trupput_despachos', 'monto'),
-            querySumMap('gas_station_closeout_lubricant_readings', 'total')
+            querySumMap('gas_station_closeout_lubricant_readings', 'total'),
+            getComplementariasByCloseoutIds(pool, pageIds)
         ]);
 
         const cambiosMap = new Map();
@@ -498,6 +501,8 @@ exports.getCloseouts = async (req, res) => {
                 + (tpMap.get(c.id) || 0);
             const totalVenta = rd.total_monto + totalLubricantes;
 
+            const comp = complementariasMap.get(c.id) || { count: 0, total: 0, shifts: [] };
+
             return {
                 ...c,
                 cambios_count: cambiosMap.get(c.id) || 0,
@@ -506,7 +511,10 @@ exports.getCloseouts = async (req, res) => {
                 total_combustible: rd.total_monto,
                 total_lubricantes: totalLubricantes,
                 total_diferencia: rd.total_diferencia,
-                total_diferencia_efectivo: round2(totalEntregado - totalVenta)
+                total_diferencia_efectivo: round2(totalEntregado - totalVenta),
+                complementarias_count: comp.count,
+                complementarias_total: comp.total,
+                complementarias_shifts: comp.shifts
             };
         });
 
@@ -693,6 +701,9 @@ exports.getCloseout = async (req, res) => {
              ORDER BY td.id ASC`, advParams
         );
 
+        const compMap = await getComplementariasByCloseoutIds(pool, [Number(id)]);
+        const comp = compMap.get(Number(id)) || { count: 0, total: 0, shifts: [] };
+
         res.json({
             ...closeouts[0],
             readings,
@@ -710,7 +721,10 @@ exports.getCloseout = async (req, res) => {
             vales,
             anticipos_despachadores: anticiposDesp,
             trupput_despachos: trupputDesp,
-            lubricantReadings: lubricantes
+            lubricantReadings: lubricantes,
+            complementarias_count: comp.count,
+            complementarias_total: comp.total,
+            complementarias_shifts: comp.shifts
         });
     } catch (error) {
         console.error('Error getCloseout:', error);

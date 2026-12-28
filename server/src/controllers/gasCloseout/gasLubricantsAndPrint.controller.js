@@ -624,7 +624,7 @@ exports.generarComplementaria = async (req, res) => {
 
                 // Guardia de idempotencia: si ya existe una complementaria ACEPTADA para este cierre/turno/producto y tramo, no duplicar
                 const [existingDte] = await pool.query(`
-                    SELECT sh.id, sh.codigo_generacion, sh.numero_control
+                    SELECT sh.id, sh.codigo_generacion, sh.numero_control, sh.gas_station_closeout_id
                     FROM sales_headers sh
                     LEFT JOIN dtes d_v ON d_v.venta_id = sh.id AND d_v.company_id = sh.company_id
                     LEFT JOIN dtes d_c ON sh.codigo_generacion IS NOT NULL AND sh.codigo_generacion != '' AND d_c.codigo_generacion = sh.codigo_generacion AND d_c.company_id = sh.company_id
@@ -636,6 +636,12 @@ exports.generarComplementaria = async (req, res) => {
                 `, [company_id, branch_id, obsComplementaria]);
 
                 if (existingDte.length > 0) {
+                    if (!existingDte[0].gas_station_closeout_id) {
+                        await pool.query(
+                            'UPDATE sales_headers SET gas_station_closeout_id = ? WHERE id = ?',
+                            [Number(id), existingDte[0].id]
+                        ).catch(() => {});
+                    }
                     resultados.push({
                         producto: labelProducto,
                         success: true,
@@ -707,6 +713,7 @@ exports.generarComplementaria = async (req, res) => {
                 customer_id: null,
                 seller_id: payload.header.seller_id,
                 shift_id: posShift[0].id,
+                gas_station_closeout_id: Number(id),
                 pos_id: posShift[0].pos_id,
                 dte_type: '01',
                 tipo_documento: '01',
