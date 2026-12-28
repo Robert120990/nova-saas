@@ -76,7 +76,7 @@ const CctvDeviceModal = ({ open, onClose, device, branches = [], defaultBranchId
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3">
-            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[92vh] overflow-y-auto border border-slate-200">
+            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[92dvh] overflow-y-auto border border-slate-200">
                 <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
                     <h2 className="text-base font-bold text-slate-900">
                         {device ? 'Editar Grabador DVR / NVR' : 'Nuevo Grabador DVR / NVR'}
@@ -158,7 +158,7 @@ const CctvDeviceModal = ({ open, onClose, device, branches = [], defaultBranchId
                         </div>
                     </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                         <div>
                             <label className={labelCls}>Puerto RTSP</label>
                             <input
@@ -177,7 +177,7 @@ const CctvDeviceModal = ({ open, onClose, device, branches = [], defaultBranchId
                                 className={inputCls}
                             />
                         </div>
-                        <div className="col-span-2 sm:col-span-1">
+                        <div>
                             <label className={labelCls}>Estado</label>
                             <select
                                 value={form.status}

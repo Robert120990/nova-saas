@@ -111,7 +111,7 @@ const CctvMonitor = () => {
                     </p>
                 </div>
 
-                <div className="inline-flex bg-slate-100 p-1 rounded-2xl border border-slate-200 self-start md:self-auto flex-wrap gap-1">
+                <div className="w-full md:w-auto flex flex-wrap bg-slate-100 p-1 rounded-2xl border border-slate-200 self-start md:self-auto gap-1">
                     {tabs.map(t => {
                         const Icon = t.icon;
                         return (
@@ -119,7 +119,7 @@ const CctvMonitor = () => {
                                 key={t.key}
                                 type="button"
                                 onClick={() => setActiveTab(t.key)}
-                                className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-all ${
+                                className={`flex-1 md:flex-initial justify-center min-h-[38px] md:min-h-0 whitespace-nowrap px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-all ${
                                     activeTab === t.key
                                         ? 'bg-white text-indigo-700 shadow-xs'
                                         : 'text-slate-600 hover:text-slate-900'

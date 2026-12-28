@@ -50,7 +50,7 @@ const CctvCameraEditModal = ({ open, onClose, camera, onSaved }) => {
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3">
-            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md border border-slate-200">
+            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[92dvh] overflow-y-auto border border-slate-200">
                 <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
                     <h2 className="text-base font-bold text-slate-900">
                         Editar Canal {camera.channel} · {camera.device_name}
@@ -82,7 +82,7 @@ const CctvCameraEditModal = ({ open, onClose, camera, onSaved }) => {
                             className={inputCls}
                         />
                     </div>
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                             <label className={labelCls}>Perfil en Mosaico</label>
                             <select

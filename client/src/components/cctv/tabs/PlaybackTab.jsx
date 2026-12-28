@@ -8,6 +8,7 @@ import CctvVideoPlayer from '../CctvVideoPlayer';
 import CctvRecordingCalendar from '../CctvRecordingCalendar';
 import CctvPlaybackTimeline from '../CctvPlaybackTimeline';
 import { formatDateTime } from '../../../utils/dateUtils';
+import { triggerFileDownload, extractBlobErrorMessage } from '../../../utils/cctvDownload';
 
 const pad2 = n => String(n).padStart(2, '0');
 const toLocalDateStr = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
@@ -160,15 +161,12 @@ const PlaybackTab = ({
                 end: pEnd
             }, { responseType: 'blob' });
             const url = URL.createObjectURL(new Blob([res.data], { type: 'video/mp4' }));
-            const link = document.createElement('a');
             const safeCam = String(selectedCamera.nombre || `CH${selectedCamera.channel}`).replace(/[^a-zA-Z0-9_-]+/g, '_');
-            link.href = url;
-            link.download = `CCTV_${safeCam}_${dateStr}_${startTime.replace(/:/g, '')}.mp4`;
-            link.click();
-            setTimeout(() => URL.revokeObjectURL(url), 5000);
+            triggerFileDownload(url, `CCTV_${safeCam}_${dateStr}_${startTime.replace(/:/g, '')}.mp4`, 30000);
             toast.success('Video MP4 descargado correctamente');
         } catch (err) {
-            toast.error(err.response?.data?.message || 'No se pudo descargar el clip del grabador');
+            const msg = await extractBlobErrorMessage(err, 'No se pudo descargar el clip del grabador');
+            toast.error(msg);
         } finally {
             setDownloading(false);
         }
@@ -212,40 +210,42 @@ const PlaybackTab = ({
                 </div>
 
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 flex-wrap pt-1 border-t border-slate-100">
-                    <div className="flex items-center gap-1.5 flex-wrap">
+                    <div className="w-full lg:w-auto flex items-center gap-1.5 flex-wrap">
                         <span className="text-[10px] font-bold text-slate-400 uppercase inline-flex items-center gap-1">
                             <Crosshair size={12} /> Ir a hora exacta:
                         </span>
                         <input type="time" step="1" value={exactTime} onChange={e => setExactTime(normalizeTimeSec(e.target.value))}
-                            className="px-2 py-1 border border-slate-200 rounded-lg text-xs font-mono font-semibold bg-slate-50 outline-none" />
+                            className="px-2 py-1.5 sm:py-1 border border-slate-200 rounded-lg text-xs font-mono font-semibold bg-slate-50 outline-none" />
                         <select value={exactDuration} onChange={e => setExactDuration(Number(e.target.value))}
-                            className="px-2 py-1 border border-slate-200 rounded-lg text-xs font-semibold bg-slate-50 outline-none">
+                            className="px-2 py-1.5 sm:py-1 border border-slate-200 rounded-lg text-xs font-semibold bg-slate-50 outline-none">
                             <option value={5}>+5 min</option>
                             <option value={15}>+15 min</option>
                             <option value={30}>+30 min</option>
                             <option value={60}>+1 hora</option>
                         </select>
                         <button type="button" onClick={() => handleJumpExact()} disabled={!selectedCamera}
-                            className="px-2.5 py-1 rounded-lg text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 disabled:opacity-50">
+                            className="px-3 py-1.5 sm:py-1 rounded-lg text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 disabled:opacity-50">
                             Ir
                         </button>
-                        <button type="button" onClick={() => applyPreset(15)} className="px-2 py-1 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700">15 min</button>
-                        <button type="button" onClick={() => applyPreset(60)} className="px-2 py-1 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700">1 hora</button>
-                        <button type="button" onClick={() => applyPreset(0, 8)} className="px-2 py-1 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700">08:00</button>
+                        <button type="button" onClick={() => applyPreset(15)} className="px-2 py-1.5 sm:py-1 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700">15 min</button>
+                        <button type="button" onClick={() => applyPreset(60)} className="px-2 py-1.5 sm:py-1 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700">1 hora</button>
+                        <button type="button" onClick={() => applyPreset(0, 8)} className="px-2 py-1.5 sm:py-1 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700">08:00</button>
                     </div>
 
-                    <div className="flex items-center gap-2 flex-wrap">
+                    <div className="w-full lg:w-auto flex flex-col sm:flex-row sm:items-center gap-2 flex-wrap">
                         <button type="button" onClick={() => searchForRange(selectedCamera?.id, dateStr, startTime, endTime)} disabled={searching || !selectedCamera}
-                            className="px-3 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-900 text-white inline-flex items-center gap-1.5 disabled:opacity-50">
+                            className="w-full sm:w-auto justify-center min-h-[38px] sm:min-h-0 px-3 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-900 text-white inline-flex items-center gap-1.5 disabled:opacity-50">
                             {searching ? <Loader2 size={13} className="animate-spin" /> : <Search size={13} />} Buscar
                         </button>
                         <button type="button" onClick={handleDownloadClip} disabled={downloading || !selectedCamera}
-                            className="px-3 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1.5 disabled:opacity-50"
+                            className="w-full sm:w-auto justify-center min-h-[38px] sm:min-h-0 px-3 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1.5 disabled:opacity-50"
                             title="Descargar rango seleccionado en MP4 (máx. 10 min)">
-                            {downloading ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />} Descargar MP4
+                            {downloading ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+                            <span className="sm:hidden">Descargar</span>
+                            <span className="hidden sm:inline">Descargar MP4</span>
                         </button>
                         <button type="button" onClick={() => playing ? setPlaying(false) : handlePlayRange()} disabled={!selectedCamera}
-                            className={`px-3.5 py-2 rounded-xl text-xs font-bold text-white inline-flex items-center gap-1.5 disabled:opacity-50 ${playing ? 'bg-rose-600 hover:bg-rose-700' : 'bg-indigo-600 hover:bg-indigo-700'}`}>
+                            className={`w-full sm:w-auto justify-center min-h-[38px] sm:min-h-0 px-3.5 py-2 rounded-xl text-xs font-bold text-white inline-flex items-center gap-1.5 disabled:opacity-50 ${playing ? 'bg-rose-600 hover:bg-rose-700' : 'bg-indigo-600 hover:bg-indigo-700'}`}>
                             {playing ? <Square size={13} /> : <Play size={13} />} {playing ? 'Detener' : 'Reproducir'}
                         </button>
                     </div>
@@ -254,22 +254,29 @@ const PlaybackTab = ({
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
                 <div className="lg:col-span-8 bg-slate-900 rounded-2xl overflow-hidden border border-slate-800 shadow-sm flex flex-col">
-                    <div className="px-3.5 py-2 border-b border-slate-800 flex items-center justify-between gap-2 flex-wrap">
-                        <div className="text-xs font-bold text-white truncate">
+                    <div className="px-3 sm:px-3.5 py-2 border-b border-slate-800 flex items-center justify-between gap-2 flex-wrap">
+                        <div className="min-w-0 flex-1 text-xs font-bold text-white truncate">
                             {selectedCamera ? `${selectedCamera.device_name} · CH ${selectedCamera.channel} · ${selectedCamera.nombre}` : 'Seleccione una cámara para reproducción'}
                         </div>
                         <div className="flex items-center gap-1.5 flex-wrap">
                             <button type="button" onClick={handleToggleRecord}
-                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 ${recording ? 'bg-rose-600 text-white animate-pulse' : 'bg-slate-800 hover:bg-slate-700 text-rose-300'}`}>
+                                className={`px-2.5 py-1.5 sm:py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 ${recording ? 'bg-rose-600 text-white animate-pulse' : 'bg-slate-800 hover:bg-slate-700 text-rose-300'}`}>
                                 {recording ? <Download size={12} /> : <Circle size={10} className="fill-current" />}
-                                {recording ? `Guardar (${formatRec(recSeconds)})` : 'Grabar Clip (.mp4)'}
+                                {recording ? `Guardar (${formatRec(recSeconds)})` : (
+                                    <>
+                                        <span className="sm:hidden">Grabar</span>
+                                        <span className="hidden sm:inline">Grabar Clip (.mp4)</span>
+                                    </>
+                                )}
                             </button>
-                            <button type="button" onClick={handleSnapshot} className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 inline-flex items-center gap-1">
-                                <Camera size={12} /> Evidencia PNG
+                            <button type="button" onClick={handleSnapshot} className="px-2.5 py-1.5 sm:py-1 rounded-lg text-[11px] font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 inline-flex items-center gap-1">
+                                <Camera size={12} />
+                                <span className="sm:hidden">PNG</span>
+                                <span className="hidden sm:inline">Evidencia PNG</span>
                             </button>
                             {selectedCamera && activeRange && onExpandPlayback && (
                                 <button type="button" onClick={() => onExpandPlayback(selectedCamera, activeRange.start, activeRange.end)}
-                                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 inline-flex items-center gap-1">
+                                    className="px-2.5 py-1.5 sm:py-1 rounded-lg text-[11px] font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 inline-flex items-center gap-1">
                                     <Maximize2 size={12} /> Ampliar
                                 </button>
                             )}

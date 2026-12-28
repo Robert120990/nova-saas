@@ -40,25 +40,35 @@ const CctvFullscreenModal = ({ open, onClose, camera, mode = 'live', playbackSta
     const formatRec = (sec) => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
 
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 p-2 md:p-4">
-            <div className="bg-slate-900 rounded-2xl w-full max-w-6xl h-[92vh] flex flex-col overflow-hidden border border-slate-700 shadow-2xl">
-                <div className="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between gap-2 flex-wrap">
-                    <div className="min-w-0">
-                        <h3 className="text-sm font-bold text-white truncate">
-                            {camera.device_name} · CH {camera.channel} · {camera.nombre}
-                        </h3>
-                        <p className="text-[11px] text-slate-400">
-                            {mode === 'playback'
-                                ? `Reproducción: ${playbackStart} → ${playbackEnd}`
-                                : `Vista en vivo (${profile === 'main' ? 'HD' : 'SD'})`}
-                        </p>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 p-1.5 sm:p-2 md:p-4">
+            <div className="bg-slate-900 rounded-2xl w-full max-w-6xl h-[94dvh] md:h-[92vh] flex flex-col overflow-hidden border border-slate-700 shadow-2xl">
+                <div className="px-3 sm:px-4 py-2.5 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-start justify-between gap-2 min-w-0 flex-1">
+                        <div className="min-w-0">
+                            <h3 className="text-sm font-bold text-white truncate">
+                                {camera.device_name} · CH {camera.channel} · {camera.nombre}
+                            </h3>
+                            <p className="text-[11px] text-slate-400 truncate">
+                                {mode === 'playback'
+                                    ? `Reproducción: ${playbackStart} → ${playbackEnd}`
+                                    : `Vista en vivo (${profile === 'main' ? 'HD' : 'SD'})`}
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            className="sm:hidden p-2 rounded-lg bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-700 shrink-0"
+                            aria-label="Cerrar vista ampliada"
+                        >
+                            <X size={18} />
+                        </button>
                     </div>
                     <div className="flex items-center gap-2 flex-wrap">
                         {mode === 'live' && (
                             <button
                                 type="button"
                                 onClick={() => setProfile(p => p === 'main' ? 'sub' : 'main')}
-                                className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-indigo-600 text-white hover:bg-indigo-700"
+                                className="px-2.5 py-2 sm:py-1 rounded-lg text-[11px] font-bold bg-indigo-600 text-white hover:bg-indigo-700"
                             >
                                 {profile === 'main' ? 'HD' : 'SD'}
                             </button>
@@ -66,7 +76,7 @@ const CctvFullscreenModal = ({ open, onClose, camera, mode = 'live', playbackSta
                         <button
                             type="button"
                             onClick={handleToggleRecord}
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 ${
+                            className={`px-2.5 py-2 sm:py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 ${
                                 recording
                                     ? 'bg-rose-600 text-white animate-pulse'
                                     : 'bg-slate-800 text-rose-300 hover:bg-slate-700'
@@ -78,7 +88,7 @@ const CctvFullscreenModal = ({ open, onClose, camera, mode = 'live', playbackSta
                         <button
                             type="button"
                             onClick={handleSnapshot}
-                            className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-800 text-slate-100 hover:bg-slate-700 inline-flex items-center gap-1"
+                            className="px-2.5 py-2 sm:py-1 rounded-lg text-[11px] font-bold bg-slate-800 text-slate-100 hover:bg-slate-700 inline-flex items-center gap-1"
                         >
                             <Camera size={13} /> Capturar
                         </button>
@@ -86,7 +96,7 @@ const CctvFullscreenModal = ({ open, onClose, camera, mode = 'live', playbackSta
                             <button
                                 type="button"
                                 onClick={() => { onClose(); onGoPlayback(camera); }}
-                                className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-800 text-indigo-300 hover:bg-slate-700 inline-flex items-center gap-1"
+                                className="px-2.5 py-2 sm:py-1 rounded-lg text-[11px] font-bold bg-slate-800 text-indigo-300 hover:bg-slate-700 inline-flex items-center gap-1"
                             >
                                 <History size={13} /> Playback
                             </button>
@@ -94,7 +104,8 @@ const CctvFullscreenModal = ({ open, onClose, camera, mode = 'live', playbackSta
                         <button
                             type="button"
                             onClick={onClose}
-                            className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-700"
+                            className="hidden sm:inline-flex p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-700"
+                            aria-label="Cerrar vista ampliada"
                         >
                             <X size={18} />
                         </button>

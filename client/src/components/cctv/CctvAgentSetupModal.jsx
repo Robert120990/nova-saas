@@ -3,6 +3,7 @@ import axios from 'axios';
 import { toast } from 'sonner';
 import { X, Download, RefreshCw, ShieldCheck, CheckCircle2, WifiOff, Loader2 } from 'lucide-react';
 import { formatDateTime } from '../../utils/dateUtils';
+import { triggerFileDownload, extractBlobErrorMessage } from '../../utils/cctvDownload';
 import { useConfirm } from '../../context/ConfirmContext';
 
 const CctvAgentSetupModal = ({ open, onClose, branch, status, onRefresh }) => {
@@ -20,14 +21,12 @@ const CctvAgentSetupModal = ({ open, onClose, branch, status, onRefresh }) => {
                 responseType: 'blob'
             });
             const url = URL.createObjectURL(new Blob([res.data], { type: 'application/zip' }));
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = `SIPE-Camera-Agent-${String(branch.nombre || branch.id).replace(/[^a-zA-Z0-9_-]+/g, '_')}.zip`;
-            link.click();
-            URL.revokeObjectURL(url);
+            const safeName = `SIPE-Camera-Agent-${String(branch.nombre || branch.id).replace(/[^a-zA-Z0-9_-]+/g, '_')}.zip`;
+            triggerFileDownload(url, safeName, 30000);
             toast.success('Paquete preconfigurado descargado');
         } catch (err) {
-            toast.error(err.response?.data?.message || 'Error al descargar paquete');
+            const msg = await extractBlobErrorMessage(err, 'Error al descargar paquete');
+            toast.error(msg);
         } finally {
             setDownloading(false);
         }
@@ -55,7 +54,7 @@ const CctvAgentSetupModal = ({ open, onClose, branch, status, onRefresh }) => {
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3">
-            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[92vh] overflow-y-auto border border-slate-200">
+            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[92dvh] overflow-y-auto border border-slate-200">
                 <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
                     <div>
                         <h2 className="text-base font-bold text-slate-900">Conector Local CCTV · {branch.nombre}</h2>

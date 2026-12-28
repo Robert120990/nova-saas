@@ -55,7 +55,7 @@ const CctvPlaybackTimeline = ({ segments = [], activeStart = null, activeEnd = n
 
     return (
         <div className="bg-slate-950 px-3.5 py-2.5 border-t border-slate-800 space-y-1.5 select-none">
-            <div className="flex items-center justify-between text-[10px] text-slate-400 font-semibold">
+            <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-400 font-semibold">
                 <span>Línea de tiempo 24h (clic para ir a hora exacta)</span>
                 <span className="inline-flex items-center gap-2">
                     <span className="inline-flex items-center gap-1">
@@ -78,7 +78,7 @@ const CctvPlaybackTimeline = ({ segments = [], activeStart = null, activeEnd = n
                 onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') e.preventDefault();
                 }}
-                className="relative h-7 rounded-lg bg-slate-800 border border-slate-700 cursor-pointer overflow-hidden"
+                className="relative h-9 sm:h-7 touch-manipulation rounded-lg bg-slate-800 border border-slate-700 cursor-pointer overflow-hidden"
             >
                 {bars.map(b => (
                     <div
@@ -97,8 +97,10 @@ const CctvPlaybackTimeline = ({ segments = [], activeStart = null, activeEnd = n
             </div>
 
             <div className="flex items-center justify-between text-[9px] font-mono text-slate-500">
-                {TICKS.map(h => (
-                    <span key={h}>{String(h).padStart(2, '0')}:00</span>
+                {TICKS.map((h, idx) => (
+                    <span key={h} className={idx % 2 === 1 ? 'hidden sm:inline' : ''}>
+                        {String(h).padStart(2, '0')}:00
+                    </span>
                 ))}
             </div>
         </div>

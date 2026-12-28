@@ -3,6 +3,7 @@ import axios from 'axios';
 import { Play, Square, Camera, Maximize2, History, Circle, Download } from 'lucide-react';
 import { toast } from 'sonner';
 import CctvVideoPlayer from './CctvVideoPlayer';
+import { triggerFileDownload, extractBlobErrorMessage } from '../../utils/cctvDownload';
 
 const CctvVideoTile = ({
     camera,
@@ -50,15 +51,12 @@ const CctvVideoTile = ({
                 responseType: 'blob'
             });
             const url = URL.createObjectURL(new Blob([res.data], { type: 'image/jpeg' }));
-            const link = document.createElement('a');
             const label = String(camera.nombre || `CH${camera.channel}`).replace(/[^a-zA-Z0-9_-]+/g, '_');
-            link.href = url;
-            link.download = `CCTV_${label}_${Date.now()}.jpg`;
-            link.click();
-            setTimeout(() => URL.revokeObjectURL(url), 3000);
+            triggerFileDownload(url, `CCTV_${label}_${Date.now()}.jpg`, 30000);
             toast.success(`Captura directa guardada: ${camera.nombre}`);
         } catch (err) {
-            toast.error(err.response?.data?.message || 'No se pudo obtener captura del DVR');
+            const msg = await extractBlobErrorMessage(err, 'No se pudo obtener captura del DVR');
+            toast.error(msg);
         } finally {
             setCapturing(false);
         }
@@ -79,8 +77,8 @@ const CctvVideoTile = ({
 
     return (
         <div className="bg-slate-900 rounded-xl overflow-hidden border border-slate-800 shadow-sm flex flex-col">
-            <div className="px-2.5 py-1.5 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between gap-2">
-                <div className="min-w-0 flex items-center gap-1.5">
+            <div className="px-2.5 py-1.5 bg-slate-900/95 border-b border-slate-800 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+                <div className="min-w-0 flex-1 flex items-center gap-1.5">
                     <span className={`w-2 h-2 rounded-full shrink-0 ${
                         status === 'live' ? 'bg-emerald-400 animate-pulse' :
                         status === 'connecting' ? 'bg-amber-400' :
@@ -95,7 +93,7 @@ const CctvVideoTile = ({
                     <button
                         type="button"
                         onClick={() => setProfile(prev => prev === 'sub' ? 'main' : 'sub')}
-                        className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold border transition-colors ${
+                        className={`px-1.5 py-1 sm:py-0.5 rounded text-[9px] font-extrabold border transition-colors ${
                             profile === 'main'
                                 ? 'bg-indigo-600 text-white border-indigo-500'
                                 : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
@@ -107,7 +105,7 @@ const CctvVideoTile = ({
                     <button
                         type="button"
                         onClick={() => setManualPlay(!isPlaying)}
-                        className="p-1 rounded hover:bg-slate-800 text-slate-300 hover:text-white"
+                        className="p-1.5 sm:p-1 rounded hover:bg-slate-800 text-slate-300 hover:text-white"
                         title={isPlaying ? 'Detener video' : 'Iniciar video'}
                     >
                         {isPlaying ? <Square size={12} /> : <Play size={12} />}
@@ -116,7 +114,7 @@ const CctvVideoTile = ({
                         <button
                             type="button"
                             onClick={handleToggleRecord}
-                            className={`px-1.5 py-0.5 rounded text-[9px] font-bold inline-flex items-center gap-1 transition-colors ${
+                            className={`px-1.5 py-1 sm:py-0.5 rounded text-[9px] font-bold inline-flex items-center gap-1 transition-colors ${
                                 recording
                                     ? 'bg-rose-600 text-white animate-pulse'
                                     : 'hover:bg-slate-800 text-rose-400 hover:text-rose-300'
@@ -131,7 +129,7 @@ const CctvVideoTile = ({
                         type="button"
                         onClick={handleSnapshot}
                         disabled={capturing}
-                        className="p-1 rounded hover:bg-slate-800 text-slate-300 hover:text-white disabled:opacity-50"
+                        className="p-1.5 sm:p-1 rounded hover:bg-slate-800 text-slate-300 hover:text-white disabled:opacity-50"
                         title={status === 'live' ? 'Capturar imagen PNG' : 'Capturar foto directa del DVR'}
                     >
                         <Camera size={12} />
@@ -140,7 +138,7 @@ const CctvVideoTile = ({
                         <button
                             type="button"
                             onClick={() => onGoPlayback(camera)}
-                            className="p-1 rounded hover:bg-slate-800 text-slate-300 hover:text-indigo-300"
+                            className="p-1.5 sm:p-1 rounded hover:bg-slate-800 text-slate-300 hover:text-indigo-300"
                             title="Ver grabaciones (Playback)"
                         >
                             <History size={12} />
@@ -150,7 +148,7 @@ const CctvVideoTile = ({
                         <button
                             type="button"
                             onClick={() => onExpand(camera)}
-                            className="p-1 rounded hover:bg-slate-800 text-slate-300 hover:text-white"
+                            className="p-1.5 sm:p-1 rounded hover:bg-slate-800 text-slate-300 hover:text-white"
                             title="Ampliar en HD"
                         >
                             <Maximize2 size={12} />

@@ -119,7 +119,7 @@ const CctvRecordingCalendar = ({ cameraId, selectedDate, onSelectDate }) => {
                     const hasRec = supported && daysSet.has(day);
                     const noRec = supported && !daysSet.has(day);
 
-                    let cls = 'relative h-8 rounded-lg text-[11px] font-bold flex flex-col items-center justify-center transition-colors border ';
+                    let cls = 'relative h-9 sm:h-8 min-w-0 rounded-lg text-[11px] font-bold flex flex-col items-center justify-center transition-colors border ';
                     if (isSelected) {
                         cls += 'bg-indigo-600 text-white border-indigo-600 shadow-xs';
                     } else if (hasRec) {
@@ -148,7 +148,7 @@ const CctvRecordingCalendar = ({ cameraId, selectedDate, onSelectDate }) => {
                 })}
             </div>
 
-            <div className="flex items-center justify-between gap-2 text-[10px] font-semibold text-slate-500 pt-1 flex-wrap">
+            <div className="flex items-center justify-between gap-x-3 gap-y-1 text-[10px] font-semibold text-slate-500 pt-1 flex-wrap">
                 <span className="inline-flex items-center gap-1">
                     <span className="w-2 h-2 rounded-full bg-emerald-500" /> Con grabación
                 </span>

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useImperativeHandle, forwardRef } from 're
 import axios from 'axios';
 import { Loader2, VideoOff, WifiOff } from 'lucide-react';
 import { formatDateTime } from '../../utils/dateUtils';
+import { triggerFileDownload } from '../../utils/cctvDownload';
 
 const CODEC_CANDIDATES = [
     'avc1.640029',
@@ -12,13 +13,19 @@ const CODEC_CANDIDATES = [
 ];
 const MAX_RECORD_BYTES = 80 * 1024 * 1024;
 
+function getMediaSourceCtor() {
+    if (typeof window === 'undefined') return null;
+    return window.MediaSource || window.ManagedMediaSource || null;
+}
+
 function detectSupportedCodecs() {
-    if (typeof window === 'undefined' || !window.MediaSource) return '';
+    const MediaSourceCtor = getMediaSourceCtor();
+    if (!MediaSourceCtor) return '';
     return CODEC_CANDIDATES.filter((c) => {
         const mime = c.startsWith('mp4a')
             ? `audio/mp4; codecs="${c}"`
             : `video/mp4; codecs="${c}"`;
-        try { return MediaSource.isTypeSupported(mime); } catch { return false; }
+        try { return MediaSourceCtor.isTypeSupported(mime); } catch { return false; }
     }).join(',');
 }
 
@@ -133,10 +140,7 @@ const CctvVideoPlayer = forwardRef(({
             ctx.font = 'bold 13px sans-serif';
             ctx.fillText(stamp, 18, h - 18);
 
-            const link = document.createElement('a');
-            link.href = canvas.toDataURL('image/png');
-            link.download = `CCTV_${label}_${Date.now()}.png`;
-            link.click();
+            triggerFileDownload(canvas.toDataURL('image/png'), `CCTV_${label}_${Date.now()}.png`);
             return true;
         },
         startRecording() {
@@ -161,11 +165,7 @@ const CctvVideoPlayer = forwardRef(({
             const label = `${camera?.nombre || 'Camara'}_${mode}`.replace(/[^a-zA-Z0-9_-]+/g, '_');
             const blob = new Blob([initSeg, ...chunks], { type: 'video/mp4' });
             const url = URL.createObjectURL(blob);
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = `CCTV_${label}_${Date.now()}.mp4`;
-            link.click();
-            setTimeout(() => URL.revokeObjectURL(url), 5000);
+            triggerFileDownload(url, `CCTV_${label}_${Date.now()}.mp4`, 30000);
             return true;
         }
     }));
@@ -179,8 +179,9 @@ const CctvVideoPlayer = forwardRef(({
 
         let cancelled = false;
         let delayTimer = null;
+        const MediaSourceCtor = getMediaSourceCtor();
         const codecs = detectSupportedCodecs();
-        const useMse = Boolean(typeof window !== 'undefined' && window.MediaSource && codecs);
+        const useMse = Boolean(MediaSourceCtor && codecs);
         const chosenMode = useMse ? 'mse' : 'mjpeg';
         setStreamMode(chosenMode);
         updateStatus('connecting');
@@ -224,8 +225,13 @@ const CctvVideoPlayer = forwardRef(({
 
         const initMseBuffer = (mimeType) => {
             const video = videoRef.current;
-            if (!video || !window.MediaSource) return;
-            const ms = new MediaSource();
+            const Ctor = getMediaSourceCtor();
+            if (!video || !Ctor) return;
+            const isManaged = typeof window !== 'undefined' && Ctor === window.ManagedMediaSource;
+            if (isManaged) {
+                video.disableRemotePlayback = true;
+            }
+            const ms = new Ctor();
             mediaSourceRef.current = ms;
             objectUrlRef.current = URL.createObjectURL(ms);
             video.src = objectUrlRef.current;
@@ -233,7 +239,7 @@ const CctvVideoPlayer = forwardRef(({
             ms.addEventListener('sourceopen', () => {
                 if (cancelled) return;
                 try {
-                    const safeMime = MediaSource.isTypeSupported(mimeType)
+                    const safeMime = Ctor.isTypeSupported(mimeType)
                         ? mimeType
                         : 'video/mp4; codecs="avc1.42E01E"';
                     const sb = ms.addSourceBuffer(safeMime);
@@ -339,6 +345,21 @@ const CctvVideoPlayer = forwardRef(({
             }
         };
 
+        const handleVisibilityChange = () => {
+            if (mode !== 'live' || document.visibilityState !== 'visible') return;
+            const video = videoRef.current;
+            if (video && video.buffered.length > 0) {
+                try {
+                    const end = video.buffered.end(video.buffered.length - 1);
+                    if (end - video.currentTime > 1.5) {
+                        video.currentTime = Math.max(0, end - 0.4);
+                    }
+                    video.play().catch(() => {});
+                } catch { /* ignore */ }
+            }
+        };
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+
         if (startDelayMs > 0) {
             delayTimer = setTimeout(connect, startDelayMs);
         } else {
@@ -347,6 +368,7 @@ const CctvVideoPlayer = forwardRef(({
 
         return () => {
             cancelled = true;
+            document.removeEventListener('visibilitychange', handleVisibilityChange);
             if (delayTimer) clearTimeout(delayTimer);
             cleanup();
         };
