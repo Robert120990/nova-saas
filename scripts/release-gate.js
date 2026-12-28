@@ -71,7 +71,7 @@ function formatSemanticVersion(commitCount) {
 }
 
 function parseCommitToNote(msg) {
-    const raw = String(msg || '').trim();
+    const raw = String(msg || '').replace(/\s*\[(soft|silent|no-notify)\]\s*/gi, ' ').trim();
     if (!raw || /^merge\s+/i.test(raw)) return null;
     const match = raw.match(/^([a-zA-Z]+)(?:\(([^)]+)\))?!?:\s*(.+)$/);
     if (!match) {
@@ -85,6 +85,27 @@ function parseCommitToNote(msg) {
     else if (prefix === 'fix') type = 'Corrección';
     else if (['refactor', 'perf', 'style', 'ui', 'chore', 'build', 'ci', 'docs'].includes(prefix)) type = 'Mejora';
     return { type, scope, text };
+}
+
+function getCommitSemanticVersion(commitRef) {
+    const ref = String(commitRef || '').trim();
+    if (!ref || ref === 'unknown') return '';
+    try {
+        const count = execSync(`git rev-list --count ${ref}`, { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+        return formatSemanticVersion(count);
+    } catch {
+        return '';
+    }
+}
+
+function isSoftRelease(flags = {}) {
+    if (flags.soft === true || flags.silent === true) return true;
+    try {
+        const subject = execSync('git log -1 --format=%s', { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+        return /\[(soft|silent|no-notify)\]/i.test(subject);
+    } catch {
+        return false;
+    }
 }
 
 function collectNotes(prevCommit = '', limit = 4, customNote = '') {
@@ -334,9 +355,58 @@ async function main() {
         });
 
         const services = await waitForAllServices(timeout);
+        const prevManifest = readJsonSafe(RELEASE_MANIFEST_PATH);
+        const soft = isSoftRelease(flags);
         const customNote = (typeof flags.note === 'string' ? flags.note : '') || currentState.customNote || '';
         const prevCommit = flags.prev || currentState.prevCommit || '';
-        const info = collectNotes(prevCommit, 4, customNote);
+        const baseCommit = (!soft && prevManifest?.status === 'ready' && prevManifest?.commit)
+            ? prevManifest.commit
+            : prevCommit;
+        const info = collectNotes(baseCommit, 4, customNote);
+        const anchorCommit = (prevManifest?.status === 'ready' && prevManifest?.commit) ||
+            (prevCommit && prevCommit !== 'unknown' ? prevCommit : '');
+
+        if (soft && anchorCommit) {
+            const prevSoftCommits = Array.isArray(prevManifest?.softCommits)
+                ? prevManifest.softCommits.filter(Boolean)
+                : (prevManifest?.softCommit ? [prevManifest.softCommit] : []);
+            const softCommits = [
+                info.commit,
+                ...prevSoftCommits.filter(c => c && c !== info.commit && c !== anchorCommit),
+            ].slice(0, 20);
+            const anchorVersion = (prevManifest?.status === 'ready' && prevManifest?.version) ||
+                getCommitSemanticVersion(anchorCommit) ||
+                info.version;
+
+            const manifest = {
+                status: 'ready',
+                commit: anchorCommit,
+                version: anchorVersion,
+                summary: (prevManifest?.status === 'ready' && prevManifest?.summary) || info.summary,
+                notes: (prevManifest?.status === 'ready' && Array.isArray(prevManifest?.notes))
+                    ? prevManifest.notes
+                    : info.notes,
+                softCommit: info.commit,
+                softVersion: info.version,
+                softCommits,
+                silent: true,
+                publishedAt: new Date().toISOString(),
+                services,
+            };
+            writeJsonAtomic(RELEASE_MANIFEST_PATH, manifest);
+            writeJsonAtomic(DEPLOY_STATE_PATH, {
+                ...currentState,
+                status: 'ready',
+                stage: 'completed',
+                targetCommit: info.commit,
+                silent: true,
+                updatedAt: new Date().toISOString(),
+                completedAt: new Date().toISOString(),
+                error: null,
+            });
+            console.log(`[release-gate] Soft release ${info.version} (#${info.commit}) desplegado en silencio (versión anunciada se mantiene en #${anchorCommit}).`);
+            return;
+        }
 
         const manifest = {
             status: 'ready',
@@ -344,6 +414,10 @@ async function main() {
             version: info.version,
             summary: info.summary,
             notes: info.notes,
+            softCommit: null,
+            softVersion: null,
+            softCommits: [],
+            silent: false,
             publishedAt: new Date().toISOString(),
             services,
         };
@@ -353,6 +427,7 @@ async function main() {
             status: 'ready',
             stage: 'completed',
             targetCommit: info.commit,
+            silent: false,
             updatedAt: new Date().toISOString(),
             completedAt: new Date().toISOString(),
             error: null,

@@ -52,7 +52,7 @@ function getGitHeadInfo() {
 }
 
 function parseCommitToNote(msg) {
-    const raw = String(msg || '').trim();
+    const raw = String(msg || '').replace(/\s*\[(soft|silent|no-notify)\]\s*/gi, ' ').trim();
     if (!raw || /^merge\s+/i.test(raw)) return null;
 
     const match = raw.match(/^([a-zA-Z]+)(?:\(([^)]+)\))?!?:\s*(.+)$/);
@@ -178,6 +178,9 @@ function getPublishedReleaseInfo(forceFresh = false) {
 
     const deployState = getDeployState();
     const manifest = readJsonSafe(RELEASE_MANIFEST_PATH);
+    const manifestSoftCommits = Array.isArray(manifest?.softCommits)
+        ? manifest.softCommits.filter(Boolean)
+        : (manifest?.softCommit ? [manifest.softCommit] : []);
     const distVersion = readJsonSafe(CLIENT_VERSION_PATH);
     const isProd = process.env.NODE_ENV === 'production';
 
@@ -197,6 +200,10 @@ function getPublishedReleaseInfo(forceFresh = false) {
         const info = {
             commit: fallbackPrevCommit,
             version: fallbackPrevVersion,
+            softCommit: manifest?.softCommit || null,
+            softVersion: manifest?.softVersion || null,
+            softCommits: manifestSoftCommits,
+            silent: Boolean(manifest?.silent),
             summary: manifest?.summary || 'Despliegue en progreso en el servidor.',
             notes: Array.isArray(manifest?.notes) ? manifest.notes : [],
             publishedAt: manifest?.publishedAt || null,
@@ -213,13 +220,16 @@ function getPublishedReleaseInfo(forceFresh = false) {
     // Si existe manifest publicado y marcado como 'ready'
     if (manifest && manifest.status === 'ready' && manifest.commit) {
         // Si hubo una compilación manual posterior del frontend sin pasar por webhook, preferir client/dist/version.json
+        // (excepto cuando el release está marcado como silent o dist ya corresponde a un commit soft conocido)
         const distBuiltMs = distVersion?.builtAt ? new Date(distVersion.builtAt).getTime() : 0;
         const manifestPubMs = manifest?.publishedAt ? new Date(manifest.publishedAt).getTime() : 0;
+        const knownCommits = new Set([manifest.commit, manifest.softCommit, ...manifestSoftCommits].filter(Boolean));
         if (
+            !manifest.silent &&
             distVersion &&
             distVersion.commit &&
             distVersion.commit !== 'unknown' &&
-            distVersion.commit !== manifest.commit &&
+            !knownCommits.has(distVersion.commit) &&
             distBuiltMs > manifestPubMs &&
             fs.existsSync(CLIENT_INDEX_PATH)
         ) {
@@ -227,6 +237,10 @@ function getPublishedReleaseInfo(forceFresh = false) {
             const info = {
                 commit: distVersion.commit,
                 version: distVersion.version || getGitHeadInfo().version,
+                softCommit: null,
+                softVersion: null,
+                softCommits: [],
+                silent: false,
                 summary: collected.summary,
                 notes: collected.notes,
                 publishedAt: distVersion.builtAt,
@@ -244,6 +258,10 @@ function getPublishedReleaseInfo(forceFresh = false) {
         const info = {
             commit: manifest.commit,
             version: manifest.version || getGitHeadInfo().version,
+            softCommit: manifest.softCommit || null,
+            softVersion: manifest.softVersion || null,
+            softCommits: manifestSoftCommits,
+            silent: Boolean(manifest.silent),
             summary: manifest.summary || 'Mejoras y correcciones disponibles en esta versión.',
             notes: hasNotes ? manifest.notes : [],
             publishedAt: manifest.publishedAt || null,
@@ -263,6 +281,10 @@ function getPublishedReleaseInfo(forceFresh = false) {
         const info = {
             commit: distVersion.commit,
             version: distVersion.version || getGitHeadInfo().version,
+            softCommit: null,
+            softVersion: null,
+            softCommits: [],
+            silent: false,
             summary: collected.summary,
             notes: collected.notes,
             publishedAt: distVersion.builtAt || null,
@@ -282,6 +304,10 @@ function getPublishedReleaseInfo(forceFresh = false) {
     const info = {
         commit: gitHead.commit,
         version: gitHead.version,
+        softCommit: null,
+        softVersion: null,
+        softCommits: [],
+        silent: false,
         summary: collected.summary,
         notes: collected.notes,
         publishedAt: null,
@@ -360,16 +386,24 @@ async function checkUpdateReadiness() {
     const extraApisOk = extraChecks.every(c => c.ok);
 
     // 4. Verificar compilado de Frontend (en producción es obligatorio)
+    const allowedCommits = [
+        published.commit,
+        published.softCommit,
+        ...(Array.isArray(published.softCommits) ? published.softCommits : []),
+    ].filter(Boolean);
     let frontendCheck = { ok: true, commit: published.commit, indexExists: true };
     if (isProd) {
         const indexExists = fs.existsSync(CLIENT_INDEX_PATH);
         const distVer = readJsonSafe(CLIENT_VERSION_PATH);
-        const commitMatches = !distVer?.commit || !published.commit || distVer.commit === published.commit || distVer.commit === 'unknown';
+        const commitMatches = !distVer?.commit ||
+            allowedCommits.length === 0 ||
+            allowedCommits.includes(distVer.commit) ||
+            distVer.commit === 'unknown';
         frontendCheck = {
             ok: indexExists && commitMatches,
             indexExists,
             distCommit: distVer?.commit || null,
-            expectedCommit: published.commit,
+            expectedCommit: published.softCommit || published.commit,
         };
     }
 
@@ -422,6 +456,10 @@ async function checkUpdateReadiness() {
         reason,
         version: published.version,
         commit: published.commit,
+        softCommit: published.softCommit || null,
+        softVersion: published.softVersion || null,
+        softCommits: Array.isArray(published.softCommits) ? published.softCommits : [],
+        silent: Boolean(published.silent),
         summary: published.summary,
         notes: published.notes,
         publishedAt: published.publishedAt,
@@ -435,6 +473,10 @@ function enrichVersionPayload(payload = {}) {
     return {
         version: base.version || published.version,
         commit: base.commit || published.commit,
+        softCommit: base.softCommit !== undefined ? base.softCommit : (published.softCommit || null),
+        softVersion: base.softVersion !== undefined ? base.softVersion : (published.softVersion || null),
+        softCommits: Array.isArray(base.softCommits) ? base.softCommits : (Array.isArray(published.softCommits) ? published.softCommits : []),
+        silent: base.silent !== undefined ? Boolean(base.silent) : Boolean(published.silent),
         summary: base.summary || published.summary,
         notes: Array.isArray(base.notes) && base.notes.length > 0 ? base.notes : published.notes,
         publishedAt: base.publishedAt || published.publishedAt,

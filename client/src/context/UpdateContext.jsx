@@ -242,6 +242,10 @@ export const UpdateProvider = ({ children }) => {
         version,
         commit,
         rawVersion,
+        softCommit = null,
+        softVersion = null,
+        softCommits = [],
+        silent = false,
         summary = '',
         notes = [],
         publishedAt = null,
@@ -254,6 +258,12 @@ export const UpdateProvider = ({ children }) => {
 
         const serverVersion = (version ? String(version).trim() : '').replace(/^#/, '');
         const serverCommit = (commit ? String(commit).trim() : (rawVersion ? String(rawVersion).trim() : '')).replace(/^#/, '');
+        const serverSoftCommit = (softCommit ? String(softCommit).trim() : '').replace(/^#/, '');
+        const serverSoftVersion = (softVersion ? String(softVersion).trim() : '').replace(/^#/, '');
+        const serverSoftCommits = Array.from(new Set([
+            serverSoftCommit,
+            ...(Array.isArray(softCommits) ? softCommits.map(c => (c ? String(c).trim() : '').replace(/^#/, '')) : []),
+        ].filter(c => c && c !== 'unknown')));
 
         if (!serverCommit || serverCommit === 'unknown') return;
 
@@ -269,12 +279,16 @@ export const UpdateProvider = ({ children }) => {
             return false;
         };
 
+        const matchesSoftBuild = serverSoftCommits.some(c => commitMatch(c, buildCommit)) ||
+                                 (buildVersion !== 'unknown' && serverSoftVersion && serverSoftVersion === buildVersion);
         const matchesBuild = commitMatch(serverCommit, buildCommit) ||
-                             (buildVersion !== 'unknown' && serverVersion && serverVersion === buildVersion);
+                             (buildVersion !== 'unknown' && serverVersion && serverVersion === buildVersion) ||
+                             matchesSoftBuild;
         const matchesApplied = commitMatch(serverCommit, lastAppliedCommit) ||
-                               (lastAppliedVersion && serverVersion && serverVersion === lastAppliedVersion);
+                               (lastAppliedVersion && serverVersion && serverVersion === lastAppliedVersion) ||
+                               serverSoftCommits.some(c => commitMatch(c, lastAppliedCommit));
 
-        if (!isSimulated && (matchesBuild || matchesApplied)) {
+        if (!isSimulated && (matchesBuild || matchesApplied || silent === true && matchesSoftBuild)) {
             setUpdateAvailable(false);
             setIsModalOpen(false);
             setWaitingForCleanState(false);
@@ -525,6 +539,10 @@ export const UpdateProvider = ({ children }) => {
                         version: serverAppVersion,
                         commit: serverCommit,
                         rawVersion: serverCommit,
+                        softCommit: data.softCommit || null,
+                        softVersion: data.softVersion || null,
+                        softCommits: Array.isArray(data.softCommits) ? data.softCommits : [],
+                        silent: Boolean(data.silent),
                         summary: data.summary || '',
                         notes: Array.isArray(data.notes) ? data.notes : [],
                         publishedAt: data.publishedAt || null,
