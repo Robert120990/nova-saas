@@ -1,9 +1,33 @@
 const WebSocket = require('ws');
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const jwt = require('jsonwebtoken');
 const pool = require('../../config/db');
 const { checkSessionStatus } = require('../../middlewares/auth');
 const { buildStreamUrl, decryptDevicePassword } = require('./rtspUrlBuilder.service');
+
+const CAMERA_AGENT_SCRIPT_PATH = path.resolve(__dirname, '../../../../scripts/camera-agent/camera-agent.js');
+let cachedCameraAgentMeta = null;
+
+function getLatestCameraAgentMeta() {
+    try {
+        const stat = fs.statSync(CAMERA_AGENT_SCRIPT_PATH);
+        if (cachedCameraAgentMeta && cachedCameraAgentMeta.mtimeMs === stat.mtimeMs) {
+            return cachedCameraAgentMeta;
+        }
+        const buf = fs.readFileSync(CAMERA_AGENT_SCRIPT_PATH);
+        const match = buf.toString('utf8').match(/const\s+AGENT_VERSION\s*=\s*['"]([^'"]+)['"]/);
+        cachedCameraAgentMeta = {
+            version: match ? match[1] : null,
+            sha256: crypto.createHash('sha256').update(buf).digest('hex'),
+            mtimeMs: stat.mtimeMs
+        };
+        return cachedCameraAgentMeta;
+    } catch {
+        return { version: null, sha256: null };
+    }
+}
 
 const SESSION_ID_BYTES = 36;
 const FRAME_TYPE_MSE = 0x01;
@@ -243,11 +267,14 @@ agentWss.on('connection', (ws, req) => {
         [remoteAddress, agentVersion || null, go2rtcVersion || '', companyId, branchId]
     ).catch(() => {});
 
+    const latestMeta = getLatestCameraAgentMeta();
     ws.send(JSON.stringify({
         type: 'CONNECTED',
         message: 'Conectado a SIPE Web como Conector CCTV',
         companyId,
-        branchId
+        branchId,
+        latestAgentVersion: latestMeta.version,
+        agentSha256: latestMeta.sha256
     }));
 
     ws.on('message', (data, isBinary) => {
@@ -306,7 +333,14 @@ agentWss.on('connection', (ws, req) => {
                         [incomingGo2rtc, companyId, branchId]
                     ).catch(() => {});
                 }
-                if (msg.type === 'PING') ws.send(JSON.stringify({ type: 'PONG' }));
+                if (msg.type === 'PING') {
+                    const meta = getLatestCameraAgentMeta();
+                    ws.send(JSON.stringify({
+                        type: 'PONG',
+                        latestAgentVersion: meta.version,
+                        agentSha256: meta.sha256
+                    }));
+                }
                 return;
             }
             if (msg.type === 'RPC_RESPONSE') {

@@ -15,9 +15,9 @@ const http = require('http');
 const https = require('https');
 const crypto = require('crypto');
 const zlib = require('zlib');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 
-const AGENT_VERSION = '1.2.0';
+const AGENT_VERSION = '1.2.1';
 const DEFAULT_MSE_CODECS = 'avc1.640033,avc1.640032,avc1.64002A,avc1.640029,avc1.640028,avc1.64001F,avc1.4D002A,avc1.4D0029,avc1.4D0028,avc1.4D001F,avc1.42E028,avc1.42E01F,avc1.42E01E,avc1.42001F,hvc1.1.6.L153.B0,hvc1.1.6.L150.B0,hvc1.1.6.L120.B0,mp4a.40.2,mp4a.40.5,opus,flac';
 const MSE_HANDSHAKE_TIMEOUT_MS = 15000;
 const AUDIO_CODEC_REGEX = /^(mp4a|opus|flac|mp3|vorbis|ec-3|ac-3)/i;
@@ -28,7 +28,7 @@ const SESSION_ID_BYTES = 36;
 const MAX_BACKPRESSURE_BYTES = 4 * 1024 * 1024;
 const MAX_CLIP_BYTES = 60 * 1024 * 1024;
 const CLIP_CHUNK_BYTES = 64 * 1024;
-const AUTO_UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const AUTO_UPDATE_INTERVAL_MS = 15 * 60 * 1000;
 
 function log(msg) {
     const t = new Date().toLocaleTimeString('es-SV', { hour12: false });
@@ -1011,11 +1011,21 @@ async function handleCloudMessage(rawData) {
     switch (msg.type) {
         case 'CONNECTED':
             log(`[SaaS] ${msg.message || 'Conectado'}`);
+            if (msg.latestAgentVersion && compareSemver(msg.latestAgentVersion, AGENT_VERSION) > 0) {
+                checkForUpdate({ expectedSha256: msg.agentSha256, remoteVersion: msg.latestAgentVersion });
+            }
             break;
         case 'PING':
-            sendJson({ type: 'PONG' });
+            sendJson({ type: 'PONG', go2rtcVersion });
             break;
         case 'PONG':
+            if (msg.latestAgentVersion && compareSemver(msg.latestAgentVersion, AGENT_VERSION) > 0) {
+                checkForUpdate({ expectedSha256: msg.agentSha256, remoteVersion: msg.latestAgentVersion });
+            }
+            break;
+        case 'UPDATE_AGENT':
+            log('[AutoUpdate] Actualización solicitada remotamente por el servidor.');
+            checkForUpdate({ force: true, expectedSha256: msg.agentSha256, remoteVersion: msg.latestAgentVersion });
             break;
         case 'STREAM_START':
             stopStream(msg.sessionId);
@@ -1318,27 +1328,66 @@ async function ensureGo2rtcRunning() {
     }, 2000);
 }
 
-async function checkForUpdate() {
-    if (!config.autoUpdate) return;
+let updateInProgress = false;
+
+function compareSemver(a, b) {
+    const pa = String(a || '0.0.0').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+    const pb = String(b || '0.0.0').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+    for (let i = 0; i < 3; i++) {
+        if (pa[i] !== pb[i]) return pa[i] > pb[i] ? 1 : -1;
+    }
+    return 0;
+}
+
+async function checkForUpdate({ force = false, expectedSha256 = null, remoteVersion = null } = {}) {
+    if (updateInProgress || (!force && !config.autoUpdate)) return;
+    updateInProgress = true;
     try {
-        const { buffer } = await fetchLocalBuffer(`${serverUrl}/api/cctv/agent/version`, 8000);
-        const remote = JSON.parse(buffer.toString('utf8'));
+        let targetVersion = remoteVersion;
+        let targetSha = expectedSha256;
+        if (!targetVersion || !targetSha) {
+            const { buffer } = await fetchLocalBuffer(`${serverUrl}/api/cctv/agent/version`, 8000);
+            const remote = JSON.parse(buffer.toString('utf8'));
+            targetVersion = remote?.version || targetVersion;
+            targetSha = remote?.sha256 || targetSha;
+        }
+        if (!targetSha || !targetVersion) return;
+
         const localContent = fs.readFileSync(__filename);
         const localSha = crypto.createHash('sha256').update(localContent).digest('hex');
-        if (remote?.sha256 && remote.sha256 !== localSha && remote.version !== AGENT_VERSION) {
-            log(`[AutoUpdate] Nueva versión disponible v${remote.version} (actual v${AGENT_VERSION}). Descargando...`);
-            const dl = await fetchLocalBuffer(`${serverUrl}/api/cctv/agent/script`, 15000);
-            const dlSha = crypto.createHash('sha256').update(dl.buffer).digest('hex');
-            if (dlSha === remote.sha256) {
-                const tmpPath = `${__filename}.new`;
-                fs.writeFileSync(tmpPath, dl.buffer);
-                fs.renameSync(tmpPath, __filename);
-                log('[AutoUpdate] Actualización aplicada. Reiniciando conector...');
-                shutdown(0);
-            }
+        if (localSha === targetSha) return;
+
+        const isNewer = compareSemver(targetVersion, AGENT_VERSION) > 0;
+        if (!force && !isNewer) return;
+
+        log(`[AutoUpdate] Nueva versión disponible v${targetVersion} (actual v${AGENT_VERSION}). Descargando...`);
+        const dl = await fetchLocalBuffer(`${serverUrl}/api/cctv/agent/script`, 20000);
+        if (!dl?.buffer || !dl.buffer.toString('utf8').includes('AGENT_VERSION')) {
+            throw new Error('Script descargado inválido');
         }
-    } catch {
-        // Silencioso si el servidor no responde temporalmente
+        const dlSha = crypto.createHash('sha256').update(dl.buffer).digest('hex');
+        if (dlSha !== targetSha) {
+            throw new Error('Hash SHA-256 no coincide; actualización abortada por seguridad');
+        }
+
+        // Extensión .cjs para compatibilidad con node --check en Node.js v22+/v24+
+        const tmpPath = path.join(path.dirname(__filename), 'camera-agent.update.tmp.cjs');
+        const bakPath = `${__filename}.bak`;
+        fs.writeFileSync(tmpPath, dl.buffer);
+        const check = spawnSync(process.execPath, ['--check', tmpPath], { encoding: 'utf8' });
+        if (check.status !== 0) {
+            try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
+            throw new Error(`Error de sintaxis en nueva versión: ${check.stderr || check.stdout}`);
+        }
+
+        try { fs.copyFileSync(__filename, bakPath); } catch { /* backup best-effort */ }
+        fs.renameSync(tmpPath, __filename);
+        log(`[AutoUpdate] ✅ Actualizado a v${targetVersion} (respaldo en .bak). Reiniciando conector...`);
+        shutdown(0);
+    } catch (err) {
+        log(`[AutoUpdate] No se pudo completar la actualización: ${err.message}`);
+    } finally {
+        updateInProgress = false;
     }
 }
 
