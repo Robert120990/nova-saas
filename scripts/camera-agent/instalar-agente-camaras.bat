@@ -56,13 +56,22 @@ if not exist "%INSTALL_DIR%\go2rtc.exe" (
             powershell -NoProfile -ExecutionPolicy Bypass -Command "Expand-Archive -Path '%INSTALL_DIR%\go2rtc.zip' -DestinationPath '%INSTALL_DIR%' -Force"
         )
         del /f /q "%INSTALL_DIR%\go2rtc.zip" >nul 2>&1
+        if not exist "%INSTALL_DIR%\go2rtc.exe" (
+            for %%F in ("%INSTALL_DIR%\go2rtc_windows_*.exe" "%INSTALL_DIR%\go2rtc_win*.exe") do (
+                if exist "%%~fF" move /y "%%~fF" "%INSTALL_DIR%\go2rtc.exe" >nul
+            )
+        )
+    )
+    if not exist "%INSTALL_DIR%\go2rtc.exe" (
+        echo Descargando go2rtc con Node.js...
+        node -e "const fs=require('fs'),path=require('path'),http=require('http'),https=require('https'),zlib=require('zlib');const dl=(u,n=8)=>new Promise((ok,no)=>{const m=u.startsWith('https')?https:http;m.get(u,{headers:{'User-Agent':'SIPE-Camera-Agent/1.2.3'}},r=>{if([301,302,303,307,308].includes(r.statusCode)&&r.headers.location){r.resume();return dl(new URL(r.headers.location,u).toString(),n-1).then(ok,no);}if(r.statusCode<200||r.statusCode>=300){r.resume();return no(new Error('HTTP '+r.statusCode));}const c=[];r.on('data',d=>c.push(d));r.on('end',()=>ok(Buffer.concat(c)));}).on('error',no);});dl(process.argv[1]).then(b=>{let e=-1;for(let i=b.length-22;i>=Math.max(0,b.length-65557);i--)if(b.readUInt32LE(i)===0x06054b50){e=i;break;}if(e<0)throw new Error('ZIP invalido');let o=b.readUInt32LE(e+16),t=b.readUInt16LE(e+10);for(let k=0;k<t;k++){const m=b.readUInt16LE(o+10),cs=b.readUInt32LE(o+20),fn=b.readUInt16LE(o+28),ex=b.readUInt16LE(o+30),cm=b.readUInt16LE(o+32),lo=b.readUInt32LE(o+42),nm=b.subarray(o+46,o+46+fn).toString('utf8');o+=46+fn+ex+cm;if(!nm.toLowerCase().endsWith('.exe'))continue;const lfn=b.readUInt16LE(lo+26),lex=b.readUInt16LE(lo+28),dt=b.subarray(lo+30+lfn+lex,lo+30+lfn+lex+cs);const out=m===0?dt:zlib.inflateRawSync(dt);fs.writeFileSync(path.join(process.argv[2],'go2rtc.exe'),out);return;}throw new Error('EXE no encontrado en ZIP');}).catch(err=>{console.error(err.message);process.exit(1);});" "%GO2RTC_URL%" "%INSTALL_DIR%"
     )
     if not exist "%INSTALL_DIR%\go2rtc.exe" (
         echo [AVISO] El instalador no pudo bajar go2rtc.exe ahora; el conector lo reintentara automaticamente al iniciar.
         echo         Si hay proxy/firewall, descarguelo de: %GO2RTC_URL%
         echo         y coloquelo en: %INSTALL_DIR%\go2rtc.exe
     ) else (
-        echo [OK] go2rtc.exe descargado correctamente.
+        echo [OK] go2rtc.exe instalado correctamente.
     )
 )
 

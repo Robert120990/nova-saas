@@ -80,9 +80,11 @@ const CctvVideoPlayer = forwardRef(({
     playbackEnd = null,
     playing = true,
     startDelayMs = 0,
+    forceMode = 'auto',
     videoContainerClassName = '',
     onStatusChange,
-    onRecordingChange
+    onRecordingChange,
+    onStreamModeChange
 }, ref) => {
     const videoRef = useRef(null);
     const imgRef = useRef(null);
@@ -91,9 +93,17 @@ const CctvVideoPlayer = forwardRef(({
     const sourceBufferRef = useRef(null);
     const queueRef = useRef([]);
     const initSegmentRef = useRef(null);
+    const initAppendedRef = useRef(false);
     const objectUrlRef = useRef(null);
     const mjpegUrlRef = useRef(null);
     const statusRef = useRef('idle');
+    const hasFrameRef = useRef(false);
+    const userPausedRef = useRef(false);
+    const activeMimeRef = useRef('');
+    const receivedChunksRef = useRef(0);
+    const lastProgressAtRef = useRef(0);
+    const lastTimeRef = useRef(0);
+    const triedStallSkipRef = useRef(false);
     const recordingRef = useRef(false);
     const recordedChunksRef = useRef([]);
     const recordedBytesRef = useRef(0);
@@ -102,10 +112,12 @@ const CctvVideoPlayer = forwardRef(({
     const appendErrorCountRef = useRef(0);
     const onStatusChangeRef = useRef(onStatusChange);
     const onRecordingChangeRef = useRef(onRecordingChange);
+    const onStreamModeChangeRef = useRef(onStreamModeChange);
     const playbackRateRef = useRef(1);
 
     onStatusChangeRef.current = onStatusChange;
     onRecordingChangeRef.current = onRecordingChange;
+    onStreamModeChangeRef.current = onStreamModeChange;
 
     const [status, setStatus] = useState('idle');
     const [errorMsg, setErrorMsg] = useState('');
@@ -140,6 +152,14 @@ const CctvVideoPlayer = forwardRef(({
     const cleanup = useCallback(() => {
         resetRecording();
         initSegmentRef.current = null;
+        initAppendedRef.current = false;
+        hasFrameRef.current = false;
+        userPausedRef.current = false;
+        activeMimeRef.current = '';
+        receivedChunksRef.current = 0;
+        lastProgressAtRef.current = 0;
+        lastTimeRef.current = 0;
+        triedStallSkipRef.current = false;
         hasPlayedFirstChunkRef.current = false;
         mseInitializedRef.current = false;
         appendErrorCountRef.current = 0;
@@ -179,13 +199,13 @@ const CctvVideoPlayer = forwardRef(({
         }
     }, [resetRecording]);
 
-    // Reiniciar fallbacks al cambiar cámara o modo
+    // Reiniciar fallbacks al cambiar cámara, modo o forceMode
     useEffect(() => {
         setForceVideoOnly(false);
         setForceMjpeg(false);
         setAudioTranscode(false);
         setHasAudio(false);
-    }, [camera?.id, mode, playbackStart, playbackEnd]);
+    }, [camera?.id, mode, playbackStart, playbackEnd, forceMode]);
 
     // Aplicar volumen / silencio al elemento <video>
     useEffect(() => {
@@ -291,11 +311,13 @@ const CctvVideoPlayer = forwardRef(({
         let cancelled = false;
         let delayTimer = null;
         let connectTimer = null;
+        let watchdogInterval = null;
         const MediaSourceCtor = getMediaSourceCtor();
         const codecs = detectSupportedCodecs(forceVideoOnly);
-        const useMse = !forceMjpeg && Boolean(MediaSourceCtor && codecs);
+        const useMse = forceMode !== 'mjpeg' && !forceMjpeg && Boolean(MediaSourceCtor && codecs);
         const chosenMode = useMse ? 'mse' : 'mjpeg';
         setStreamMode(chosenMode);
+        if (onStreamModeChangeRef.current) onStreamModeChangeRef.current(chosenMode);
         setHasAudio(false);
         updateStatus('connecting');
 
@@ -304,6 +326,49 @@ const CctvVideoPlayer = forwardRef(({
                 clearTimeout(connectTimer);
                 connectTimer = null;
             }
+        };
+
+        const markFrameReady = () => {
+            if (cancelled) return;
+            hasFrameRef.current = true;
+            clearConnectTimer();
+            if (statusRef.current !== 'live') updateStatus('live');
+        };
+
+        const syncMediaPlayback = (allowJumpGap = false) => {
+            const video = videoRef.current;
+            if (!video) return;
+            if (video.videoWidth > 0 && !hasFrameRef.current) {
+                markFrameReady();
+            }
+            if (video.buffered.length === 0) return;
+            try {
+                const start = video.buffered.start(0);
+                const end = video.buffered.end(video.buffered.length - 1);
+                if (video.currentTime < start - 0.01) {
+                    video.currentTime = mode === 'live' ? Math.max(start, end - 0.3) : start + 0.02;
+                } else if (mode === 'live' && end - video.currentTime > 2.5) {
+                    video.currentTime = Math.max(start, end - 0.35);
+                } else if (allowJumpGap && video.buffered.length > 1 && video.readyState < 3) {
+                    for (let i = 0; i < video.buffered.length; i++) {
+                        const rStart = video.buffered.start(i);
+                        const rEnd = video.buffered.end(i);
+                        if (video.currentTime >= rStart && video.currentTime < rEnd - 0.15) {
+                            break;
+                        }
+                        if (rStart > video.currentTime) {
+                            video.currentTime = rStart + 0.02;
+                            break;
+                        }
+                    }
+                }
+                if (!userPausedRef.current && video.paused) {
+                    if (mode === 'playback') {
+                        applyVideoPlaybackRate(video, playbackRateRef.current);
+                    }
+                    video.play().catch(() => {});
+                }
+            } catch { /* ignore */ }
         };
 
         const flushQueue = () => {
@@ -320,14 +385,6 @@ const CctvVideoPlayer = forwardRef(({
                             sb.remove(start, video.currentTime - 10);
                             return;
                         }
-                        if (video.currentTime < start) {
-                            video.currentTime = Math.max(start, end - 0.3);
-                        } else if (end - video.currentTime > 2.5) {
-                            video.currentTime = Math.max(start, end - 0.4);
-                        }
-                        if (video.paused) {
-                            video.play().catch(() => {});
-                        }
                     } else if (end - start > 360 && video.currentTime - start > 180) {
                         sb.remove(start, video.currentTime - 180);
                         return;
@@ -335,13 +392,15 @@ const CctvVideoPlayer = forwardRef(({
                 }
                 const nextChunk = queueRef.current.shift();
                 sb.appendBuffer(nextChunk);
+                initAppendedRef.current = true;
                 appendErrorCountRef.current = 0;
+                syncMediaPlayback(false);
                 if (video && !hasPlayedFirstChunkRef.current) {
                     hasPlayedFirstChunkRef.current = true;
                     if (mode === 'playback') {
                         applyVideoPlaybackRate(video, playbackRateRef.current);
                     }
-                    video.play().catch(() => {});
+                    if (!userPausedRef.current) video.play().catch(() => {});
                 }
             } catch (err) {
                 if (err?.name === 'QuotaExceededError' && video && video.buffered.length > 0) {
@@ -471,7 +530,7 @@ const CctvVideoPlayer = forwardRef(({
                         try {
                             const msg = JSON.parse(event.data);
                             if (msg.type === 'STREAM_CODEC') {
-                                clearConnectTimer();
+                                activeMimeRef.current = msg.mimeType || '';
                                 const detectedAudio = typeof msg.hasAudio === 'boolean'
                                     ? msg.hasAudio
                                     : mimeHasAudio(msg.mimeType);
@@ -482,7 +541,9 @@ const CctvVideoPlayer = forwardRef(({
                                 if (chosenMode === 'mse' && msg.mimeType && msg.mimeType !== 'image/jpeg') {
                                     initMseBuffer(msg.mimeType);
                                 }
-                                updateStatus('live');
+                                if (lastProgressAtRef.current === 0) {
+                                    lastProgressAtRef.current = Date.now();
+                                }
                             } else if (msg.type === 'STREAM_ERROR') {
                                 clearConnectTimer();
                                 if (
@@ -509,15 +570,16 @@ const CctvVideoPlayer = forwardRef(({
                     const payload = bytes.subarray(1);
 
                     if (frameType === 0x02) {
-                        clearConnectTimer();
                         const blob = new Blob([payload], { type: 'image/jpeg' });
                         const nextUrl = URL.createObjectURL(blob);
                         if (imgRef.current) imgRef.current.src = nextUrl;
                         if (mjpegUrlRef.current) URL.revokeObjectURL(mjpegUrlRef.current);
                         mjpegUrlRef.current = nextUrl;
-                        if (statusRef.current !== 'live') updateStatus('live');
                     } else if (frameType === 0x01) {
-                        clearConnectTimer();
+                        receivedChunksRef.current += 1;
+                        if (lastProgressAtRef.current === 0) {
+                            lastProgressAtRef.current = Date.now();
+                        }
                         const copy = payload.slice();
                         if (!initSegmentRef.current) {
                             initSegmentRef.current = copy;
@@ -527,11 +589,11 @@ const CctvVideoPlayer = forwardRef(({
                         }
                         queueRef.current.push(copy);
                         if (mode === 'live' && queueRef.current.length > 60) {
-                            const dropCount = queueRef.current.length - 20;
-                            queueRef.current.splice(0, dropCount);
+                            const startIdx = initAppendedRef.current ? 0 : 1;
+                            const dropCount = Math.max(0, queueRef.current.length - 20);
+                            if (dropCount > 0) queueRef.current.splice(startIdx, dropCount);
                         }
                         flushQueue();
-                        if (statusRef.current !== 'live') updateStatus('live');
                     }
                 };
 
@@ -555,18 +617,61 @@ const CctvVideoPlayer = forwardRef(({
 
         const handleVisibilityChange = () => {
             if (mode !== 'live' || document.visibilityState !== 'visible') return;
-            const video = videoRef.current;
-            if (video && video.buffered.length > 0) {
-                try {
-                    const end = video.buffered.end(video.buffered.length - 1);
-                    if (end - video.currentTime > 1.5) {
-                        video.currentTime = Math.max(0, end - 0.4);
-                    }
-                    video.play().catch(() => {});
-                } catch { /* ignore */ }
-            }
+            syncMediaPlayback(true);
         };
         document.addEventListener('visibilitychange', handleVisibilityChange);
+
+        if (chosenMode === 'mse') {
+            watchdogInterval = setInterval(() => {
+                if (cancelled || userPausedRef.current) return;
+                syncMediaPlayback(true);
+
+                const video = videoRef.current;
+                if (!video) return;
+
+                if (Math.abs(video.currentTime - lastTimeRef.current) > 0.02) {
+                    lastTimeRef.current = video.currentTime;
+                    lastProgressAtRef.current = Date.now();
+                    triedStallSkipRef.current = false;
+                    return;
+                }
+
+                if (receivedChunksRef.current <= 2 || lastProgressAtRef.current === 0) return;
+                const stalledMs = Date.now() - lastProgressAtRef.current;
+
+                if (stalledMs >= 3500 && !forceVideoOnly && mimeHasAudio(activeMimeRef.current)) {
+                    setForceVideoOnly(true);
+                    return;
+                }
+                if (
+                    stalledMs >= 5500 &&
+                    forceVideoOnly &&
+                    video.videoWidth === 0 &&
+                    mode === 'live' &&
+                    forceMode === 'auto' &&
+                    !forceMjpeg
+                ) {
+                    setForceMjpeg(true);
+                    return;
+                }
+                if (
+                    stalledMs >= 3500 &&
+                    mode === 'playback' &&
+                    video.videoWidth > 0 &&
+                    forceVideoOnly &&
+                    !triedStallSkipRef.current &&
+                    video.buffered.length > 0
+                ) {
+                    triedStallSkipRef.current = true;
+                    lastProgressAtRef.current = Date.now();
+                    try {
+                        const end = video.buffered.end(video.buffered.length - 1);
+                        video.currentTime = Math.min(end - 0.1, video.currentTime + 0.25);
+                        video.play().catch(() => {});
+                    } catch { /* ignore */ }
+                }
+            }, 500);
+        }
 
         if (startDelayMs > 0) {
             delayTimer = setTimeout(connect, startDelayMs);
@@ -577,15 +682,42 @@ const CctvVideoPlayer = forwardRef(({
         return () => {
             cancelled = true;
             clearConnectTimer();
+            if (watchdogInterval) clearInterval(watchdogInterval);
             document.removeEventListener('visibilitychange', handleVisibilityChange);
             if (delayTimer) clearTimeout(delayTimer);
             cleanup();
         };
-    }, [camera?.id, mode, profile, playbackStart, playbackEnd, playing, startDelayMs, forceVideoOnly, forceMjpeg, audioTranscode, retryKey, cleanup, resetRecording, updateStatus]);
+    }, [camera?.id, mode, profile, playbackStart, playbackEnd, playing, startDelayMs, forceMode, forceVideoOnly, forceMjpeg, audioTranscode, retryKey, cleanup, resetRecording, updateStatus]);
 
     const handleVideoReady = () => {
-        if (mode === 'playback' && videoRef.current) {
-            applyVideoPlaybackRate(videoRef.current, playbackRateRef.current);
+        const video = videoRef.current;
+        if (!video) return;
+        if (video.videoWidth > 0) {
+            hasFrameRef.current = true;
+            if (statusRef.current !== 'live') updateStatus('live');
+        }
+        if (mode === 'playback') {
+            applyVideoPlaybackRate(video, playbackRateRef.current);
+        }
+    };
+
+    const handleVideoPlay = () => {
+        userPausedRef.current = false;
+        handleVideoReady();
+    };
+
+    const handleVideoPause = () => {
+        const video = videoRef.current;
+        if (mode === 'playback' && video && video.currentTime > 0.25 && !video.ended) {
+            userPausedRef.current = true;
+        }
+    };
+
+    const handleImgLoad = () => {
+        const img = imgRef.current;
+        if (img && img.naturalWidth > 0) {
+            hasFrameRef.current = true;
+            if (statusRef.current !== 'live') updateStatus('live');
         }
     };
 
@@ -596,6 +728,7 @@ const CctvVideoPlayer = forwardRef(({
                     <img
                         ref={imgRef}
                         alt={camera?.nombre || 'Cámara'}
+                        onLoad={handleImgLoad}
                         className={`w-full h-full object-contain ${status === 'live' ? 'opacity-100' : 'opacity-0'}`}
                     />
                 ) : (
@@ -606,8 +739,12 @@ const CctvVideoPlayer = forwardRef(({
                         playsInline
                         controls={mode === 'playback'}
                         onLoadedMetadata={handleVideoReady}
+                        onLoadedData={handleVideoReady}
                         onCanPlay={handleVideoReady}
-                        onPlay={handleVideoReady}
+                        onPlaying={handleVideoReady}
+                        onTimeUpdate={handleVideoReady}
+                        onPlay={handleVideoPlay}
+                        onPause={handleVideoPause}
                         className={`w-full h-full object-contain ${status === 'live' ? 'opacity-100' : 'opacity-0'}`}
                     />
                 )}

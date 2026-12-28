@@ -105,7 +105,7 @@ async function resolveAlertRecipients(companyId, branchId) {
          JOIN usuario_empresa ue ON ue.usuario_id = u.id AND ue.empresa_id = ? AND ue.has_access = 1
          JOIN roles r ON r.id = ue.role_id
          LEFT JOIN usuario_sucursal us ON us.usuario_id = u.id AND us.sucursal_id = ?
-         WHERE u.is_active = 1
+         WHERE u.status = 'activo'
            AND (r.name = 'SuperAdmin' OR us.sucursal_id IS NOT NULL)`,
         [companyId, branchId]
     );

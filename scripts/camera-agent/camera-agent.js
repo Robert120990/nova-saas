@@ -17,7 +17,7 @@ const crypto = require('crypto');
 const zlib = require('zlib');
 const { spawn, spawnSync } = require('child_process');
 
-const AGENT_VERSION = '1.2.2';
+const AGENT_VERSION = '1.2.3';
 const DEFAULT_MSE_CODECS = 'avc1.640033,avc1.640032,avc1.64002A,avc1.640029,avc1.640028,avc1.64001F,avc1.4D002A,avc1.4D0029,avc1.4D0028,avc1.4D001F,avc1.42E028,avc1.42E01F,avc1.42E01E,avc1.42001F,hvc1.1.6.L153.B0,hvc1.1.6.L150.B0,hvc1.1.6.L120.B0,mp4a.40.2,mp4a.40.5,opus,flac';
 const MSE_HANDSHAKE_TIMEOUT_MS = 15000;
 const AUDIO_CODEC_REGEX = /^(mp4a|opus|flac|mp3|vorbis|ec-3|ac-3)/i;
@@ -1173,11 +1173,24 @@ let go2rtcDownloading = false;
 
 function findGo2rtcBinary() {
     const names = process.platform === 'win32'
-        ? ['go2rtc.exe', 'go2rtc_win64.exe', 'go2rtc_win32.exe']
+        ? [
+            'go2rtc.exe',
+            'go2rtc_windows_amd64.exe',
+            'go2rtc_windows_386.exe',
+            'go2rtc_windows_arm64.exe',
+            'go2rtc_win64.exe',
+            'go2rtc_win32.exe'
+        ]
         : ['go2rtc'];
     for (const n of names) {
         const candidate = path.join(__dirname, n);
         if (fs.existsSync(candidate)) return candidate;
+    }
+    if (process.platform === 'win32') {
+        try {
+            const match = fs.readdirSync(__dirname).find(f => /^go2rtc.*\.exe$/i.test(f));
+            if (match) return path.join(__dirname, match);
+        } catch { /* ignore */ }
     }
     return null;
 }

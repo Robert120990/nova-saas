@@ -45,10 +45,13 @@ const CctvMonitor = () => {
 
     useEffect(() => {
         if (!selectedBranchId && branches.length > 0) {
+            const sessionBranch = user?.branch_id
+                ? branches.find(b => String(b.id) === String(user.branch_id))
+                : null;
             const withDevices = branches.find(b => Number(b.devices_count) > 0);
-            setSelectedBranchId(String((withDevices || branches[0]).id));
+            setSelectedBranchId(String((sessionBranch || withDevices || branches[0]).id));
         }
-    }, [branches, selectedBranchId]);
+    }, [branches, selectedBranchId, user?.branch_id]);
 
     const currentBranch = branches.find(b => String(b.id) === String(selectedBranchId)) || null;
 
