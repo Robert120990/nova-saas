@@ -1041,6 +1041,10 @@ router.get('/gas-station/fusion/agent-config', checkPermission(fusionSettingsPer
 router.get('/gas-station/fusion/agent-launcher', checkPermission(fusionSettingsPerms), gasFusionController.getAgentLauncher);
 router.get('/gas-station/fusion/agent-script', checkPermission(fusionSettingsPerms), gasFusionController.getAgentScript);
 router.post('/gas-station/fusion/agent-sync', checkPermission(fusionSettingsPerms), gasFusionController.syncAgentConfig);
+const fusionMonitorPerms = ['view_gas_fusion_monitor', 'manage_fusion_settings', 'manage_gas_readings_closure', 'view_gas_readings_history', 'manage_gas_closeouts', 'manage_gas_settings'];
+router.get('/gas-station/fusion/transactions', checkPermission(fusionMonitorPerms), gasFusionController.getTransactions);
+router.get('/gas-station/fusion/transactions/export', checkPermission(fusionMonitorPerms), gasFusionController.exportTransactions);
+router.get('/gas-station/fusion/forecourt-snapshot', checkPermission(fusionMonitorPerms), gasFusionController.getForecourtSnapshot);
 
 // Gas Station - Expense Categories
 router.get('/gas-station/expense-categories', gasCloseoutController.getExpenseCategories);

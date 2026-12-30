@@ -8,6 +8,13 @@ const connectedAgents = new Map();
 // Registro de peticiones RPC pendientes: Map<requestId, { resolve, reject, timer }>
 const pendingRequests = new Map();
 
+// Handler para eventos push emitidos por el conector local (FUSION_EVENT)
+let agentEventHandler = null;
+
+function setEventHandler(fn) {
+    agentEventHandler = typeof fn === 'function' ? fn : null;
+}
+
 const wss = new WebSocket.Server({ noServer: true });
 
 wss.on('connection', (ws, req) => {
@@ -66,6 +73,18 @@ wss.on('connection', (ws, req) => {
                         pending.resolve(data.data);
                     } else {
                         pending.reject(new Error(data.error || 'Error reportado por el Conector Fusion local'));
+                    }
+                }
+                return;
+            }
+
+            if (data.type === 'FUSION_EVENT' && agentEventHandler && data.event) {
+                for (const k of keysToBind) {
+                    const [cId, bId] = k.split(':').map(Number);
+                    try {
+                        agentEventHandler(cId, bId, data.event, data.data);
+                    } catch (evtErr) {
+                        console.warn('[FusionAgent] Error procesando FUSION_EVENT:', evtErr.message);
                     }
                 }
             }
@@ -316,6 +335,38 @@ function getAgentScriptPath() {
     return null;
 }
 
+function notifyForecourtWatchers(companyId, branchId, activeCount, config = {}) {
+    const agent = resolveAgent(companyId, branchId);
+    if (!agent || !agent.ws || agent.ws.readyState !== WebSocket.OPEN) {
+        return false;
+    }
+    try {
+        if (activeCount > 0) {
+            agent.ws.send(JSON.stringify({
+                type: 'FUSION_STREAM_SUBSCRIBE',
+                payload: {
+                    intervalMs: 5000,
+                    config: {
+                        host: config.host,
+                        username: config.username,
+                        password: config.password,
+                        monitorMode: config.monitorMode || 'web_api',
+                        liveEndpoint: config.liveEndpoint || '',
+                        mrsHost: config.mrsHost || '',
+                        mrsPort: Number(config.mrsPort) || 3011
+                    }
+                }
+            }));
+        } else {
+            agent.ws.send(JSON.stringify({ type: 'FUSION_STREAM_UNSUBSCRIBE' }));
+        }
+        return true;
+    } catch (err) {
+        console.warn('[FusionAgent] Error enviando suscripción de stream:', err.message);
+        return false;
+    }
+}
+
 module.exports = {
     handleUpgrade,
     isAgentConnected,
@@ -323,5 +374,7 @@ module.exports = {
     callAgent,
     getOrGenerateAgentKey,
     getLauncherBatContent,
-    getAgentScriptPath
+    getAgentScriptPath,
+    setEventHandler,
+    notifyForecourtWatchers
 };

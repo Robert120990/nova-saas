@@ -30,7 +30,11 @@ let config = {
     agentKey: '',
     fusionHost: 'https://10.19.4.15',
     fusionUser: 'manager',
-    fusionPassword: ''
+    fusionPassword: '',
+    monitorMode: 'web_api',
+    liveEndpoint: '',
+    mrsHost: '',
+    mrsPort: 3011
 };
 
 for (const p of possibleConfigPaths) {
@@ -221,12 +225,385 @@ async function ffcAuthedRequest(endpoint, host, username, password, method = 'GE
     }
 }
 
-const fmtD = (d) => (!d || d.length !== 8 ? '' : `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`);
-const fmtT = (t) => (!t || t.length !== 6 ? '' : `${t.slice(0, 2)}:${t.slice(2, 4)}:${t.slice(4, 6)}`);
+const fmtD = (d) => (!d || String(d).length !== 8 ? '' : `${String(d).slice(0, 4)}-${String(d).slice(4, 6)}-${String(d).slice(6, 8)}`);
+const fmtT = (t) => (!t || String(t).length !== 6 ? '' : `${String(t).slice(0, 2)}:${String(t).slice(2, 4)}:${String(t).slice(4, 6)}`);
 const fmtDT = (d, t) => {
-    if (!d || d.length !== 8) return '';
-    const time = t && t.length === 6 ? `${t.slice(0, 2)}:${t.slice(2, 4)}:${t.slice(4, 6)}` : '00:00:00';
-    return `${d.slice(6, 8)}/${d.slice(4, 6)}/${d.slice(0, 4)} ${time}`;
+    const ds = String(d || '');
+    const ts = String(t || '');
+    if (ds.length !== 8) return '';
+    const time = ts.length === 6 ? `${ts.slice(0, 2)}:${ts.slice(2, 4)}:${ts.slice(4, 6)}` : '00:00:00';
+    return `${ds.slice(6, 8)}/${ds.slice(4, 6)}/${ds.slice(0, 4)} ${time}`;
+};
+
+function todayYMD() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+}
+
+function generateFusionToken(len = 6) {
+    const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+    let out = '';
+    for (let i = 0; i < len; i++) out += chars[Math.floor(Math.random() * chars.length)];
+    return out;
+}
+
+function toNum(v, fallback = 0) {
+    const n = parseFloat(v);
+    return Number.isFinite(n) ? n : fallback;
+}
+
+function parseFusionRows(rawRows) {
+    return (Array.isArray(rawRows) ? rawRows : []).map((r) => {
+        const obj = {};
+        for (const col of (r?.row || [])) obj[col.name] = col.value;
+        return obj;
+    });
+}
+
+function parseTransactionRow(obj) {
+    const endDate = String(obj.endDate || '').trim();
+    const endTime = String(obj.endTime || '').trim();
+    const endDateIso = fmtD(endDate);
+    const endTimeFormatted = fmtT(endTime);
+    const endFormatted = fmtDT(endDate, endTime);
+    const timestampIso = endDateIso && endTimeFormatted ? `${endDateIso}T${endTimeFormatted}` : '';
+
+    return {
+        saleId: String(obj.saleId ?? '').trim(),
+        saleIdNum: Number(obj.saleId) || 0,
+        endDate,
+        endTime,
+        endDateIso,
+        endTimeFormatted,
+        endFormatted,
+        timestampIso,
+        pumpId: Number(obj.pumpId) || 0,
+        hoseId: Number(obj.hoseId) || 0,
+        gradeId: obj.gradeId !== undefined && obj.gradeId !== null ? String(obj.gradeId).trim() : '',
+        volume: toNum(obj.volume),
+        volumeTC: toNum(obj.volumeTC),
+        amount: toNum(obj.amount),
+        price: toNum(obj.price),
+        initialVolume: toNum(obj.initialVolume),
+        initialVolumeTC: toNum(obj.initialVolumeTC),
+        finalVolume: toNum(obj.finalVolume),
+        finalVolumeTC: toNum(obj.finalVolumeTC),
+        temperature: obj.temperature !== undefined && obj.temperature !== '' ? toNum(obj.temperature) : null,
+        saleType: String(obj.saleType ?? '').trim(),
+        paymentType: String(obj.paymentType ?? '').trim(),
+        mercadoPagoId: String(obj.mercadoPagoId ?? '').trim()
+    };
+}
+
+function calcSecondsSince(tx) {
+    if (!tx || !tx.timestampIso) return null;
+    const ms = new Date(tx.timestampIso).getTime();
+    if (!Number.isFinite(ms)) return null;
+    return Math.max(0, Math.floor((Date.now() - ms) / 1000));
+}
+
+function normalizeLivePumpState(rawStatus) {
+    const s = String(rawStatus || '').trim().toLowerCase();
+    if (/(fuel|dispens|deliver|busy|pumping)/.test(s)) return 'fueling';
+    if (/(call|lift|nozzle|hook|request)/.test(s)) return 'calling';
+    if (/(auth|ready|approved|preset)/.test(s)) return 'authorized';
+    if (/(off|error|stop|closed|fault|lock)/.test(s)) return 'offline';
+    return 'idle';
+}
+
+function extractLivePumpsArray(raw) {
+    if (!raw) return [];
+    if (Array.isArray(raw)) return raw;
+    if (Array.isArray(raw.pumps)) return raw.pumps;
+    if (Array.isArray(raw.data)) return raw.data;
+    if (Array.isArray(raw.list)) return raw.list;
+    return [];
+}
+
+function buildForecourtSnapshotFromTransactions(transactions, options = {}) {
+    const {
+        recentThresholdSec = 180,
+        liveOverrides = [],
+        source = 'web_api',
+        monitorMode = 'web_api',
+        mrsStatus = 'disabled'
+    } = options;
+
+    const txList = Array.isArray(transactions) ? [...transactions] : [];
+    txList.sort((a, b) => {
+        if (b.timestampIso && a.timestampIso && b.timestampIso !== a.timestampIso) {
+            return b.timestampIso.localeCompare(a.timestampIso);
+        }
+        return (b.saleIdNum || 0) - (a.saleIdNum || 0);
+    });
+
+    const pumpMap = new Map();
+    const ensurePump = (pumpId) => {
+        const id = Number(pumpId);
+        if (!id) return null;
+        if (!pumpMap.has(id)) {
+            pumpMap.set(id, {
+                pumpId: id,
+                status: 'idle',
+                activeNozzle: null,
+                activeGradeId: '',
+                liveVolume: 0,
+                liveAmount: 0,
+                livePpu: 0,
+                lastSale: null,
+                recentSales: [],
+                nozzlesMap: new Map(),
+                secondsSinceLastSale: null,
+                source
+            });
+        }
+        return pumpMap.get(id);
+    };
+
+    for (const tx of txList) {
+        const pump = ensurePump(tx.pumpId);
+        if (!pump) continue;
+        if (!pump.lastSale) pump.lastSale = tx;
+        if (pump.recentSales.length < 12) pump.recentSales.push(tx);
+        if (tx.hoseId > 0 && !pump.nozzlesMap.has(tx.hoseId)) {
+            pump.nozzlesMap.set(tx.hoseId, {
+                hoseId: tx.hoseId,
+                gradeId: tx.gradeId,
+                lastPrice: tx.price
+            });
+        }
+    }
+
+    for (const pump of pumpMap.values()) {
+        pump.secondsSinceLastSale = calcSecondsSince(pump.lastSale);
+        if (pump.secondsSinceLastSale !== null && pump.secondsSinceLastSale <= recentThresholdSec) {
+            pump.status = 'recent_sale';
+        }
+    }
+
+    const appliedLive = Array.isArray(liveOverrides) ? liveOverrides : [];
+    for (const lp of appliedLive) {
+        const pumpId = Number(lp.pumpId ?? lp.pump_id ?? lp.id ?? lp.pumpNo);
+        const pump = ensurePump(pumpId);
+        if (!pump) continue;
+        const normStatus = normalizeLivePumpState(lp.status ?? lp.state ?? lp.pumpState);
+        pump.status = normStatus;
+        pump.activeNozzle = lp.activeNozzle ?? lp.nozzle ?? lp.hoseId ?? pump.activeNozzle;
+        pump.activeGradeId = String(lp.activeGradeId ?? lp.grade ?? lp.gradeId ?? pump.activeGradeId ?? '');
+        pump.liveVolume = toNum(lp.liveVolume ?? lp.volume ?? pump.liveVolume);
+        pump.liveAmount = toNum(lp.liveAmount ?? lp.amount ?? pump.liveAmount);
+        pump.livePpu = toNum(lp.livePpu ?? lp.price ?? lp.ppu ?? pump.livePpu);
+        pump.source = lp.source || source;
+    }
+
+    const pumps = Array.from(pumpMap.values())
+        .sort((a, b) => a.pumpId - b.pumpId)
+        .map(p => ({
+            pumpId: p.pumpId,
+            status: p.status,
+            activeNozzle: p.activeNozzle,
+            activeGradeId: p.activeGradeId,
+            liveVolume: Number(p.liveVolume.toFixed(3)),
+            liveAmount: Number(p.liveAmount.toFixed(2)),
+            livePpu: Number(p.livePpu.toFixed(3)),
+            lastSale: p.lastSale,
+            recentSales: p.recentSales,
+            nozzles: Array.from(p.nozzlesMap.values()).sort((a, b) => a.hoseId - b.hoseId),
+            secondsSinceLastSale: p.secondsSinceLastSale,
+            source: p.source
+        }));
+
+    let totalVolume = 0;
+    let totalAmount = 0;
+    for (const tx of txList) {
+        totalVolume += tx.volume;
+        totalAmount += tx.amount;
+    }
+
+    const latestSaleId = txList[0]?.saleId || '';
+    const statusHash = `${latestSaleId}|${pumps.map(p => `${p.pumpId}:${p.status}:${p.activeNozzle || ''}:${p.liveAmount}:${p.lastSale?.saleId || ''}`).join(',')}`;
+
+    return {
+        pumps,
+        recentTransactions: txList.slice(0, 20),
+        latestSaleId,
+        statusHash,
+        summary: {
+            pumpCount: pumps.length,
+            activeCount: pumps.filter(p => ['fueling', 'calling', 'authorized'].includes(p.status)).length,
+            recentCount: pumps.filter(p => p.status === 'recent_sale').length,
+            transactionCount: txList.length,
+            totalVolume: Number(totalVolume.toFixed(3)),
+            totalAmount: Number(totalAmount.toFixed(2))
+        },
+        monitorMode,
+        activeSource: source,
+        mrsStatus,
+        liveCapabilities: {
+            supportsRealTimeNozzle: source === 'web_api_live' || source === 'mrs_tcp',
+            provider: source,
+            mrsReady: true
+        },
+        fetchedAt: new Date().toISOString()
+    };
+}
+
+async function fetchAllTransactionsLocal(payload, host, user, pass) {
+    const dateStart = payload?.dateStart || todayYMD();
+    const dateEnd = payload?.dateEnd || dateStart;
+    const rawPumpId = payload?.pumpId;
+    const pumpNumber = (rawPumpId !== undefined && rawPumpId !== null && rawPumpId !== '' && Number(rawPumpId) > 0)
+        ? Number(rawPumpId)
+        : -1;
+
+    const reqBody = {
+        dateStart,
+        dateEnd,
+        timeStart: payload?.timeStart || '00:00:00',
+        timeEnd: payload?.timeEnd || '23:59:59',
+        genericNumber1: pumpNumber,
+        genericString2: payload?.genericString2 || '',
+        startIndex: Number(payload?.startIndex) || 0,
+        token: payload?.token || generateFusionToken(6)
+    };
+
+    const res = await ffcAuthedRequest('/fusion/data/allTransactions', host, user, pass, 'POST', reqBody);
+    const rawRows = res.data?.data || [];
+    const header = res.data?.header || {};
+    const transactions = parseFusionRows(rawRows).map(parseTransactionRow);
+
+    return {
+        header,
+        transactions,
+        total: header.total ?? transactions.length,
+        fetchedAt: new Date().toISOString()
+    };
+}
+
+/**
+ * Adaptador Opción B (MRS / TCP nativo) — Estructura lista y compatible.
+ * Cuando se habilite el canal TCP de solo monitoreo en Fusion (ej. puerto 3011),
+ * este adaptador normaliza EVT_PUMP_STATUS_CHANGE, EVT_PUMP_DELIVERY_PROGRESS y
+ * EVT_SALE_COMPLETE hacia el mismo esquema de bomba usado por Opción A.
+ */
+const mrsTcpProvider = {
+    connected: false,
+    pumpStates: new Map(),
+    normalizeEvent(eventType, fields = {}) {
+        const pumpId = Number(fields.pumpId ?? fields.pump ?? fields.ID);
+        if (!pumpId) return null;
+        const prev = this.pumpStates.get(pumpId) || { pumpId, status: 'idle', source: 'mrs_tcp' };
+        if (eventType === 'EVT_PUMP_STATUS_CHANGE') {
+            return {
+                ...prev,
+                status: normalizeLivePumpState(fields.status ?? fields.state),
+                activeNozzle: Number(fields.hoseId ?? fields.nozzle ?? prev.activeNozzle) || null,
+                activeGradeId: String(fields.gradeId ?? fields.grade ?? prev.activeGradeId ?? ''),
+                source: 'mrs_tcp'
+            };
+        }
+        if (eventType === 'EVT_PUMP_DELIVERY_PROGRESS') {
+            return {
+                ...prev,
+                status: 'fueling',
+                activeNozzle: Number(fields.hoseId ?? fields.nozzle ?? prev.activeNozzle) || null,
+                activeGradeId: String(fields.gradeId ?? fields.grade ?? prev.activeGradeId ?? ''),
+                liveVolume: toNum(fields.volume ?? prev.liveVolume),
+                liveAmount: toNum(fields.amount ?? prev.liveAmount),
+                livePpu: toNum(fields.ppu ?? fields.price ?? prev.livePpu),
+                source: 'mrs_tcp'
+            };
+        }
+        if (eventType === 'EVT_SALE_COMPLETE') {
+            return {
+                ...prev,
+                status: 'recent_sale',
+                liveVolume: 0,
+                liveAmount: 0,
+                source: 'mrs_tcp'
+            };
+        }
+        return prev;
+    },
+    async getSnapshot(payload, host, user, pass) {
+        if (!this.connected) {
+            const fallback = await webApiProvider.getSnapshot(payload, host, user, pass);
+            return {
+                ...fallback,
+                monitorMode: 'mrs_tcp',
+                activeSource: fallback.activeSource,
+                mrsStatus: 'standby_fallback'
+            };
+        }
+        const txData = await fetchAllTransactionsLocal({ dateStart: payload?.date || todayYMD() }, host, user, pass);
+        return buildForecourtSnapshotFromTransactions(txData.transactions, {
+            liveOverrides: Array.from(this.pumpStates.values()),
+            source: 'mrs_tcp',
+            monitorMode: 'mrs_tcp',
+            mrsStatus: 'connected'
+        });
+    }
+};
+
+/**
+ * Adaptador Opción A (Web API FusionJS) — Activo por defecto.
+ */
+const webApiProvider = {
+    async getSnapshot(payload, host, user, pass) {
+        const targetDate = payload?.date || todayYMD();
+        let txData = await fetchAllTransactionsLocal({
+            dateStart: targetDate,
+            dateEnd: targetDate,
+            timeStart: '00:00:00',
+            timeEnd: '23:59:59'
+        }, host, user, pass);
+
+        // Si el día actual aún no tiene transacciones, consultar ventana de 24h (ayer..hoy)
+        if (txData.transactions.length === 0 && !payload?.date) {
+            const yesterday = new Date();
+            yesterday.setDate(yesterday.getDate() - 1);
+            const yStr = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
+            txData = await fetchAllTransactionsLocal({
+                dateStart: yStr,
+                dateEnd: targetDate,
+                timeStart: '00:00:00',
+                timeEnd: '23:59:59'
+            }, host, user, pass);
+        }
+
+        const liveEndpoint = String(payload?.config?.liveEndpoint ?? config.liveEndpoint ?? '').trim();
+        let liveOverrides = [];
+        let activeSource = 'web_api';
+
+        if (liveEndpoint) {
+            try {
+                const ep = liveEndpoint.startsWith('/') ? liveEndpoint : `/${liveEndpoint}`;
+                const liveRes = await ffcAuthedRequest(ep, host, user, pass, 'GET');
+                const parsedLive = extractLivePumpsArray(liveRes.data);
+                if (parsedLive.length > 0) {
+                    liveOverrides = parsedLive.map(p => ({ ...p, source: 'web_api_live' }));
+                    activeSource = 'web_api_live';
+                }
+            } catch (e) {
+                log(`[AVISO] liveEndpoint (${liveEndpoint}) no disponible, usando transacciones: ${e.message}`);
+            }
+        }
+
+        return buildForecourtSnapshotFromTransactions(txData.transactions, {
+            liveOverrides,
+            source: activeSource,
+            monitorMode: 'web_api',
+            mrsStatus: 'standby'
+        });
+    }
+};
+
+const forecourtProviders = {
+    web_api: webApiProvider,
+    mrs_tcp: mrsTcpProvider
 };
 
 // Implementación de operaciones locales sobre Fusion FFC
@@ -393,6 +770,16 @@ async function handleAction(action, payload) {
         };
     }
 
+    if (action === 'getAllTransactions') {
+        return await fetchAllTransactionsLocal(payload || {}, host, user, pass);
+    }
+
+    if (action === 'getForecourtSnapshot') {
+        const mode = String(payload?.config?.monitorMode || config.monitorMode || 'web_api').trim().toLowerCase();
+        const provider = forecourtProviders[mode] || forecourtProviders.web_api;
+        return await provider.getSnapshot(payload || {}, host, user, pass);
+    }
+
     throw new Error(`Acción desconocida: ${action}`);
 }
 
@@ -433,6 +820,46 @@ function startAgent() {
 
     let ws;
     let heartbeatTimer = null;
+    let streamTimer = null;
+    let streamInFlight = false;
+    let lastStreamHash = '';
+
+    const stopStream = () => {
+        if (streamTimer) {
+            clearInterval(streamTimer);
+            streamTimer = null;
+        }
+        streamInFlight = false;
+        lastStreamHash = '';
+    };
+
+    const startStream = (streamPayload = {}) => {
+        stopStream();
+        const rawInterval = Number(streamPayload?.intervalMs) || 5000;
+        const intervalMs = Math.max(4000, rawInterval);
+        const tick = async () => {
+            if (streamInFlight || !ws || ws.readyState !== WSClass.OPEN) return;
+            streamInFlight = true;
+            try {
+                const snapshot = await handleAction('getForecourtSnapshot', { config: streamPayload?.config || {} });
+                if (snapshot && snapshot.statusHash !== lastStreamHash) {
+                    lastStreamHash = snapshot.statusHash;
+                    ws.send(JSON.stringify({
+                        type: 'FUSION_EVENT',
+                        event: 'forecourt_pumps_update',
+                        data: snapshot
+                    }));
+                }
+            } catch (err) {
+                log(`[Stream] Advertencia leyendo pista: ${err.message}`);
+            } finally {
+                streamInFlight = false;
+            }
+        };
+        log(`[Stream] Suscripción en vivo activada (cada ${intervalMs / 1000}s)`);
+        tick();
+        streamTimer = setInterval(tick, intervalMs);
+    };
 
     try {
         ws = new WSClass(fullUrl);
@@ -484,6 +911,17 @@ function startAgent() {
 
             if (msg.type === 'PONG') return;
 
+            if (msg.type === 'FUSION_STREAM_SUBSCRIBE') {
+                startStream(msg.payload || {});
+                return;
+            }
+
+            if (msg.type === 'FUSION_STREAM_UNSUBSCRIBE') {
+                log('[Stream] Suscripción en vivo detenida (sin visores activos).');
+                stopStream();
+                return;
+            }
+
             if (msg.type === 'FUSION_REQUEST') {
                 log(`📥 Petición de la nube: [${msg.action}] (Req: ${msg.requestId.slice(0, 8)})`);
                 try {
@@ -512,6 +950,7 @@ function startAgent() {
 
     ws.onclose = (event) => {
         clearInterval(heartbeatTimer);
+        stopStream();
         const reason = event.reason ? ` (${event.reason})` : '';
         const hint1006 = event.code === 1006 
             ? ' -> El servidor SaaS rechazo la conexion. Revise que la clave (agentKey) corresponda a la Estacion #' + config.branchId + '.'

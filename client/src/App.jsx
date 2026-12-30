@@ -31,6 +31,7 @@ const SmtpConfig = lazyWithRetry(() => import('./pages/SmtpConfig'));
 const SystemSettings = lazyWithRetry(() => import('./pages/SystemSettings'));
 const ThemeSettings = lazyWithRetry(() => import('./pages/ThemeSettings'));
 const FusionConfig = lazyWithRetry(() => import('./pages/FusionConfig'));
+const GasFusionMonitor = lazyWithRetry(() => import('./pages/GasFusionMonitor'));
 const LocalAgentsConfig = lazyWithRetry(() => import('./pages/LocalAgentsConfig'));
 const ServerTerminal = lazyWithRetry(() => import('./pages/ServerTerminal'));
 const NotificacionesConfig = lazyWithRetry(() => import('./pages/NotificacionesConfig'));
@@ -384,6 +385,7 @@ function App() {
                         <Route path="/gas-station/nozzles" element={<Nozzles />} />
                         <Route path="/gas-station/tanks" element={<Tanks />} />
                         <Route path="/gas-station/cierre-lecturas" element={<GasCloseout />} />
+                        <Route path="/gas-station/monitor-fusion" element={<GasFusionMonitor />} />
                         <Route path="/gas-station/pedidos" element={<GasOrders />} />
                         <Route path="/gas-station/historial-lecturas" element={<GasReadingHistory />} />
                         <Route path="/gas-station/expense-categories" element={<GasExpenseCategories />} />
