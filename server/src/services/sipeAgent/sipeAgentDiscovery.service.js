@@ -229,7 +229,10 @@ async function discoverBranchServices(companyId, branchId) {
             `SELECT setting_key, setting_value
              FROM gas_station_settings
              WHERE company_id = ? AND branch_id = ?
-               AND setting_key IN ('fusion_host', 'fusion_user', 'fusion_password', 'fusion_agent_key')`,
+               AND setting_key IN (
+                   'fusion_host', 'fusion_user', 'fusion_password', 'fusion_agent_key',
+                   'fusion_monitor_mode', 'fusion_live_endpoint', 'fusion_mrs_host', 'fusion_mrs_port'
+               )`,
             [cid, bid]
         );
         const fMap = {};
@@ -245,7 +248,11 @@ async function discoverBranchServices(companyId, branchId) {
                     agentKey: fusionKey,
                     fusionHost: String(fMap.fusion_host).trim(),
                     fusionUser: fMap.fusion_user || '',
-                    fusionPassword: fMap.fusion_password || ''
+                    fusionPassword: fMap.fusion_password || '',
+                    monitorMode: fMap.fusion_monitor_mode === 'mrs_tcp' ? 'mrs_tcp' : 'web_api',
+                    liveEndpoint: fMap.fusion_live_endpoint ? String(fMap.fusion_live_endpoint).trim() : '',
+                    mrsHost: fMap.fusion_mrs_host ? String(fMap.fusion_mrs_host).trim() : '',
+                    mrsPort: fMap.fusion_mrs_port ? (parseInt(fMap.fusion_mrs_port, 10) || 3011) : 3011
                 }
             };
         }

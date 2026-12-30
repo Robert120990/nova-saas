@@ -14,6 +14,8 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 
+const AGENT_VERSION = '1.1.0';
+
 // Cargar configuración local (soportando posible extensión oculta .txt en Windows)
 const possibleConfigPaths = [
     path.join(__dirname, 'config.json'),
