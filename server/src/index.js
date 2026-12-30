@@ -12,6 +12,7 @@ const { syncAllCrtCertificates } = require('./utils/certSync');
 const { ensureGasCreditosSaleLinkSchema } = require('./services/gasCloseout/gasCreditoSaleLink.service');
 const releaseStateService = require('./services/releaseState.service');
 const { ensureRoleUpdatePolicyColumn } = require('./controllers/role.controller');
+const { ensureCctvHealthSchema, startCctvHealthMonitor, stopCctvHealthMonitor } = require('./services/cctv/cctvHealthMonitor.service');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -147,6 +148,10 @@ app.get(['/health', '/api/health'], (req, res) => {
         version: current.commit,
         commit: current.commit,
         appVersion: current.version,
+        softCommit: current.softCommit || null,
+        softVersion: current.softVersion || null,
+        softCommits: Array.isArray(current.softCommits) ? current.softCommits : [],
+        silent: Boolean(current.silent),
         summary: current.summary || '',
         notes: Array.isArray(current.notes) ? current.notes : [],
         publishedAt: current.publishedAt || null,
@@ -252,6 +257,10 @@ const server = http.createServer(app);
 initWebSocket(server, {
     version: initialVersionInfo.version,
     commit: initialVersionInfo.commit,
+    softCommit: initialVersionInfo.softCommit || null,
+    softVersion: initialVersionInfo.softVersion || null,
+    softCommits: Array.isArray(initialVersionInfo.softCommits) ? initialVersionInfo.softCommits : [],
+    silent: Boolean(initialVersionInfo.silent),
     summary: initialVersionInfo.summary || '',
     notes: initialVersionInfo.notes || [],
     publishedAt: initialVersionInfo.publishedAt || null,
@@ -274,6 +283,10 @@ const versionWatcherInterval = setInterval(() => {
         setAppVersion({
             version: current.version,
             commit: current.commit,
+            softCommit: current.softCommit || null,
+            softVersion: current.softVersion || null,
+            softCommits: Array.isArray(current.softCommits) ? current.softCommits : [],
+            silent: Boolean(current.silent),
             summary: current.summary || '',
             notes: current.notes || [],
             publishedAt: current.publishedAt || null,
@@ -297,6 +310,7 @@ const gracefulShutdown = async (signal) => {
     clearInterval(versionWatcherInterval);
     try { stopRetentionCleanupCron(); } catch { /* ignore */ }
     try { stopTelegramBot(); } catch { /* ignore */ }
+    try { stopCctvHealthMonitor(); } catch { /* ignore */ }
 
     // 1. Dejar de aceptar nuevas conexiones HTTP pero drenar las activas
     if (server.listening) {
@@ -352,6 +366,10 @@ ensureRoleUpdatePolicyColumn().catch(err => {
     console.error('[Startup] Error verifying roles.update_policy schema:', err.message);
 });
 
+ensureCctvHealthSchema().catch(err => {
+    console.error('[Startup] Error verifying CCTV health schema:', err.message);
+});
+
 server.listen(PORT, () => {
     console.log(`Servidor SaaS corriendo en puerto ${PORT}`);
     startTelegramBot();
@@ -360,6 +378,7 @@ server.listen(PORT, () => {
     startRrsAutoSyncCron();
     startEnergyAutoSyncCron();
     startRetentionCleanupCron();
+    startCctvHealthMonitor();
     preloadHaciendaCatalogs();
     syncAllCrtCertificates();
     if (typeof process.send === 'function') {

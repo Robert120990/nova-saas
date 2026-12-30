@@ -33,6 +33,7 @@ const ThemeSettings = lazyWithRetry(() => import('./pages/ThemeSettings'));
 const FusionConfig = lazyWithRetry(() => import('./pages/FusionConfig'));
 const GasFusionMonitor = lazyWithRetry(() => import('./pages/GasFusionMonitor'));
 const LocalAgentsConfig = lazyWithRetry(() => import('./pages/LocalAgentsConfig'));
+const CctvMonitor = lazyWithRetry(() => import('./pages/CctvMonitor'));
 const ServerTerminal = lazyWithRetry(() => import('./pages/ServerTerminal'));
 const NotificacionesConfig = lazyWithRetry(() => import('./pages/NotificacionesConfig'));
 const NotificacionesLista = lazyWithRetry(() => import('./pages/NotificacionesLista'));
@@ -297,6 +298,7 @@ function App() {
                         <Route path="/configuracion/tema" element={<ThemeSettings />} />
                         <Route path="/configuracion/fusion-ffc" element={<FusionConfig />} />
                         <Route path="/configuracion/agentes" element={<LocalAgentsConfig />} />
+                        <Route path="/seguridad/camaras" element={<CctvMonitor />} />
                         <Route path="/configuracion/servidor" element={<ServerMetrics />} />
                         <Route path="/configuracion/terminal" element={<ServerTerminal />} />
                         <Route path="/configuracion/logs" element={<Navigate to="/configuracion/servidor" replace />} />

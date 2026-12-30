@@ -1037,7 +1037,12 @@ const GasCloseout = () => {
             setClosedSummaryData({
                 id: closeoutId,
                 numero_turno: numeroTurno,
-                fecha_turno: fechaTurno
+                fecha_turno: fechaTurno,
+                complementariasInfo: {
+                    count: editData?.complementarias_count || 0,
+                    total: editData?.complementarias_total || 0,
+                    shifts: editData?.complementarias_shifts || []
+                }
             });
         },
         onError: (error) => {
@@ -1920,6 +1925,9 @@ const GasCloseout = () => {
             }
             setShowDiferenciasModal(false);
             setShowConfirmComplementaria(false);
+            queryClient.invalidateQueries({ queryKey: ['gas-closeout-edit'] });
+            queryClient.invalidateQueries({ queryKey: ['gas-closeouts'] });
+            queryClient.invalidateQueries({ queryKey: ['shifts'] });
         },
         onError: (error) => {
             if (handleCloseoutNotFound(error)) return;
@@ -2496,9 +2504,10 @@ const GasCloseout = () => {
     };
 
     const handleOpenDiferencias = () => {
+        const linkedShiftId = editData?.complementarias_shifts?.[0]?.shift_id;
         setShowDiferenciasModal(true);
         setDiferenciasLoading(false);
-        setTargetShiftId('');
+        setTargetShiftId(linkedShiftId ? String(linkedShiftId) : '');
         setDiferenciasData(null);
         setCloseoutBranchId(editData?.branch_id || user?.branch_id || null);
     };
@@ -3276,6 +3285,20 @@ const GasCloseout = () => {
                                 {estado === 'cerrado' ? <Lock size={12} /> : estado === 'reabierto' ? <LockOpen size={12} /> : <Unlock size={12} />}
                                 {estado === 'cerrado' ? 'Cerrado' : estado === 'reabierto' ? 'Reabierto' : 'Abierto'}
                             </span>
+                            <button
+                                type="button"
+                                onClick={handleOpenDiferencias}
+                                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-bold transition-colors ${
+                                    (editData?.complementarias_count || 0) > 0
+                                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
+                                        : 'bg-slate-100 text-slate-600 border border-slate-200 hover:bg-slate-200/70'
+                                }`}
+                                title="Ver detalle de complementarias y comparativa Lecturas vs Ventas"
+                            >
+                                {(editData?.complementarias_count || 0) > 0
+                                    ? `Complementarias: ${(editData.complementarias_shifts || []).map(cs => `Corte #${cs.shift_number || '—'} (${cs.pos_name || 'POS'})`).join(', ') || `${editData.complementarias_count} DTE`}`
+                                    : 'Sin complementarias'}
+                            </button>
                             <GasCloseoutPrintMenu
                                 closeoutId={closeoutId}
                                 estado={estado}
@@ -4051,6 +4074,7 @@ const GasCloseout = () => {
                     selectedTargetShift={selectedTargetShift}
                     diferenciasLoading={diferenciasLoading}
                     diferenciasData={diferenciasData}
+                    complementariasShifts={editData?.complementarias_shifts || []}
                     showConfirmComplementaria={showConfirmComplementaria}
                     setShowConfirmComplementaria={setShowConfirmComplementaria}
                     generarComplementariaMutation={generarComplementariaMutation}
@@ -4108,6 +4132,15 @@ const GasCloseout = () => {
                 allDespachadores={allDespachadores}
                 onSave={handleModalSave}
                 closeoutId={closeoutId}
+            />
+            <GasCloseoutSuccessModal
+                isOpen={Boolean(closedSummaryData)}
+                onClose={() => setClosedSummaryData(null)}
+                closeoutId={closedSummaryData?.id}
+                numeroTurno={closedSummaryData?.numero_turno}
+                fechaTurno={closedSummaryData?.fecha_turno}
+                complementariasInfo={closedSummaryData?.complementariasInfo}
+                onPrintSummary={handlePdf}
             />
             </>
         );
@@ -4266,6 +4299,7 @@ const GasCloseout = () => {
                 closeoutId={closedSummaryData?.id}
                 numeroTurno={closedSummaryData?.numero_turno}
                 fechaTurno={closedSummaryData?.fecha_turno}
+                complementariasInfo={closedSummaryData?.complementariasInfo}
                 onPrintSummary={handlePdf}
             />
         </div>

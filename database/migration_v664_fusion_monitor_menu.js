@@ -21,7 +21,7 @@ function parsePermissions(raw) {
 }
 
 async function migrate() {
-    console.log('--- Migration v335: Menú Gasolinera -> Monitor y Transacciones Fusion ---');
+    console.log('--- Migration v664: Menú Gasolinera -> Monitor y Transacciones Fusion ---');
 
     const [parentRows] = await pool.query(
         "SELECT id FROM menu_items WHERE label = 'Gasolinera' AND parent_id IS NULL LIMIT 1"

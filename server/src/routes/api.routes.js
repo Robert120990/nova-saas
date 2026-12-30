@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { verifyToken, checkPermission } = require('../middlewares/auth');
+const { verifyToken, checkPermission, checkRole } = require('../middlewares/auth');
 const tenantMiddleware = require('../middlewares/tenant');
 const idempotencyMiddleware = require('../middlewares/idempotency.middleware');
 const upload = require('../config/upload');
@@ -304,6 +304,8 @@ const restaurantRoutes = require('./restaurant.routes');
 const agentTaskRoutes = require('./agentTask.routes');
 const ticketRoutes = require('./ticket.routes');
 const printAgentController = require('../controllers/printAgent.controller');
+const cctvController = require('../controllers/cctv.controller');
+const sipeAgentController = require('../controllers/sipeAgent.controller');
 
 // Public routes
 router.get('/settings/public', settingsController.getPublicSettings);
@@ -342,6 +344,15 @@ router.get('/rh/biometric/agent-script', rhBiometricController.downloadAgentScri
 router.get('/print-agent/version', printAgentController.getVersion);
 router.get('/print-agent/script', printAgentController.downloadScript);
 router.get('/print-agent/qr', printAgentController.generateQrPng);
+
+// Rutas públicas de Conector Local CCTV (auto-actualización)
+router.get('/cctv/agent/version', cctvController.getAgentVersion);
+router.get('/cctv/agent/script', cctvController.downloadAgentScript);
+
+// Rutas públicas de Agente Unificado SIPE (manifiesto y auto-actualización de núcleo y módulos)
+router.get('/sipe-agent/manifest', sipeAgentController.getManifest);
+router.get('/sipe-agent/script', sipeAgentController.downloadCoreScript);
+router.get('/sipe-agent/module/:name', sipeAgentController.downloadModuleScript);
 
 // Routes
 router.use(verifyToken);
@@ -1573,6 +1584,52 @@ router.use('/restaurant', restaurantRoutes);
 
 // AI Agent Background Tasks
 router.use('/agent-tasks', agentTaskRoutes);
+
+// CCTV / Monitoreo de Cámaras
+// Visualización: SuperAdmin, Admin o cualquier rol con permiso view_cctv_cameras asignado en Roles.
+// Configuración de grabadores/cámaras/agentes: EXCLUSIVA de SuperAdmin y Admin.
+const allowCctvView = (req, res, next) => {
+    if (req.user && (req.user.role === 'SuperAdmin' || req.user.role === 'Admin')) {
+        return next();
+    }
+    return checkPermission('view_cctv_cameras')(req, res, next);
+};
+const allowCctvAdmin = checkRole(['SuperAdmin', 'Admin']);
+
+router.get('/cctv/branches', allowCctvView, cctvController.listBranchesWithCctv);
+router.get('/cctv/devices', allowCctvView, cctvController.listDevices);
+router.get('/cctv/cameras', allowCctvView, cctvController.listCameras);
+router.post('/cctv/stream-token', allowCctvView, cctvController.createStreamToken);
+router.get('/cctv/cameras/:id/snapshot', allowCctvView, cctvController.captureSnapshot);
+router.get('/cctv/cameras/:id/recording-days', allowCctvView, cctvController.getRecordingDays);
+router.post('/cctv/cameras/:id/recordings', allowCctvView, cctvController.searchRecordings);
+router.post('/cctv/cameras/:id/download-clip', allowCctvView, cctvController.downloadClip);
+router.get('/cctv/agent/status', allowCctvView, cctvController.getAgentStatus);
+router.post('/cctv/branches/:branchId/health-check', allowCctvView, cctvController.runBranchHealthCheck);
+
+router.post('/cctv/devices', allowCctvAdmin, cctvController.createDevice);
+router.put('/cctv/devices/:id', allowCctvAdmin, cctvController.updateDevice);
+router.delete('/cctv/devices/:id', allowCctvAdmin, cctvController.deleteDevice);
+router.post('/cctv/devices/:id/sync-channels', allowCctvAdmin, cctvController.syncDeviceChannels);
+router.post('/cctv/devices/:id/probe', allowCctvAdmin, cctvController.probeDevice);
+router.put('/cctv/cameras/:id', allowCctvAdmin, cctvController.updateCamera);
+router.delete('/cctv/cameras/:id', allowCctvAdmin, cctvController.deleteCamera);
+router.post('/cctv/agent/rotate-key', allowCctvAdmin, cctvController.rotateKey);
+router.get('/cctv/agent/package.zip', allowCctvAdmin, cctvController.downloadPackageZip);
+
+// Agente Unificado SIPE (Impresión POS + Auto-Líder Fusion / CCTV / Biométrico por sucursal)
+const allowLocalAgents = (req, res, next) => {
+    if (req.user && (req.user.role === 'SuperAdmin' || req.user.role === 'Admin')) {
+        return next();
+    }
+    return checkPermission('manage_local_agents')(req, res, next);
+};
+router.get('/sipe-agent/branches', allowLocalAgents, sipeAgentController.listBranches);
+router.get('/sipe-agent/status', allowLocalAgents, sipeAgentController.getBranchStatus);
+router.get('/sipe-agent/package.zip', allowLocalAgents, sipeAgentController.downloadPackageZip);
+router.post('/sipe-agent/set-leader', allowLocalAgents, sipeAgentController.setPreferredLeader);
+router.post('/sipe-agent/update-all', allowLocalAgents, sipeAgentController.triggerUpdateAll);
+router.post('/sipe-agent/rotate-key', allowLocalAgents, sipeAgentController.rotateKey);
 
 // Support Tickets System
 router.use('/tickets', ticketRoutes);

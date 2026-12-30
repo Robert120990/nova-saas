@@ -216,7 +216,7 @@ REGLAS DE MULTI-TENENCIA:
 ### sales_headers (Cabeceras de Ventas / Facturas)
 - id BIGINT, company_id, branch_id
 - customer_id INT NULL (NULL = consumidor final)
-- seller_id, pos_id, shift_id
+- seller_id, pos_id, shift_id, gas_station_closeout_id (cierre de lecturas origen si es complementaria)
 - tipo_documento VARCHAR (01=Factura, 03=Crédito Fiscal, 04=Nota de Remisión, 05=Nota de Crédito, 11=FEX)
 - dte_type, numero_control, codigo_generacion (UUID del DTE)
 - condicion_operacion INT (1=CONTADO, 2=CREDITO)

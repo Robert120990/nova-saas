@@ -76,6 +76,10 @@ const updateSW = registerSW({
                 notifyOrQueueUpdate({
                     version: data.appVersion || data.version,
                     commit: data.commit || data.version,
+                    softCommit: data.softCommit || null,
+                    softVersion: data.softVersion || null,
+                    softCommits: Array.isArray(data.softCommits) ? data.softCommits : [],
+                    silent: Boolean(data.silent),
                     summary: data.summary || '',
                     notes: Array.isArray(data.notes) ? data.notes : [],
                     publishedAt: data.publishedAt || null,

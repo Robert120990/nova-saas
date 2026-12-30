@@ -472,6 +472,23 @@ function buildTree(items) {
         });
     }
 
+    // Asegurar acceso a Cámaras / Monitoreo en Seguridad
+    const securityRoot = Object.values(itemMap).find(i => !i.parent_id && i.label === 'Seguridad');
+    if (securityRoot && !securityRoot.children.some(c => c.path === '/seguridad/camaras')) {
+        securityRoot.children.push({
+            id: 'virtual-security-cctv',
+            label: 'Ver Cámaras / Monitoreo',
+            path: '/seguridad/camaras',
+            permission: 'view_cctv_cameras',
+            permission_key: 'view_cctv_cameras',
+            hide_in_menu: false,
+            hideInMenu: false,
+            sort_order: 8,
+            icon: iconMap.Video || iconMap.Circle,
+            children: []
+        });
+    }
+
     // Ordenar de forma determinista por sort_order
     Object.values(itemMap).forEach(node => {
         if (node.children && node.children.length > 0) {
@@ -646,6 +663,8 @@ export function useMenuPermissions() {
             }
 
             if (!item.permission_key) return;
+            // La configuración de DVR/cámaras es exclusiva de Admin/SuperAdmin
+            if (item.permission_key === 'manage_cctv_cameras') return;
 
             let root = getRootParent(flatItems, item);
 
@@ -791,6 +810,34 @@ export function useMenuPermissions() {
                 sort_order: 95
             });
             seen['manage_server_terminal'] = true;
+        }
+
+        // Garantizar que Seguridad contenga la opción de Ver Cámaras / Monitoreo
+        let securityGroup = Object.values(groups).find(g => g.label === 'Seguridad');
+        if (!securityGroup) {
+            securityGroup = {
+                id: 'security-group',
+                label: 'Seguridad',
+                icon: 'Shield',
+                sort_order: 114,
+                permissions: []
+            };
+            groups['security-group'] = securityGroup;
+        }
+        const existingCctvView = securityGroup.permissions.find(p => p.id === 'view_cctv_cameras');
+        if (existingCctvView) {
+            existingCctvView.label = 'Ver Cámaras / Monitoreo';
+            existingCctvView.isReport = false;
+            existingCctvView.isSpecial = false;
+        } else {
+            securityGroup.permissions.push({
+                id: 'view_cctv_cameras',
+                label: 'Ver Cámaras / Monitoreo',
+                isReport: false,
+                isSpecial: false,
+                sort_order: 8
+            });
+            seen['view_cctv_cameras'] = true;
         }
 
         // Jerarquía estricta dentro de cada grupo:

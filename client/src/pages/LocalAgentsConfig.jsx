@@ -6,7 +6,8 @@ import { checkPrintAgentHealth } from '../utils/localPrintAgent';
 import {
     PrintAgentStatusCard,
     PrintAgentDownloadCard,
-    OtherAgentsOverview
+    OtherAgentsOverview,
+    UnifiedAgentBranchPanel
 } from '../components/agents';
 
 const LocalAgentsConfig = () => {
@@ -41,9 +42,11 @@ const LocalAgentsConfig = () => {
                     <span>Agentes y Conectores Locales</span>
                 </h1>
                 <p className="text-xs md:text-sm text-slate-500 mt-1">
-                    Descarga e instalación de utilidades locales para impresión directa silenciosa en múltiples cajas POS.
+                    Agente unificado automático por sucursal (Impresión POS, Fusion FFC, Cámaras CCTV y Biométrico ZKTeco) y utilidades de impresión.
                 </p>
             </div>
+
+            <UnifiedAgentBranchPanel />
 
             <PrintAgentStatusCard
                 agentHealth={agentHealth}

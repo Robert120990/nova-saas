@@ -20,6 +20,8 @@ function send(clients, event, data) {
     for (const socket of clients || []) if (socket.readyState === WebSocket.OPEN) socket.send(payload);
 }
 const fusionAgent = require('./fusionAgent.service');
+const cctvAgent = require('./cctv/cctvAgent.service');
+const sipeAgentHub = require('./sipeAgent/sipeAgentHub.service');
 const forecourtWatchers = new Map();
 const FUSION_MONITOR_PERMS = [
     'view_gas_fusion_monitor',
@@ -57,6 +59,15 @@ function initWebSocket(server, appVersion = 'unknown') {
             const url = new URL(request.url, `http://${request.headers.host}`);
             if (url.pathname === '/ws/fusion-agent') {
                 return await fusionAgent.handleUpgrade(request, socket, head);
+            }
+            if (url.pathname === '/ws/camera-agent') {
+                return await cctvAgent.handleAgentUpgrade(request, socket, head);
+            }
+            if (url.pathname === '/ws/cctv-stream') {
+                return await cctvAgent.handleViewerUpgrade(request, socket, head);
+            }
+            if (url.pathname === '/ws/sipe-agent') {
+                return await sipeAgentHub.handleUpgrade(request, socket, head);
             }
             if (!['/ws/egg-industrial', '/ws/inventory', '/ws/notifications', '/ws/restaurant', '/ws/gas-forecourt'].includes(url.pathname)) return socket.destroy();
             const protocols = String(request.headers['sec-websocket-protocol'] || '').split(',').map(p => p.trim());
